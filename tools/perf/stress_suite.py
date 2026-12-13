@@ -47,7 +47,7 @@ def library(root, docs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--cases", default="idle,million,undo,five-million,markdown,paragraph,code,table,library-1000,library-10000,search-hits,windows,photos,switching")
+    parser.add_argument("--cases", default="idle,million,undo,five-million,markdown,paragraph,code,table,library-1000,library-10000,search-hits,search-long,search-refine,windows,photos,switching")
     args = parser.parse_args()
     root = args.output.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -98,6 +98,15 @@ def main():
     cases["search-hits"] = (many_docs, PRELUDE + "phase search-open\nkey cmd-j\nwait 500\n"
                            "phase common-query\ntype Note\nwait 1500\nphase results-idle\nidle 10000\n"
                            "phase close-results\nkey escape\nwait 3000\nphase search-released\nidle 35000\n", 180)
+    cases["search-refine"] = (many_docs, PRELUDE + "key cmd-j\nwait 500\nphase title-query\nbench 1 type Note\nwait 350\n"
+                             "phase selection\nbench 40 key down\nkey cmd-a\nphase first-miss\nbench 1 type q\n"
+                             "phase extend-miss\nbench 19 type q\nphase shorten\nbench 19 key backspace\n", 120)
+    # Match near the end of each body, after characters whose lowercase changes byte offsets.
+    long_body = "<p>İ K ΟΣ</p>\n" + ("<p>" + "段落测试，包含普通中文和 mixed English words。" * 6 + "</p>\n") * 1200
+    long_docs = [(f"Long {i}", long_body + f"<p>最后一段 TargetWord {i} 更多文字</p>", "xml") for i in range(6)]
+    cases["search-long"] = (small + long_docs, PRELUDE + "key cmd-j\nwait 500\nphase body-query\nbench 1 type targetword\nwait 350\n"
+                           "phase body-selection\nbench 40 key down\nphase title-query\nkey cmd-a\ntype Long\nwait 350\n"
+                           "phase title-selection\nbench 40 key down\n", 90)
     cases["windows"] = (many_docs, PRELUDE + "phase idle-before\nidle 15000\nphase churn-20\nchurn-windows 20\n"
                        "phase idle-after-20\nidle 20000\nphase churn-20-more\nchurn-windows 20\nphase idle-after-40\nidle 20000\n", 240)
     docs = [("Photo notes", "<p>Text only.</p>", "xml")]

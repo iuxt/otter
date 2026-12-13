@@ -10,7 +10,7 @@ use crate::theme::{self, Theme};
 use crate::trash::scrim;
 use crate::ui::{ROW_RADIUS, format_visit, icon, ui_runs, ui_text};
 use gpui::{prelude::FluentBuilder, *};
-use std::ops::Range;
+use std::{cell::OnceCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 /// How many documents 最近浏览 lists.
 const RECENT: usize = 20;
@@ -44,12 +44,12 @@ fn match_ranges<'a>(text: &'a str, lower: &'a str, term: &'a str) -> impl Iterat
     })
 }
 
+type Summary = (String, Vec<Range<usize>>);
+
 /// Body text from the block holding the first match, with about 16
 /// characters of context before it and the following blocks after it.
-fn snippet(body: &str, terms: &[&str]) -> Option<(String, Vec<Range<usize>>)> {
-    if terms.is_empty() { return None }
-    let lower = body.to_lowercase();
-    let m = terms.iter().filter_map(|term| match_ranges(body, &lower, term).next()).min_by_key(|r| r.start)?;
+fn snippet(body: &str, lower: &str, terms: &[&str]) -> Option<Summary> {
+    let m = terms.iter().filter_map(|term| match_ranges(body, lower, term).next()).min_by_key(|r| r.start)?;
     let line_start = body[..m.start].rfind('\n').map(|i| i + 1).unwrap_or(0);
     let cut = line_start + body[line_start..m.start].char_indices().rev().nth(15).map_or(0, |(i, _)| i);
     let mut text = String::from(if cut > line_start { "…" } else { "" });
@@ -181,7 +181,7 @@ pub(crate) fn extra_line(e: &Entry) -> Div {
 }
 
 /// A result's title (13pt semibold, hits in the link colour), summary and extra line.
-fn result_info(e: &Entry, terms: &[&str], summary: Option<(String, Vec<Range<usize>>)>, width: f32, window: &Window) -> Div {
+fn result_info(e: &Entry, terms: &[&str], summary: Option<Summary>, width: f32, window: &Window) -> Div {
     let title = display_title(&e.title);
     let lower = title.to_lowercase();
     let title_hits = terms.iter().filter_map(|term| match_ranges(&title, &lower, term).next()).collect();
@@ -206,22 +206,79 @@ fn result_info(e: &Entry, terms: &[&str], summary: Option<(String, Vec<Range<usi
         .child(extra_line(e))
 }
 
+struct SearchText {
+    title: String,
+    body: Arc<str>,
+    lower_title: String,
+    lower_body: OnceCell<String>,
+    summary: OnceCell<Option<Summary>>,
+}
+
+impl SearchText {
+    fn new(e: &Entry) -> Self {
+        Self { title: e.title.clone(), body: e.body.clone(), lower_title: e.title.to_lowercase(),
+            lower_body: OnceCell::new(), summary: OnceCell::new() }
+    }
+
+    fn lower_body(&self) -> &str { self.lower_body.get_or_init(|| self.body.to_lowercase()) }
+
+    fn summary(&self, terms: &[&str]) -> Option<Summary> {
+        self.summary.get_or_init(|| snippet(&self.body, self.lower_body(), terms)).clone()
+    }
+}
+
+// Amortize the first full-text scan across a few cores for large libraries.
+// Smaller batches and failed spawns fall back to lazy normalization.
+fn prepare_bodies(cold: &mut [&mut SearchText]) {
+    if cold.len() < 2 || cold.iter().map(|text| text.body.len()).sum::<usize>() < 2 << 20 { return }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    if workers < 2 { return }
+    std::thread::scope(|scope| {
+        let mut chunks = cold.chunks_mut(cold.len().div_ceil(workers));
+        let first = chunks.next().unwrap();
+        for chunk in chunks {
+            let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
+                for text in chunk { text.lower_body(); }
+            });
+        }
+        for text in first { text.lower_body(); }
+    });
+}
+
 #[derive(Default)]
 pub(crate) struct SearchCache {
     stamp: u64,
     query: String,
     revision: u64,
     rendered: u64,
-    lower: std::collections::HashMap<String, (String, std::sync::Arc<str>, String, String)>,
-    hits: std::rc::Rc<Vec<usize>>,
+    texts: Vec<(String, SearchText)>,
+    texts_stamp: Option<u64>,
+    // Keep candidates in library order even when a title hit becomes a body hit.
+    candidates: Vec<usize>,
+    hits: Rc<Vec<usize>>,
 }
 
 impl SearchCache {
-    fn results(&mut self, entries: &[Entry], query: &str) -> std::rc::Rc<Vec<usize>> {
+    // Index directly by library position during typing. Reconcile by document ID
+    // only when the library changes, keeping normalized bodies across reorders.
+    fn sync_texts(&mut self, entries: &[Entry], stamp: u64) {
+        if self.texts_stamp == Some(stamp) { return }
+        let mut old: HashMap<_, _> = self.texts.drain(..).collect();
+        self.texts.extend(entries.iter().map(|e| {
+            old.remove_entry(&e.id).filter(|(_, t)| t.title == e.title && Arc::ptr_eq(&t.body, &e.body))
+                .unwrap_or_else(|| (e.id.clone(), SearchText::new(e)))
+        }));
+        drop(old);
+        let mut cold: Vec<_> = self.texts.iter_mut().map(|(_, t)| t).filter(|t| t.lower_body.get().is_none()).collect();
+        prepare_bodies(&mut cold);
+        self.texts_stamp = Some(stamp);
+    }
+
+    fn results(&mut self, entries: &[Entry], query: &str) -> Rc<Vec<usize>> {
         use std::hash::{Hash, Hasher};
         let mut hash = rustc_hash::FxHasher::default();
         for e in entries {
-            (&e.id, &e.title, std::sync::Arc::as_ptr(&e.body) as *const u8 as usize, e.meta.opened, e.meta.modified).hash(&mut hash);
+            (&e.id, &e.title, Arc::as_ptr(&e.body) as *const u8 as usize, e.meta.opened, e.meta.modified).hash(&mut hash);
         }
         let stamp = hash.finish();
         if stamp == self.stamp && query == self.query { return self.hits.clone() }
@@ -232,25 +289,30 @@ impl SearchCache {
             hits.sort_by_key(|&i| std::cmp::Reverse(entries[i].meta.opened.max(entries[i].meta.modified)));
             hits.truncate(RECENT);
         } else {
+            if stamp != self.stamp || self.query.trim().is_empty() || !query.starts_with(&self.query) {
+                self.candidates.clear();
+                self.candidates.extend(0..entries.len());
+            }
+            self.sync_texts(entries, stamp);
             let mut body = vec![];
-            for (i, e) in entries.iter().enumerate() {
-                let lower = self.lower.entry(e.id.clone()).or_insert_with(|| (e.title.clone(), e.body.clone(), e.title.to_lowercase(), e.body.to_lowercase()));
-                if lower.0 != e.title || !std::sync::Arc::ptr_eq(&lower.1, &e.body) {
-                    *lower = (e.title.clone(), e.body.clone(), e.title.to_lowercase(), e.body.to_lowercase());
+            self.candidates.retain(|&i| {
+                let text = &mut self.texts[i].1;
+                text.summary.take();
+                let mut title = true;
+                for term in &terms {
+                    if text.lower_title.contains(term) { continue }
+                    if !text.lower_body().contains(term) { return false }
+                    title = false;
                 }
-                if terms.iter().all(|term| lower.2.contains(term)) { hits.push(i) }
-                else if terms.iter().all(|term| lower.2.contains(term) || lower.3.contains(term)) { body.push(i) }
-            }
+                if title { hits.push(i) } else { body.push(i) }
+                true
+            });
             hits.extend(body);
-            if stamp != self.stamp {
-                let ids: std::collections::HashSet<_> = entries.iter().map(|e| e.id.as_str()).collect();
-                self.lower.retain(|id, _| ids.contains(id.as_str()));
-            }
         }
         self.stamp = stamp;
         self.query = query.to_string();
         self.revision += 1;
-        self.hits = std::rc::Rc::new(hits);
+        self.hits = Rc::new(hits);
         self.hits.clone()
     }
 }
@@ -279,7 +341,7 @@ impl Workspace {
             return;
         }
         self.search_open = false;
-        self.search_cache.borrow_mut().lower.clear();
+        *self.search_cache.borrow_mut() = SearchCache::default();
         if self.view == crate::app::View::Doc && let Some(ed) = &self.editor {
             ed.read(cx).focus(window);
         } else { window.focus(&self.focus); }
@@ -288,12 +350,12 @@ impl Workspace {
 
     /// First result is selected; an empty result list has no selection.
     pub(crate) fn default_search_sel(&self, cx: &App) -> Option<usize> {
-        (!self.search_results(cx).is_empty()).then_some(0)
+        (!self.search_results(&self.query(cx)).is_empty()).then_some(0)
     }
 
     pub(crate) fn pick_search(&mut self, row: usize, modified: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let results = self.search_results(cx);
-        let Some(entry) = results.get(row) else { return };
+        let results = self.search_results(&self.query(cx));
+        let Some(entry) = results.get(row).and_then(|&i| self.entries.get(i)) else { return };
         let id = entry.id.clone();
         let new_tab = modified && !self.quick_note;
         self.close_search(window, cx);
@@ -302,7 +364,8 @@ impl Workspace {
     }
 
     pub(crate) fn move_search_sel(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let n = self.search_results(cx).len();
+        let q = self.query(cx);
+        let n = self.search_results(&q).len();
         if n == 0 { self.search_sel = None; return; }
         let next = match self.search_sel {
             Some(i) => (i as isize + delta).rem_euclid(n as isize) as usize,
@@ -310,27 +373,31 @@ impl Workspace {
             None => n - 1,
         };
         self.search_sel = Some(next);
-        let title = usize::from(self.query(cx).is_empty());
+        let title = usize::from(q.is_empty());
         self.search_scroll.scroll_to_reveal_item(next + title);
         cx.notify();
     }
 
     /// Title hits first, then body hits; with no query, 最近浏览.
-    pub fn search_results(&self, cx: &App) -> Vec<&Entry> {
+    fn search_results(&self, q: &str) -> Rc<Vec<usize>> {
         let mut cache = self.search_cache.borrow_mut();
-        let q = self.query(cx);
-        let hits = cache.results(&self.entries, &q);
+        let hits = cache.results(&self.entries, q);
         if cache.rendered != cache.revision {
             self.search_scroll.set_measure_all(hits.len() <= 100);
             self.search_scroll.reset((hits.len() + usize::from(q.is_empty() && !hits.is_empty())).max(usize::from(!q.is_empty())));
             cache.rendered = cache.revision;
         }
-        hits.iter().filter_map(|&i| self.entries.get(i)).collect()
+        hits
     }
 
     fn search_row(&self, e: &Entry, ix: usize, q: &str, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let terms: Vec<_> = q.split_whitespace().collect();
-        let summary = snippet(&e.body, &terms);
+        let summary = if terms.is_empty() { None } else {
+            let cache = self.search_cache.borrow();
+            cache.hits.get(ix).and_then(|&i| cache.texts.get(i))
+                .filter(|(id, _)| *id == e.id && cache.query == q)
+                .and_then(|(_, text)| text.summary(&terms))
+        };
         // Result indices match keyboard selection.
         let row = ix;
         div()
@@ -363,17 +430,8 @@ impl Workspace {
         }
         let q = self.query(cx);
         let has_text = !self.search.read(cx).text.is_empty();
-        let (results, recent) = {
-            let mut cache = self.search_cache.borrow_mut();
-            let hits = cache.results(&self.entries, &q);
-            let recent = q.is_empty() && !hits.is_empty();
-            if cache.rendered != cache.revision {
-                self.search_scroll.set_measure_all(hits.len() <= 100);
-                self.search_scroll.reset((hits.len() + usize::from(recent)).max(usize::from(!q.is_empty())));
-                cache.rendered = cache.revision;
-            }
-            (hits, recent)
-        };
+        let results = self.search_results(&q);
+        let recent = q.is_empty() && !results.is_empty();
         let vh = f32::from(window.viewport_size().height);
 
         let input = div()
@@ -482,13 +540,18 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::snippet;
+    use crate::store::{Entry, Meta};
+
+    fn entry(id: &str, title: &str, body: &str) -> Entry {
+        Entry { id: id.into(), title: title.into(), body: body.into(), meta: Meta::default(), icon: None, reminders: vec![], links: vec![] }
+    }
+
+    fn snippet(body: &str, terms: &[&str]) -> Option<super::Summary> {
+        super::snippet(body, &body.to_lowercase(), terms)
+    }
 
     #[test]
     fn cached_search_keeps_ranking_and_tracks_edits_and_reordering() {
-        use crate::store::{Entry, Meta};
-        let entry = |id: &str, title: &str, body: &str| Entry { id: id.into(), title: title.into(), body: body.into(),
-            meta: Meta::default(), icon: None, reminders: vec![], links: vec![] };
         let mut entries = vec![entry("a", "First", "A NEEDLE in the body"), entry("b", "Needle title", "Other"), entry("c", "Third", "Other")];
         let mut cache = super::SearchCache::default();
         let hits = cache.results(&entries, "needle");
@@ -501,14 +564,41 @@ mod tests {
         assert_eq!(*cache.results(&entries, "needle"), [0, 1]);
         entries.remove(1);
         assert_eq!(*cache.results(&entries, "needle"), [0]);
-        assert!(!cache.lower.contains_key("b"));
+        assert!(!cache.texts.iter().any(|(id, _)| id == "b"));
+    }
+
+    #[test]
+    fn extending_search_keeps_library_order_and_resets_after_edits() {
+        let mut entries = [entry("a", "Other", "Notebook"), entry("b", "Note", "Notebook"), entry("c", "Notebook", "")];
+        let mut cache = super::SearchCache::default();
+        assert_eq!(*cache.results(&entries, "note"), [1, 2, 0]);
+        assert!(cache.texts[1].1.lower_body.get().is_none());
+        assert_eq!(*cache.results(&entries, "notebook"), [2, 0, 1]);
+        assert_eq!(*cache.results(&entries, "notebook other"), [0]);
+        assert!(cache.results(&entries, "notebook others").is_empty());
+        entries[1].body = "Notebook otherside".into();
+        assert_eq!(*cache.results(&entries, "notebook otherside"), [1]);
+        assert_eq!(*cache.results(&entries, "note"), [1, 2, 0]);
+        assert_eq!(*cache.results(&entries, "other"), [0, 1]);
+    }
+
+    #[test]
+    fn cached_summary_tracks_query_and_body_changes() {
+        let mut entries = [entry("a", "Note", "İstanbul\nNote here\nNotebook there")];
+        let mut cache = super::SearchCache::default();
+        let mut summary = |entries: &[Entry], q: &str| {
+            assert_eq!(*cache.results(entries, q), [0]);
+            let (text, hits) = cache.texts[0].1.summary(&[q]).unwrap();
+            (text[hits[0].clone()].to_string(), text)
+        };
+        assert_eq!(summary(&entries, "note").0, "Note");
+        assert_eq!(summary(&entries, "notebook"), ("Notebook".into(), "Notebook there".into()));
+        entries[0].body = "New NOTEBOOK".into();
+        assert_eq!(summary(&entries, "notebook"), ("NOTEBOOK".into(), "New NOTEBOOK".into()));
     }
 
     #[test]
     fn search_requires_every_term_in_the_same_document() {
-        use crate::store::{Entry, Meta};
-        let entry = |id: &str, title: &str, body: &str| Entry { id: id.into(), title: title.into(), body: body.into(),
-            meta: Meta::default(), icon: None, reminders: vec![], links: vec![] };
         let entries = [
             entry("a", "正文命中", "关键词B 在第一段\n关键词A 在第二段"),
             entry("b", "关键词A 和关键词B", ""),

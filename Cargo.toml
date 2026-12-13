@@ -1,6 +1,6 @@
 [package]
 name = "quiet_md"
-version = "1.9.0"
+version = "1.9.1"
 edition = "2024"
 build = "scripts/build.rs"
 description = "A fast, local-first rich text notes app for macOS and Windows, drawn with GPUI and compatible with Feishu DocxXML"

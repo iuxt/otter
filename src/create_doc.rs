@@ -11,7 +11,7 @@ impl Workspace {
         let made = self.store.create_from_in(&doc, parent.as_deref());
         match made {
             Ok(id) => {
-                self.search_open = false;
+                self.close_search(window, cx);
                 self.doc_info = None;
                 self.home.sort_menu = false;
                 self.entries = self.store.list();
