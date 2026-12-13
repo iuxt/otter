@@ -1,7 +1,7 @@
 //! Read-only comparisons against the same managed tree used by commits.
 use super::*;
 use std::sync::Arc;
-use crate::{diff::{self, DiffChange}, model::{Block, BlockKind}};
+use crate::{diff::{self, DiffChange}, model::{Block, BlockKind}, store::IMAGE};
 
 pub(super) fn owner(path: &str) -> Option<&str> {
     let (dir, file) = path.split_once('/')?;
@@ -23,8 +23,14 @@ pub struct ChangePreview {
     pub source: Option<SourceDiff>,
     pub formatted: Option<diff::FormattedDiff>,
     pub binary: bool,
-    /// Baseline (HEAD or index) and working tree. A missing side was added or deleted.
+    /// Baseline and target. A missing side was added or deleted.
     pub drawing: Option<[Option<String>; 2]>,
+}
+
+impl ChangePreview {
+    fn new(title: String, from_index: bool) -> Self {
+        Self { from_index, title, lines: vec![], source: None, formatted: None, binary: true, drawing: None }
+    }
 }
 
 /// Keep the exact inputs of the formatted comparison until the user asks for XML.
@@ -44,7 +50,178 @@ fn managed_asset(path: &str) -> bool {
     is_asset_path(path) && path.split('/').skip(1).all(managed_asset_name)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CommitRange {
+    before: Option<Oid>, after: Oid, pub commits: usize, pub pulled: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct RemoteDiff { pub range: CommitRange, pub changes: Vec<Change> }
+
+pub struct HistoryEntry { pub commit: Commit, pub range: CommitRange, pub changes: Vec<Change> }
+pub struct HistoryPage { pub entries: Vec<HistoryEntry>, pub next: Option<usize> }
+
+pub enum RevisionFile {
+    Text { source: String, document: Option<crate::model::Document> },
+    Image(PathBuf), Drawing(String), Attachment(PathBuf),
+}
+
+impl CommitRange {
+    pub fn parent_id(&self) -> Option<String> { self.before.map(|id| id.to_string()) }
+}
+
 impl LibraryRepo {
+    /// Reading a commit does not require a clean or even readable worktree.
+    pub fn history_tip(&self) -> Result<Option<String>> {
+        match self.repo.head() {
+            Ok(head) => Ok(Some(head.peel_to_commit()?.id().to_string())),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Offset is in the walk from a fixed tip, including skipped format versions.
+    /// A merge is compared with its first parent, but the walk visits both sides.
+    pub fn history_page(&self, tip: &str, offset: usize, limit: usize, current: impl Fn() -> bool) -> Result<HistoryPage> {
+        ensure!(limit > 0, "无效的分页大小");
+        let mut walk = self.repo.revwalk()?;
+        walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
+        walk.push(Oid::from_str(tip)?)?;
+        let mut page = HistoryPage { entries: vec![], next: None };
+        let mut manifests = HashMap::new();
+        let mut supported = |tree: &git2::Tree<'_>| -> Result<bool> {
+            let Some(entry) = tree.get_name(MANIFEST) else { return Ok(false) };
+            if let Some(valid) = manifests.get(&entry.id()) { return Ok(*valid) }
+            let valid = Manifest::parse(self.repo.find_blob(entry.id())?.content()).is_ok();
+            manifests.insert(entry.id(), valid);
+            Ok(valid)
+        };
+        for (index, id) in walk.enumerate() {
+            ensure!(current(), "已取消预览");
+            let id = id?;
+            if index < offset { continue }
+            let commit = self.repo.find_commit(id)?;
+            let after = commit.tree()?;
+            if !supported(&after)? { continue }
+            if page.entries.len() == limit { page.next = Some(index); break }
+            let mut before = None;
+            if commit.parent_count() > 0 {
+                let parent = commit.parent(0)?;
+                if supported(&parent.tree()?)? { before = Some(parent.id()); }
+            }
+            let range = CommitRange { before, after: id, commits: 1, pulled: false };
+            page.entries.push(HistoryEntry { commit: Commit::from(&commit), range, changes: self.range_changes(range)? });
+        }
+        Ok(page)
+    }
+
+    pub(super) fn remote_diff(&self, branch: &str, head: Option<Oid>, upstream: Option<Oid>, ahead: usize, behind: usize) -> Result<Option<RemoteDiff>> {
+        let range = if behind > 0 {
+            let after = upstream.context("缺少远端提交")?;
+            // Exclude local-only edits even when a fast-forward isn't possible.
+            let before = match head {
+                Some(id) if ahead > 0 => Some(self.repo.merge_base(id, after)?),
+                _ => head,
+            };
+            CommitRange { before, after, commits: behind, pulled: false }
+        } else {
+            let Some(head) = head else { return Ok(None) };
+            let log = self.repo.reflog(&format!("refs/heads/{branch}"))?;
+            let Some(entry) = log.iter().find(|e| e.message().ok().flatten() == Some(PULL_REFLOG)) else { return Ok(None) };
+            let (before, after) = (entry.id_old(), entry.id_new());
+            if head != after && !self.repo.graph_descendant_of(head, after)? { return Ok(None) }
+            let before = (before != Oid::ZERO_SHA1).then_some(before);
+            let commits = if let Some(id) = before { self.repo.graph_ahead_behind(after, id)?.0 } else { self.commit_count(after)? };
+            CommitRange { before, after, commits, pulled: true }
+        };
+        Ok(Some(RemoteDiff { range, changes: self.range_changes(range)? }))
+    }
+
+    fn range_changes(&self, range: CommitRange) -> Result<Vec<Change>> {
+        let (before, after) = self.range_trees(range)?;
+        let diff = self.repo.diff_tree_to_tree(before.as_ref(), Some(&after), None)?;
+        let mut changes = Vec::new();
+        for delta in diff.deltas() {
+            let path = delta.new_file().path().or_else(|| delta.old_file().path()).context("Git 变更缺少路径")?.to_string_lossy().into_owned();
+            let kind = match delta.status() { git2::Delta::Added => 'A', git2::Delta::Deleted => 'D', _ => 'M' };
+            changes.push(Change { path, document: None, kind, staged: false, unstaged: false, auto_restore: false });
+        }
+        let ids = changes.iter().filter_map(|c| owner(&c.path)).collect();
+        let docs = self.change_documents([Some(&after), before.as_ref()], ids);
+        for change in &mut changes { change.document = owner(&change.path).and_then(|id| docs.get(id).cloned()); }
+        Ok(changes)
+    }
+
+    fn range_trees(&self, range: CommitRange) -> Result<(Option<git2::Tree<'_>>, git2::Tree<'_>)> {
+        let before = range.before.map(|id| self.repo.find_commit(id)?.tree()).transpose()?;
+        Ok((before, self.repo.find_commit(range.after)?.tree()?))
+    }
+
+    pub fn range_preview_while(&self, range: CommitRange, path: &str, current: impl Fn() -> bool) -> Result<ChangePreview> {
+        ensure!(current(), "已取消预览");
+        let (before, after) = self.range_trees(range)?;
+        let old = before.as_ref().and_then(|t| t.get_path(Path::new(path)).ok());
+        let new = after.get_path(Path::new(path)).ok();
+        ensure!(old.is_some() || new.is_some(), "这个文件不在 Git 管理的文档库中");
+        let mut preview = ChangePreview::new(path.to_string(), false);
+        if is_asset_path(path) {
+            if path.split_once('/').is_some_and(|(dir, _)| dir == DRAWING) && path.ends_with(".excalidraw") {
+                preview.drawing = Some([before.as_ref(), Some(&after)].map(|t| t.and_then(|t| self.asset_pointer(t, path)).map(|p| p.drawing_source())));
+            }
+            return Ok(preview)
+        }
+        self.compare_contents(preview, path, [before.as_ref(), Some(&after)], [self.preview_bytes(old)?, self.preview_bytes(new)?], current)
+    }
+
+    fn preview_bytes(&self, entry: Option<git2::TreeEntry<'_>>) -> Result<Vec<u8>> {
+        let Some(entry) = entry else { return Ok(vec![]) };
+        let blob = self.repo.find_blob(entry.id())?;
+        ensure!(blob.size() <= crate::store::EXPORT_FILE_LIMIT as usize, "文件过大，无法对比");
+        Ok(blob.content().to_vec())
+    }
+
+    /// Open the complete file, including unchanged blocks. A deletion belongs to
+    /// the parent tree. Never resolve missing historical assets in the worktree.
+    pub fn revision_file(&self, range: CommitRange, path: &str, current: impl Fn() -> bool) -> Result<RevisionFile> {
+        ensure!(current(), "已取消预览");
+        let (before, after) = self.range_trees(range)?;
+        let (tree, entry) = match after.get_path(Path::new(path)) {
+            Ok(entry) => (&after, entry),
+            Err(e) if e.code() == git2::ErrorCode::NotFound => {
+                let tree = before.as_ref().context("这个提交中没有此文件")?;
+                (tree, tree.get_path(Path::new(path))?)
+            },
+            Err(e) => return Err(e.into()),
+        };
+        ensure!(entry.filemode() == 0o100644, "历史文件不是普通文件");
+        if let Some((dir, _)) = path.split_once('/') && RESOURCE_DIRS.contains(&dir) {
+            let pointer = self.asset_pointer(tree, path).context("历史资源未使用 LFS")?;
+            if dir == DRAWING && path.ends_with(".excalidraw") {
+                return Ok(RevisionFile::Drawing(pointer.drawing_source()))
+            }
+            let file = self.root.join(self.preview_asset(path, &pointer)?);
+            return Ok(if dir == IMAGE { RevisionFile::Image(file) } else { RevisionFile::Attachment(file) })
+        }
+        let source = String::from_utf8(self.preview_bytes(Some(entry))?)?;
+        let mut document = is_xml_note(path).then(|| crate::docxml::parse(&source).ok()).flatten();
+        if let Some(doc) = &mut document {
+            if let Some(id) = owner(path) && let Some(meta) = self.change_documents([Some(tree)], BTreeSet::from([id])).get(id) {
+                doc.title = crate::model::RichText::plain(&meta.title);
+            }
+            diff::number_lists(&mut doc.blocks);
+            for block in &mut doc.blocks {
+                ensure!(current(), "已取消预览");
+                preview_sources(block, &mut |src, image| {
+                    *src = self.asset_pointer(tree, src).map(|p| if image {
+                        self.preview_asset(src, &p).unwrap_or_default()
+                    } else { p.drawing_source() }).unwrap_or_default();
+                    Ok(())
+                })?;
+            }
+        }
+        Ok(RevisionFile::Text { source, document })
+    }
+
     // Resolve the whole breadcrumb in the manifest that supplied the title.
     // A deleted document's parents may have moved or disappeared since then.
     pub(super) fn change_documents<'a>(&self, trees: impl IntoIterator<Item = Option<&'a git2::Tree<'a>>>, mut ids: BTreeSet<&str>) -> BTreeMap<String, Arc<ChangeDocument>> {
@@ -73,7 +250,7 @@ impl LibraryRepo {
         docs
     }
 
-    fn drawing_pointer(&self, tree: &git2::Tree<'_>, path: &str) -> Option<Pointer> {
+    fn asset_pointer(&self, tree: &git2::Tree<'_>, path: &str) -> Option<Pointer> {
         if !is_asset_path(path) { return None }
         let entry = tree.get_path(Path::new(path)).ok()?;
         let blob = self.repo.find_blob(entry.id()).ok()?;
@@ -116,7 +293,7 @@ impl LibraryRepo {
             let id = owner(path)?;
             self.change_documents([before.as_ref()], BTreeSet::from([id])).get(id).map(|doc| doc.title.clone())
         }).unwrap_or_else(|| path.to_string());
-        let mut preview = ChangePreview { from_index, title, lines: vec![], source: None, formatted: None, binary: true, drawing: None };
+        let mut preview = ChangePreview::new(title, from_index);
         if is_asset_path(path) {
             if path.split_once('/').is_some_and(|(dir, _)| dir == DRAWING) && path.ends_with(".excalidraw") {
                 let previous = old.map(|entry| -> Result<String> {
@@ -130,34 +307,41 @@ impl LibraryRepo {
             }
             return Ok(preview)
         }
-        let old = if let Some(entry) = old {
-            let blob = self.repo.find_blob(entry.id())?;
-            ensure!(blob.size() <= crate::store::EXPORT_FILE_LIMIT as usize, "文件过大，无法对比");
-            blob.content().to_vec()
-        } else { vec![] };
+        let old = self.preview_bytes(old)?;
         let new = if path == MANIFEST { bytes } else if exists {
             crate::store::read_bounded(&file, crate::store::EXPORT_FILE_LIMIT)?
         } else { vec![] };
+        self.compare_contents(preview, path, [before.as_ref(), None], [old, new], current)
+    }
+
+    fn compare_contents(&self, mut preview: ChangePreview, path: &str, [before, after]: [Option<&git2::Tree<'_>>; 2],
+        [old, new]: [Vec<u8>; 2], current: impl Fn() -> bool) -> Result<ChangePreview> {
         ensure!(current(), "已取消预览");
         if old.contains(&0) || new.contains(&0) { return Ok(preview) }
         let (Ok(old), Ok(new)) = (String::from_utf8(old), String::from_utf8(new)) else { return Ok(preview) };
         preview.binary = false;
         if path.ends_with(".xml") {
-            let mut drawings = BTreeMap::new();
+            let mut assets = BTreeMap::new();
             preview.formatted = diff::formatted_with(&old, &new, |previous, block, key| {
                 ensure!(current(), "已取消预览");
-                drawing_sources(block, &mut |source| {
+                preview_sources(block, &mut |source, image| {
+                    if image && after.is_none() { return Ok(()) }
                     use std::collections::btree_map::Entry;
                     // A save can change only the scene, leaving even the dimensions unchanged.
-                    let (oid, resolved) = match drawings.entry((previous, source.clone())) {
+                    let (oid, resolved) = match assets.entry((previous, image, source.clone())) {
                         Entry::Occupied(e) => e.into_mut(),
                         Entry::Vacant(e) => {
-                            let drawing = if previous {
-                                before.as_ref().and_then(|t| self.drawing_pointer(t, source)).map(|p| (p.oid.clone(), p.drawing_source()))
+                            let asset = if previous || after.is_some() {
+                                let tree = if previous { before } else { after };
+                                tree.and_then(|t| self.asset_pointer(t, source)).map(|p| {
+                                    // Never fall back to a working file for an incoming image.
+                                    let uri = if image { self.preview_asset(source, &p).unwrap_or_default() } else { p.drawing_source() };
+                                    (p.oid, uri)
+                                })
                             } else {
                                 self.working_drawing(source)?.map(|(p, uri)| (p.oid, uri))
                             };
-                            e.insert(drawing.unwrap_or_default())
+                            e.insert(asset.unwrap_or_default())
                         }
                     };
                     key.push('\0'); key.push_str(oid);
@@ -177,17 +361,18 @@ impl LibraryRepo {
     }
 }
 
-fn drawing_sources(block: &mut Block, f: &mut impl FnMut(&mut String) -> Result<()>) -> Result<()> {
+fn preview_sources(block: &mut Block, f: &mut impl FnMut(&mut String, bool) -> Result<()>) -> Result<()> {
     match &mut block.kind {
+        BlockKind::Image { src, .. } => f(src, true)?,
         BlockKind::Drawing(d) => {
-            f(&mut d.source)?;
-            if !d.preview.is_empty() { f(&mut d.preview)?; }
+            f(&mut d.source, false)?;
+            if !d.preview.is_empty() { f(&mut d.preview, false)?; }
         }
         BlockKind::Table(t) => for cell in t.rows.iter_mut().flatten() {
-            for child in &mut cell.blocks { drawing_sources(child, f)?; }
+            for child in &mut cell.blocks { preview_sources(child, f)?; }
         },
         _ => {}
     }
-    for child in &mut block.children { drawing_sources(child, f)?; }
+    for child in &mut block.children { preview_sources(child, f)?; }
     Ok(())
 }

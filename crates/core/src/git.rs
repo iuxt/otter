@@ -13,13 +13,14 @@ mod settings;
 mod staging;
 mod status_cache;
 mod sync;
-pub use changes::{ChangeDocument, ChangePreview, SourceDiff};
+pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
 pub(crate) use staging::CommitScope;
 pub use status_cache::StatusCache;
 pub use sync::CommitAndPush;
 #[cfg(test)] mod tests;
 
+const PULL_REFLOG: &str = "Quiet.md: fast-forward";
 pub const MANIFEST: &str = crate::manifest::FILE;
 const RULE_FILES: [&str; 2] = [".gitattributes", ".gitignore"];
 
@@ -82,20 +83,34 @@ pub struct Config {
 #[derive(Clone, Debug)]
 pub struct Change { pub path: String, pub document: Option<std::sync::Arc<ChangeDocument>>, pub kind: char, pub staged: bool, pub unstaged: bool, pub auto_restore: bool }
 #[derive(Clone, Debug, Default)]
-pub struct Status { pub branch: String, pub remote: String, pub head: Option<String>, pub changes: Vec<Change>, pub ahead: usize, pub behind: usize }
+pub struct Status { pub branch: String, pub remote: String, pub head: Option<String>, pub changes: Vec<Change>, pub ahead: usize, pub behind: usize, pub remote_diff: Option<RemoteDiff> }
 impl Status {
     pub fn visible_changes(&self) -> impl Iterator<Item = &Change> { self.changes.iter().filter(|c| !c.auto_restore) }
+
+    /// The initial manifest and Git rules of an empty library are safe to replace.
+    pub fn has_local_edits(&self) -> bool {
+        self.changes.iter().any(|c| if self.head.is_some() { !is_internal_path(&c.path) }
+            else { c.path != MANIFEST && !RULE_FILES.contains(&c.path.as_str()) })
+    }
 
     pub fn update_commit_counts(&mut self, counts: CommitCounts) {
         if self.branch == counts.branch && self.remote == counts.remote && self.head == counts.head {
             (self.ahead, self.behind) = (counts.ahead, counts.behind);
+            self.remote_diff = counts.remote_diff;
         }
     }
 }
 
-pub struct CommitCounts { branch: String, remote: String, head: Option<String>, ahead: usize, behind: usize }
+pub struct CommitCounts { branch: String, remote: String, head: Option<String>, ahead: usize, behind: usize, remote_diff: Option<RemoteDiff> }
 #[derive(Clone, Debug)]
 pub struct Commit { pub id: String, pub message: String, pub author: String, pub time: i64 }
+
+impl From<&git2::Commit<'_>> for Commit {
+    fn from(c: &git2::Commit<'_>) -> Self {
+        Self { id: c.id().to_string(), message: c.summary().ok().flatten().unwrap_or("").to_string(),
+            author: c.author().name().unwrap_or("").to_string(), time: c.time().seconds() }
+    }
+}
 
 pub struct LibraryRepo { root: PathBuf, repo: Repository }
 
@@ -145,7 +160,7 @@ impl LibraryRepo {
             let connection = origin.connect_auth(git2::Direction::Fetch, Some(callbacks(auth, config)), None)?;
             if let Ok(branch) = connection.default_branch() && let Ok(branch) = branch.as_str() { repo.repo.set_head(branch)?; }
         }
-        repo.pull(auth)?;
+        repo.pull_with_log(auth, "Quiet.md: clone")?;
         Store::prepare_layout(root)?;
         Ok(repo)
     }
@@ -210,22 +225,30 @@ impl LibraryRepo {
     fn scan_status(&self, cache: Option<&mut StatusCache>) -> Result<Status> {
         let mut status = self.status_and_worktree(cache)?.0;
         let head = status.head.as_deref().and_then(|id| Oid::from_str(id).ok());
-        (status.ahead, status.behind) = self.commit_counts(&status.remote, &status.branch, head).unwrap_or_default();
+        if let Ok(counts) = self.commit_counts(status.remote.clone(), status.branch.clone(), head) { status.update_commit_counts(counts); }
         Ok(status)
     }
 
-    fn commit_counts(&self, remote: &str, branch: &str, head: Option<Oid>) -> Result<(usize, usize)> {
-        let Some(tracking) = self.tracking_ref(remote, branch)? else { return Ok((0, 0)) };
+    fn commit_counts(&self, remote: String, branch: String, head: Option<Oid>) -> Result<CommitCounts> {
+        let mut counts = CommitCounts { branch, remote, head: head.map(|id| id.to_string()), ahead: 0, behind: 0, remote_diff: None };
+        let Some(tracking) = self.tracking_ref(&counts.remote, &counts.branch)? else { return Ok(counts) };
         let upstream = self.upstream(&tracking)?;
-        match (head, upstream) {
-            (Some(head), Some(upstream)) => Ok(self.repo.graph_ahead_behind(head, upstream)?),
+        (counts.ahead, counts.behind) = match (head, upstream) {
+            (Some(head), Some(upstream)) => self.repo.graph_ahead_behind(head, upstream)?,
             (Some(id), None) | (None, Some(id)) => {
-                let mut walk = self.repo.revwalk()?; walk.push(id)?;
-                let count = walk.try_fold(0, |count, id| id.map(|_| count + 1))?;
-                Ok(if head.is_some() { (count, 0) } else { (0, count) })
+                let count = self.commit_count(id)?;
+                if head.is_some() { (count, 0) } else { (0, count) }
             },
-            (None, None) => Ok((0, 0)),
-        }
+            (None, None) => (0, 0),
+        };
+        // A missing or expired comparison must not block local status or sync.
+        counts.remote_diff = self.remote_diff(&counts.branch, head, upstream, counts.ahead, counts.behind).ok().flatten();
+        Ok(counts)
+    }
+
+    fn commit_count(&self, id: Oid) -> Result<usize> {
+        let mut walk = self.repo.revwalk()?; walk.push(id)?;
+        Ok(walk.try_fold(0, |count, id| id.map(|_| count + 1))?)
     }
 
     fn upstream(&self, tracking: &str) -> Result<Option<Oid>> {
@@ -348,7 +371,7 @@ impl LibraryRepo {
                 } else { None };
                 if previous.as_ref() == Some(&current) { continue }
             }
-            out.push(Commit { id: commit.id().to_string(), message: commit.summary().ok().flatten().unwrap_or("").to_string(), author: commit.author().name().unwrap_or("").to_string(), time: commit.time().seconds() });
+            out.push(Commit::from(&commit));
             if out.len() >= limit.min(200) { break }
         }
         Ok(out)
@@ -447,8 +470,7 @@ impl LibraryRepo {
         let Config { branch, remote, .. } = self.config()?;
         ensure!(remote == expected_remote, "同步期间本地文档库发生变化，请重试");
         let head = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok()).map(|c| c.id());
-        let (ahead, behind) = self.commit_counts(&remote, &branch, head)?;
-        Ok(CommitCounts { branch, remote, head: head.map(|id| id.to_string()), ahead, behind })
+        self.commit_counts(remote, branch, head)
     }
 
     fn tracking_ref(&self, remote: &str, branch: &str) -> Result<Option<String>> {
@@ -457,7 +479,9 @@ impl LibraryRepo {
     }
 
     /// Fast-forward only. Fetch/LFS failures never change current files or HEAD.
-    pub fn pull(&self, auth: &Auth) -> Result<bool> {
+    pub fn pull(&self, auth: &Auth) -> Result<bool> { self.pull_with_log(auth, PULL_REFLOG) }
+
+    fn pull_with_log(&self, auth: &Auth, reflog: &str) -> Result<bool> {
         ensure!(self.pull_worktree()?.is_some(), "请先提交本地变更，再拉取远端版本");
         let config = self.config()?; validate_remote(&config.remote)?;
         {
@@ -470,7 +494,7 @@ impl LibraryRepo {
         // Re-check after network I/O; callers also hold the Store write lock.
         let working = self.pull_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
         ensure!(self.config()? == pull.config && self.head_oid() == pull.previous, "拉取期间本地内容发生变化，未覆盖文章");
-        self.apply_pull(&pull, working)?;
+        self.apply_pull(&pull, working, reflog)?;
         Ok(true)
     }
 
@@ -523,7 +547,7 @@ impl LibraryRepo {
     pub(crate) fn apply_auto_pull(&self, pull: PreparedPull) -> Result<bool> {
         if self.root != pull.root || self.config()? != pull.config || self.head_oid() != pull.previous { return Ok(false) }
         let Some(working) = self.pull_worktree()? else { return Ok(false) };
-        self.apply_pull(&pull, working)?;
+        self.apply_pull(&pull, working, PULL_REFLOG)?;
         if let Ok(Some(tracking)) = self.tracking_ref(&pull.config.remote, &pull.config.branch) {
             let previous = self.repo.refname_to_id(&tracking).unwrap_or(Oid::ZERO_SHA1);
             // A manual refresh may have observed a newer tip during the download.
@@ -534,20 +558,20 @@ impl LibraryRepo {
         Ok(true)
     }
 
-    fn apply_pull(&self, pull: &PreparedPull, working: Worktree) -> Result<()> {
+    fn apply_pull(&self, pull: &PreparedPull, working: Worktree, reflog: &str) -> Result<()> {
         let tree = self.repo.find_commit(pull.target)?.tree()?;
         let before = tree_files(&self.repo, &self.repo.find_tree(working.id)?)?;
         let after = tree_files(&self.repo, &tree)?;
         let mut updates = file_updates(&before, &after);
         updates.extend(working.placeholders.iter().filter_map(|path| after.get(path).map(|&oid| (path.as_str(), Some(oid)))));
-        self.apply_updates(&updates, &tree, pull.target, &pull.config.branch, pull.previous, "Quiet.md: fast-forward")
+        self.apply_updates(&updates, &tree, pull.target, &pull.config.branch, pull.previous, reflog)
     }
 
     fn pull_worktree(&self) -> Result<Option<Worktree>> {
         let (status, working) = self.status_and_worktree(None)?;
         if status.changes.is_empty() { return Ok(Some(working)) }
         if status.head.is_some() {
-            return Ok(status.changes.iter().all(|change| is_internal_path(&change.path)).then_some(working));
+            return Ok((!status.has_local_edits()).then_some(working));
         }
         // A fresh empty clone has only bootstrap metadata, not an initial commit.
         let shared = Manifest::parse(&std::fs::read(self.root.join(MANIFEST))?)?;
@@ -606,12 +630,16 @@ impl LibraryRepo {
     /// A cache path prevents old assets from replacing current files.
     pub(super) fn revision_asset(&self, commit: &str, source: &str) -> Result<Option<String>> {
         let Some((path, pointer)) = self.revision_asset_pointer(commit, source)? else { return Ok(None) };
+        Ok(Some(self.preview_asset(&path, &pointer)?))
+    }
+
+    fn preview_asset(&self, path: &str, pointer: &Pointer) -> Result<String> {
         let dir = path.split_once('/').context("历史资源目录缺失")?.0;
         let name = path.rsplit('/').next().context("历史资源缺少文件名")?;
         let destination = format!(".quiet/git-preview/{dir}/{}/{name}", pointer.oid);
         let target = safe_path(&self.root, &destination)?;
-        lfs::Lfs::new(self.repo.path()).materialize(&pointer, &target)?;
-        Ok(Some(destination))
+        lfs::Lfs::new(self.repo.path()).materialize(pointer, &target)?;
+        Ok(destination)
     }
 
     fn apply_updates(&self, updates: &BTreeMap<&str, Option<Oid>>, tree: &git2::Tree<'_>, target: Oid, branch: &str, previous: Oid, reflog: &str) -> Result<()> {

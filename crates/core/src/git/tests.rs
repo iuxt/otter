@@ -488,6 +488,78 @@ fn document_history_skips_permanent_deletion_but_keeps_older_revisions() {
     assert!(repo.revision(&purged, &id).is_err());
     assert_eq!(repo.history(Some(&id), 80).unwrap().into_iter().map(|c| c.id).collect::<Vec<_>>(), [trashed, created]);
     assert_eq!(repo.history(None, 80).unwrap()[0].id, purged);
+    let page = repo.history_page(&purged, 0, 2, || true).unwrap();
+    let deleted = &page.entries[0];
+    let path = format!("Notes/{id}.xml");
+    let change = deleted.changes.iter().find(|c| c.path == path).unwrap();
+    assert_eq!(change.kind, 'D');
+    assert_eq!(change.document.as_ref().unwrap().title, "Note");
+    let RevisionFile::Text { document: Some(old), .. } = repo.revision_file(deleted.range, &path, || true).unwrap() else { panic!() };
+    assert_eq!(old.title.text, "Note");
+    assert!(!lib.0.join(&path).exists());
+}
+
+#[test]
+fn history_pages_pin_the_tip_and_compare_only_the_selected_commit() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    assert!(repo.history_tip().unwrap().is_none());
+    let id = store.create_from(&doc("First")).unwrap();
+    let path = format!("Notes/{id}.xml");
+    let mut ids = vec![repo.commit("initial").unwrap().unwrap()];
+    for i in 1..=5 {
+        std::fs::write(lib.0.join(&path), format!("<title>First</title><p>Version {i}</p>")).unwrap();
+        ids.push(repo.commit(&format!("save {i}")).unwrap().unwrap());
+    }
+    let page = repo.history_page(&ids[4], 0, 2, || true).unwrap();
+    assert_eq!(page.entries[0].commit.id, ids[4]);
+    assert_eq!(page.entries[1].commit.id, ids[3]);
+    let range = page.entries[1].range;
+    assert_eq!(range.parent_id().as_ref(), Some(&ids[2]));
+    let diff = repo.range_preview_while(range, &path, || true).unwrap().formatted.unwrap();
+    assert_eq!(diff.old.blocks[1].text.text, "Version 2");
+    assert_eq!(diff.new.blocks[1].text.text, "Version 3");
+    let RevisionFile::Text { source, .. } = repo.revision_file(range, &path, || true).unwrap() else { panic!() };
+    assert!(source.contains("Version 3"));
+    assert!(repo.history_page(&ids[4], 0, 2, || false).is_err());
+    let second = repo.history_page(&ids[4], page.next.unwrap(), 2, || true).unwrap();
+    assert_eq!(second.entries[0].commit.id, ids[2]);
+    let last = repo.history_page(&ids[4], second.next.unwrap(), 2, || true).unwrap();
+    assert_eq!(last.entries.len(), 1);
+    assert!(last.next.is_none());
+    assert!(last.entries[0].range.parent_id().is_none());
+    assert!(last.entries[0].changes.iter().all(|c| c.kind == 'A'));
+    assert!(repo.history_page(&ids[5], 4, 2, || true).unwrap().next.is_none());
+    assert_eq!(repo.status().unwrap().head.as_ref(), Some(&ids[5]));
+}
+
+#[test]
+fn history_visits_both_merge_parents_and_pages_past_two_hundred_commits() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let id = store.create_from(&doc("Original")).unwrap();
+    let base = repo.commit("initial").unwrap().unwrap();
+    let initial = repo.repo.find_commit(Oid::from_str(&base).unwrap()).unwrap();
+    store.rename(&id, "New title").unwrap();
+    repo.commit("rename").unwrap();
+    let main = repo.repo.head().unwrap().peel_to_commit().unwrap();
+    let author = Signature::now("Tester", "test@example.invalid").unwrap();
+    let branch = repo.repo.commit(None, &author, &author, "other branch", &initial.tree().unwrap(), &[&initial]).unwrap();
+    let tree = main.tree().unwrap();
+    let mut tip = repo.repo.commit(None, &author, &author, "merge", &tree, &[&main, &repo.repo.find_commit(branch).unwrap()]).unwrap();
+    let page = repo.history_page(&tip.to_string(), 0, 4, || true).unwrap();
+    assert_eq!(page.entries.len(), 4);
+    assert!(page.entries[0].changes.is_empty());
+    assert_eq!(page.entries[0].range.parent_id(), Some(main.id().to_string()));
+    assert!(page.entries.iter().any(|e| e.commit.id == branch.to_string()));
+    for i in 0..200 {
+        tip = repo.repo.commit(None, &author, &author, &format!("save {i}"), &tree, &[&repo.repo.find_commit(tip).unwrap()]).unwrap();
+    }
+    let last = repo.history_page(&tip.to_string(), 200, 20, || true).unwrap();
+    assert_eq!(last.entries.len(), 4);
+    assert_eq!(last.entries[0].commit.message, "merge");
+    assert_eq!(last.entries[3].commit.id, base);
+    assert!(last.next.is_none());
 }
 
 #[test]
@@ -505,6 +577,12 @@ fn commits_use_lfs_pointers_and_history_tracks_ids_across_moves() {
     let pointer = Pointer::parse(blob.content()).unwrap().unwrap();
     assert_eq!(pointer.size, 13);
     assert_eq!(std::fs::read(lib.0.join("Images/picture.png")).unwrap(), b"picture bytes");
+    let range = repo.history_page(&first, 0, 20, || true).unwrap().entries[0].range;
+    std::fs::write(lib.0.join("Images/picture.png"), b"working copy").unwrap();
+    let RevisionFile::Image(cached) = repo.revision_file(range, "Images/picture.png", || true).unwrap() else { panic!() };
+    assert!(cached.starts_with(repo.root.join(".quiet/git-preview")));
+    assert_eq!(std::fs::read(cached).unwrap(), b"picture bytes");
+    assert_eq!(std::fs::read(lib.0.join("Images/picture.png")).unwrap(), b"working copy");
     let folder = store.create_from_in(&doc("Moved"), None).unwrap(); store.set_parent(&id, Some(&folder)).unwrap();
     store.rename(&id, "Renamed").unwrap();
     repo.commit("moved").unwrap();
@@ -535,13 +613,30 @@ fn status_counts_commits_to_push_and_pull() {
     let second = Library::new(); let peer = LibraryRepo::clone_into(server.0.to_str().unwrap(), &second.0, &auth).unwrap();
     let mut b = second.store(); configure(&peer, &server.0);
     assert_eq!(counts(&peer), (0, 0));
-    for name in ["Remote edit", "Another remote edit"] { a.rename(&id, name).unwrap(); repo.commit(name).unwrap(); }
+    for name in ["Remote edit", "Another remote edit"] {
+        a.rename(&id, name).unwrap();
+        let mut edit = a.load(&id).unwrap();
+        edit.blocks.push(crate::model::Block::text(name));
+        a.save(&id, &edit).unwrap();
+        repo.commit(name).unwrap();
+    }
     assert_eq!(counts(&repo), (2, 0));
     repo.push(&auth).unwrap();
     let original = peer.head_oid();
     let mut status = peer.status().unwrap();
     status.update_commit_counts(peer.refresh_commit_counts(&server.0.to_string_lossy(), &auth).unwrap());
     assert_eq!((status.ahead, status.behind), (0, 2));
+    let pending = status.remote_diff.unwrap();
+    assert_eq!((pending.range.commits, pending.range.pulled), (2, false));
+    let path = format!("Notes/{id}.xml");
+    let note = pending.changes.iter().find(|c| c.path == path).unwrap();
+    assert_eq!(note.document.as_ref().unwrap().title, "Another remote edit");
+    assert!(!note.staged && !note.unstaged);
+    let preview = peer.range_preview_while(pending.range, &path, || true).unwrap();
+    assert!(preview.formatted.is_some());
+    let lines = preview.source.unwrap().lines().unwrap();
+    assert!(lines.iter().any(|l| l.content.contains("Remote edit")));
+    assert!(lines.iter().any(|l| l.content.contains("Another remote edit")));
     assert!(status.changes.is_empty());
     assert_eq!(peer.head_oid(), original);
     assert_eq!(b.load(&id).unwrap().title.text, "Original");
@@ -549,9 +644,60 @@ fn status_counts_commits_to_push_and_pull() {
     assert_eq!(counts(&peer), (0, 0));
 
     b.rename(&id, "Local edit").unwrap(); peer.commit("local").unwrap();
+    let recent = second.git().status().unwrap().remote_diff.unwrap().range;
+    assert!(recent.pulled);
+    assert_eq!(recent.commits, 2);
+    let preview = peer.range_preview_while(recent, &path, || true).unwrap();
+    let lines = preview.source.unwrap().lines().unwrap();
+    assert!(lines.iter().any(|l| l.content.contains("Another remote edit")));
+    assert!(!lines.iter().any(|l| l.content.contains("Local edit")));
     a.rename(&id, "Remote edit after pull").unwrap(); repo.commit("remote").unwrap(); repo.push(&auth).unwrap();
     peer.fetch_status(&auth).unwrap();
     assert_eq!(counts(&peer), (1, 1));
+    let incoming = peer.status().unwrap().remote_diff.unwrap();
+    assert!(!incoming.range.pulled);
+    let preview = peer.range_preview_while(incoming.range, MANIFEST, || true).unwrap();
+    assert!(preview.lines.iter().any(|l| l.content.contains("Remote edit after pull")));
+    assert!(!preview.lines.iter().any(|l| l.content.contains("Local edit")));
+}
+
+#[test]
+fn incoming_changes_use_commit_snapshots_even_with_local_edits() {
+    let server = Library::new(); Repository::init_bare(&server.0).unwrap();
+    let source = Library::new(); let mut a = source.store(); a.enable_git().unwrap();
+    let repo = source.git(); configure(&repo, &server.0);
+    let old = a.create_from(&doc("Old note")).unwrap();
+    repo.commit("initial").unwrap();
+    let auth = Auth::default(); repo.push(&auth).unwrap();
+    let target = Library::new(); let mut b = target.store(); b.enable_git().unwrap();
+    let peer = target.git(); configure(&peer, &server.0);
+    peer.fetch_status(&auth).unwrap();
+    assert!(!peer.status().unwrap().has_local_edits());
+    assert!(b.git_pull(&auth).unwrap());
+    let initial = peer.status().unwrap().remote_diff.unwrap();
+    assert!(initial.range.pulled);
+    assert_eq!(initial.range.commits, 1);
+
+    b.rename(&old, "Local draft").unwrap();
+    a.delete(&old).unwrap(); a.permanently_delete(&old).unwrap();
+    let new = a.create_from(&doc("New note")).unwrap();
+    repo.commit("replace").unwrap(); repo.push(&auth).unwrap();
+    peer.fetch_status(&auth).unwrap();
+    let status = peer.status().unwrap();
+    assert!(status.has_local_edits());
+    let incoming = status.remote_diff.unwrap();
+    for (id, kind, title) in [(&old, 'D', "Old note"), (&new, 'A', "New note")] {
+        let path = format!("Notes/{id}.xml");
+        let change = incoming.changes.iter().find(|c| c.path == path).unwrap();
+        assert_eq!(change.kind, kind);
+        assert_eq!(change.document.as_ref().unwrap().title, title);
+        assert!(peer.range_preview_while(incoming.range, &path, || false).is_err());
+        let preview = peer.range_preview_while(incoming.range, &path, || true).unwrap();
+        assert!(preview.source.is_some());
+    }
+    assert!(b.git_pull(&auth).is_err());
+    assert_eq!(b.load(&old).unwrap().title.text, "Local draft");
+    assert!(!target.0.join(format!("Notes/{new}.xml")).exists());
 }
 
 #[test]
@@ -809,6 +955,9 @@ fn automatic_pull_uses_saved_settings_and_rechecks_the_worktree_before_applying(
     assert_eq!(b.load(&id).unwrap().title.text, "Remote update");
     let status = cloned.status().unwrap();
     assert_eq!((status.ahead, status.behind), (0, 0));
+    let recent = status.remote_diff.unwrap();
+    assert!(recent.range.pulled);
+    assert_eq!(recent.changes[0].path, MANIFEST);
     assert!(cloned.prepare_auto_pull(&auth).unwrap().is_none());
 }
 
@@ -853,8 +1002,17 @@ fn historical_images_and_titles_are_independent_of_current_files() {
     store.load_for_edit(&id, false).unwrap();
     store.rename(&id, "Current title").unwrap();
     std::fs::write(lib.0.join("Images/image.png"), b"current picture").unwrap();
+    document.title = RichText::plain("Current title");
+    store.save(&id, &document).unwrap();
     repo.commit("current").unwrap();
     assert_eq!(store.git_versions(&id).unwrap().len(), 2);
+    let range = repo.remote_diff("main", Some(Oid::from_str(&commit).unwrap()), Some(repo.head_oid()), 0, 1).unwrap().unwrap().range;
+    let diff = repo.range_preview_while(range, &format!("Notes/{id}.xml"), || true).unwrap().formatted.unwrap();
+    for (doc, expected) in [(diff.old, "old picture"), (diff.new, "current picture")] {
+        let src = &doc.asset_sources()[0];
+        assert!(src.starts_with(".quiet/git-preview/"));
+        assert_eq!(std::fs::read(lib.0.join(src)).unwrap(), expected.as_bytes());
+    }
     let version = store.git_versions(&id).unwrap().into_iter().find(|v| v.name.ends_with(&commit)).unwrap();
     let preview = store.version_document(&id, &version.name).unwrap();
     assert_eq!(preview.title.text, "Old title");
@@ -1525,6 +1683,12 @@ fn a_current_worktree_can_commit_on_top_of_v4_git_history() {
     let commit = store.git_commit("publish current worktree").unwrap().unwrap();
     assert!(repo.revision(&old.to_string(), &id).is_err());
     assert!(repo.revision(&commit, &id).unwrap().contains("Current format"));
+    let page = repo.history_page(&commit, 0, 1, || true).unwrap();
+    assert!(page.entries[0].range.parent_id().is_none());
+    assert_eq!(page.next, Some(2));
+    let page = repo.history_page(&commit, 2, 1, || true).unwrap();
+    assert_eq!(page.entries[0].commit.message, "initial");
+    assert!(page.next.is_none());
     repo.push(&Auth::default()).unwrap();
     let cloned = Library::new(); LibraryRepo::clone_into(server.0.to_str().unwrap(), &cloned.0, &Auth::default()).unwrap();
     assert_eq!(cloned.store().load(&id).unwrap().title.text, "Current format");

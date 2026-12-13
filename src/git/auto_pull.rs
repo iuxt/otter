@@ -120,7 +120,7 @@ fn refresh_windows(writer: crate::store::Store, status: Option<Status>, baseline
             w.refresh_after_git(None, baselines, window, cx);
             if let Some(panel) = &mut w.git {
                 panel.set_status(status.clone());
-                panel.clear_preview(); panel.selected = None;
+                w.reload_git_preview(window, cx);
             }
         });
     }

@@ -113,7 +113,7 @@ fn is_blank_paragraph(block: &crate::model::Block) -> bool {
         && block.bg.is_none() && is_blank_line(&block.text.text)
 }
 
-fn number_lists(blocks: &mut [crate::model::Block]) {
+pub(crate) fn number_lists(blocks: &mut [crate::model::Block]) {
     use crate::model::BlockKind;
     let mut number = 0u32;
     for block in blocks {

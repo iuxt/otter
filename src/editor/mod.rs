@@ -10,6 +10,7 @@ pub(crate) mod drawing_scene;
 pub mod emoji;
 mod emoji_picker;
 mod file;
+pub(crate) use file::quick_look;
 mod find;
 mod gap;
 mod grid;

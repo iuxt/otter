@@ -8,6 +8,9 @@ use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc, time::Duration}
 mod auto_pull;
 pub(crate) use auto_pull::start_auto_pull;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum GitView { Local, Remote, History }
+
 pub(crate) struct GitPanel {
     name: Entity<TextField>, email: Entity<TextField>, remote: Entity<TextField>, lfs: Entity<TextField>,
     ssh_key: Entity<TextField>, ssh_passphrase: Entity<TextField>, lfs_ca_info: Entity<TextField>,
@@ -15,7 +18,8 @@ pub(crate) struct GitPanel {
     auto_pull_minutes: Option<u32>,
     pub(super) status: Option<Status>, settings_errors: BTreeMap<&'static str, String>,
     _settings_subs: Vec<Subscription>,
-    status_cache: StatusCache, remote_refresh: Option<(Arc<str>, bool)>,
+    status_cache: StatusCache, pub(super) remote_refresh: Option<(Arc<str>, bool)>,
+    pub(super) view: GitView, pub(super) history: crate::git_panel::GitHistory, pub(super) other_selected: Option<String>,
     pub(super) selected: Option<String>, pub(super) preview: Option<crate::git_panel::GitPreview>, pub(super) loading: bool,
     pub(super) source: bool, pub(super) request: Arc<()>,
     pub(super) files: std::rc::Rc<crate::git_panel::GitFiles>, pub(super) file_scroll: ListState,
@@ -69,7 +73,7 @@ impl Workspace {
             auto_pull_minutes: None,
             status: None, settings_errors: error.into_iter().map(|error| ("repository", error)).collect(), _settings_subs: Vec::new(),
             status_cache: Default::default(), remote_refresh: None,
-            selected: None, preview: None, loading: false, source: false, request: Arc::new(()),
+            view: GitView::Local, history: Default::default(), other_selected: None, selected: None, preview: None, loading: false, source: false, request: Arc::new(()),
             files: crate::git_panel::GitFiles::new(None), file_scroll: ListState::new(0, ListAlignment::Top, px(0.)),
             preview_task: None, preview_lock: Default::default(),
         };
@@ -156,6 +160,7 @@ impl Workspace {
         self.init_git_panel(cx);
         let saved_minutes = auto_pull::settings(cx).0;
         let panel = self.git.as_mut().unwrap();
+        let pulling = matches!(action, Action::Pull);
         let enabling = matches!(action, Action::Enable);
         if enabling { panel.settings_errors.remove("repository"); }
         let refresh = if let Action::Refresh { report_error } = action { Some(report_error) } else { None };
@@ -231,7 +236,10 @@ impl Workspace {
                 let status_loaded = result.is_ok();
                 match result {
                     Ok((status, notice)) => {
-                        if let Some(panel) = w.git.as_mut() { panel.set_status(status); }
+                        if let Some(panel) = w.git.as_mut() {
+                            panel.set_status(status);
+                            if pulling && refresh_all { panel.switch_git_view(GitView::Remote); }
+                        }
                         if !notice.is_empty() { w.show_toast(&notice, cx); }
                     },
                     Err(error) => {
@@ -250,17 +258,16 @@ impl Workspace {
                     let paths = (!refresh_all).then_some(&restored);
                     w.refresh_after_git(paths, &baselines, window, cx);
                     for handle in cx.windows().into_iter().filter(|h| h.window_id() != window.window_handle().window_id()).filter_map(|h| h.downcast::<Workspace>()) {
-                        let _ = handle.update(cx, |other, window, cx| other.refresh_after_git(paths, &baselines, window, cx));
+                        let _ = handle.update(cx, |other, window, cx| {
+                            other.refresh_after_git(paths, &baselines, window, cx);
+                            if pulling && let Some(panel) = &mut other.git {
+                                panel.set_status(w.git.as_ref().and_then(|p| p.status.clone()));
+                                other.reload_git_preview(window, cx);
+                            }
+                        });
                     }
                 }
-                if w.view == crate::app::View::Git {
-                    let path = w.git.as_ref().and_then(|p| p.status.as_ref().and_then(|s| {
-                        p.selected.as_ref().filter(|path| s.visible_changes().any(|c| &c.path == *path)).cloned()
-                            .or_else(|| s.visible_changes().find(|c| c.path.ends_with(".xml") || c.path.ends_with(".md")).or_else(|| s.visible_changes().next()).map(|c| c.path.clone()))
-                    }));
-                    if let Some(path) = path { w.select_git_change(path, window, cx); }
-                    else if let Some(p) = w.git.as_mut() { p.selected = None; }
-                }
+                w.reload_git_preview(window, cx);
                 drop(guard);
                 if status_loaded && let Some((report_error, auth)) = refresh.zip(remote_auth) {
                     w.refresh_git_remote(report_error, auth, window, cx);
@@ -284,12 +291,19 @@ impl Workspace {
         let task = cx.background_executor().spawn(async move { LibraryRepo::open(&root)?.refresh_commit_counts(&expected_remote, &auth) });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            let _ = this.update(cx, |w, cx| {
+            let _ = this.update_in(cx, |w, window, cx| {
                 let Some(panel) = &mut w.git else { return };
                 let Some((_, report_error)) = panel.remote_refresh.take_if(|(request, _)| Arc::ptr_eq(request, &remote)) else { return };
                 let Some(status) = panel.status.as_mut().filter(|s| s.remote == remote.as_ref()) else { return };
                 match result {
-                    Ok(counts) => status.update_commit_counts(counts),
+                    Ok(counts) => {
+                        let old = status.remote_diff.as_ref().map(|d| d.range);
+                        status.update_commit_counts(counts);
+                        if panel.view == GitView::Remote && old != panel.range() {
+                            panel.rebuild_git_files();
+                            w.reload_git_preview(window, cx);
+                        }
+                    },
                     Err(error) if report_error => w.show_toast_kind(ui::ToastKind::Error, &crate::settings::diagnostic(&format!("{error:#}")), cx),
                     Err(_) => {},
                 }

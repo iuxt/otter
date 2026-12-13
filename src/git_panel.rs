@@ -1,9 +1,11 @@
-//! Working-tree browser and read-only text / formatted block comparisons.
+//! Git changes, commit history and read-only text / formatted block comparisons.
 mod block;
 mod text;
+mod history;
+pub(super) use history::GitHistory;
 
-use crate::{app::{View, Workspace}, git::{Action, GitPanel}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};
-use fdl_core::{diff::{DiffChange, Kind}, git::{Change, ChangePreview, LibraryRepo, SourceDiff, Status}, manifest::NOTES, store::{DRAWING, FILES, IMAGE, Store}};
+use crate::{app::{View, Workspace}, git::{Action, GitPanel, GitView}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};
+use fdl_core::{diff::{DiffChange, Kind}, git::{Change, ChangePreview, LibraryRepo, CommitRange, SourceDiff, Status}, manifest::NOTES, store::{DRAWING, FILES, IMAGE}};
 use gpui::{prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
 
@@ -126,8 +128,8 @@ impl DiffRow {
 
 // Resolve names once per document. Siblings may even have identical titles,
 // so number remaining ties in UUID order without exposing file names.
-fn document_labels(status: &Status) -> HashMap<&str, String> {
-    let docs: BTreeMap<_, _> = status.visible_changes().filter_map(|c| c.document.as_deref())
+fn document_labels(changes: &[Change]) -> HashMap<&str, String> {
+    let docs: BTreeMap<_, _> = changes.iter().filter(|c| !c.auto_restore).filter_map(|c| c.document.as_deref())
         .map(|doc| (doc.id.as_str(), doc)).collect();
     let mut counts = HashMap::new();
     for doc in docs.values() { *counts.entry(crate::settings::display_title(&doc.title)).or_insert(0) += 1; }
@@ -158,10 +160,10 @@ fn document_labels(status: &Status) -> HashMap<&str, String> {
 
 // Keep paths for Git operations. Number resources within each document so
 // multiple changed boards or attachments remain distinguishable without UUIDs.
-fn labels(status: &Status) -> impl Iterator<Item = (&Change, String, String)> {
-    let names = document_labels(status);
+fn labels(changes: &[Change]) -> impl Iterator<Item = (&Change, String, String)> {
+    let names = document_labels(changes);
     let mut numbers = HashMap::new();
-    status.visible_changes().map(move |change| {
+    changes.iter().filter(|c| !c.auto_restore).map(move |change| {
         let path = change.path.as_str();
         let dir = path.split('/').next().unwrap_or_default();
         let kind = match dir {
@@ -186,14 +188,14 @@ fn labels(status: &Status) -> impl Iterator<Item = (&Change, String, String)> {
     })
 }
 
-fn drawing_comparison(sides: &[Option<String>; 2], from_index: bool) -> impl IntoElement {
+fn drawing_comparison(sides: &[Option<String>; 2], labels: [&'static str; 2]) -> impl IntoElement {
     let mut cards = div().w_full().flex().flex_wrap().gap(px(14.));
     for (i, source) in sides.iter().enumerate() {
         let Some(source) = source else { continue };
-        let (label, fg, bg) = if i == 0 {
-            (if from_index { tr("暂存区", "Index") } else { tr("上次提交", "Last commit") }, Theme::danger(), Theme::diff_removed_bg())
+        let (fg, bg) = if i == 0 {
+            (Theme::danger(), Theme::diff_removed_bg())
         } else {
-            (tr("工作区", "Working tree"), Theme::diff_added(), Theme::diff_added_bg())
+            (Theme::diff_added(), Theme::diff_added_bg())
         };
         let image = crate::editor::image::git_drawing_picture(source, "", 900.)
             .with_fallback(|| empty(tr("无法加载画板预览", "Drawing preview unavailable")).into_any_element());
@@ -203,7 +205,7 @@ fn drawing_comparison(sides: &[Option<String>; 2], from_index: bool) -> impl Int
             .child(div().absolute().inset(px(12.)).child(image.absolute().inset_0().min_w_0().min_h_0()));
         cards = cards.child(div().flex_grow().flex_shrink().flex_basis(px(280.)).min_w_0().rounded(px(8.)).overflow_hidden()
             .border_1().border_color(Theme::line_border())
-            .child(div().px(px(14.)).py(px(9.)).bg(bg).text_size(px(13.)).text_color(fg).child(label))
+            .child(div().px(px(14.)).py(px(9.)).bg(bg).text_size(px(13.)).text_color(fg).child(labels[i]))
             .child(canvas));
     }
     div().id("git-drawing-comparison").flex_1().min_h_0().overflow_y_scroll().px(px(18.)).pb(px(20.)).child(cards)
@@ -215,20 +217,26 @@ const FILES_PER_ITEM: usize = 5;
 
 struct FileRow { change: Change, title: String, detail: String, name: String }
 
+fn file_rows(changes: &[Change]) -> impl Iterator<Item = FileRow> {
+    labels(changes).map(|(change, title, detail)| {
+        let name = format!("{title} · {detail}");
+        FileRow { change: change.clone(), title, detail, name }
+    })
+}
+
 pub(super) struct GitFiles {
     lang: crate::settings::Lang, rows: Vec<FileRow>, by_path: HashMap<String, usize>, staged: usize, unstaged: bool,
 }
 
 impl GitFiles {
-    pub(super) fn new(status: Option<&Status>) -> Rc<Self> {
+    pub(super) fn new(changes: Option<&[Change]>) -> Rc<Self> {
         let mut files = Self { lang: crate::settings::lang(), rows: vec![], by_path: HashMap::new(), staged: 0, unstaged: false };
-        if let Some(status) = status {
-            for (change, title, detail) in labels(status) {
-                files.staged += usize::from(change.staged);
-                files.unstaged |= change.unstaged;
-                files.by_path.insert(change.path.clone(), files.rows.len());
-                let name = format!("{title} · {detail}");
-                files.rows.push(FileRow { change: change.clone(), title, detail, name });
+        if let Some(changes) = changes {
+            for row in file_rows(changes) {
+                files.staged += usize::from(row.change.staged);
+                files.unstaged |= row.change.unstaged;
+                files.by_path.insert(row.change.path.clone(), files.rows.len());
+                files.rows.push(row);
             }
         }
         Rc::new(files)
@@ -241,11 +249,31 @@ impl GitFiles {
 
 impl GitPanel {
     pub(super) fn set_status(&mut self, status: Option<Status>) {
-        self.files = GitFiles::new(status.as_ref());
+        self.status = status;
+        if self.view == GitView::Remote && self.status.as_ref().is_none_or(|s| s.remote.is_empty()) { self.switch_git_view(GitView::Local); }
+        else { self.rebuild_git_files(); }
+    }
+
+    pub(super) fn range(&self) -> Option<CommitRange> {
+        self.status.as_ref()?.remote_diff.as_ref().map(|d| d.range)
+    }
+
+    pub(super) fn switch_git_view(&mut self, view: GitView) {
+        if self.view == view { return }
+        if self.view == GitView::Remote || view == GitView::Remote { std::mem::swap(&mut self.selected, &mut self.other_selected); }
+        self.view = view;
+        self.file_scroll = ListState::new(0, ListAlignment::Top, px(0.));
+        self.rebuild_git_files();
+    }
+
+    pub(super) fn rebuild_git_files(&mut self) {
+        let changes = self.status.as_ref().and_then(|s| if self.view == GitView::Remote {
+            s.remote_diff.as_ref().map(|d| d.changes.as_slice())
+        } else { Some(s.changes.as_slice()) });
+        self.files = GitFiles::new(changes);
         let top = self.file_scroll.logical_scroll_top();
         self.file_scroll.reset(self.files.rows.len().div_ceil(FILES_PER_ITEM));
         self.file_scroll.scroll_to(top);
-        self.status = status;
     }
 
     pub(super) fn clear_preview(&mut self) {
@@ -255,6 +283,7 @@ impl GitPanel {
         // Only the panel owns a strong reference. Replacing it invalidates all workers.
         self.request = Arc::new(());
         self.preview = None;
+        self.history.revision = None;
         self.loading = false;
         self.source = false;
     }
@@ -271,18 +300,50 @@ impl Workspace {
         self.git_action(Action::Refresh { report_error: false }, window, cx);
     }
 
+    pub(super) fn reload_git_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.git else { return };
+        p.clear_preview();
+        if self.view != View::Git { return }
+        if p.view == GitView::History { return self.resume_git_history(window, cx) }
+        let rows = &p.files.rows;
+        let path = p.selected.take().filter(|path| p.files.by_path.contains_key(path)).or_else(|| {
+            rows.iter().find(|r| r.change.path.ends_with(".xml") || r.change.path.ends_with(".md"))
+                .or_else(|| rows.first()).map(|r| r.change.path.clone())
+        });
+        if let Some(path) = path { self.select_git_change(path, window, cx); }
+        cx.notify();
+    }
+
     pub(crate) fn select_git_change(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.init_git_panel(cx);
         let p = self.git.as_mut().unwrap();
+        if !p.files.by_path.contains_key(&path) { return }
+        let range = if p.view == GitView::Remote { p.range() } else { None };
+        p.selected = Some(path.clone());
+        self.load_git_preview(range, path, false, window, cx);
+    }
+
+    fn load_git_preview(&mut self, range: Option<CommitRange>, path: String, full: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(p) = &mut self.git else { return };
         p.clear_preview();
         let request = Arc::downgrade(&p.request);
         let lock = p.preview_lock.clone();
         let pending = request.clone();
-        p.selected = Some(path.clone()); p.loading = true;
-        let root = Store::root_dir();
+        p.loading = true;
+        let root = self.store.library_root();
         let task = cx.background_executor().spawn(async move {
             let _guard = lock.lock().await;
-            LibraryRepo::open(&root).and_then(|r| r.change_preview_while(&path, || pending.strong_count() != 0)).and_then(GitPreviewData::new).map_err(|e| format!("{e:#}"))
+            let current = || pending.strong_count() != 0;
+            LibraryRepo::open(&root).and_then(|r| {
+                if full && let Some(range) = range {
+                    return r.revision_file(range, &path, current).map(history::Preview::revision)
+                }
+                let preview = match range {
+                    Some(range) => r.range_preview_while(range, &path, current),
+                    None => r.change_preview_while(&path, current),
+                }?;
+                GitPreviewData::new(preview).map(history::Preview::Diff)
+            }).map_err(|e| format!("{e:#}"))
         });
         p.preview_task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
@@ -290,7 +351,8 @@ impl Workspace {
                 let Some(p) = w.git.as_mut().filter(|_| request.strong_count() != 0) else { return };
                 p.loading = false;
                 match result {
-                    Ok(preview) => p.preview = Some(GitPreview::new(preview)),
+                    Ok(history::Preview::Diff(preview)) => p.preview = Some(GitPreview::new(preview)),
+                    Ok(history::Preview::File(file)) => p.history.revision = Some(file.into()),
                     Err(e) => w.show_toast_kind(ui::ToastKind::Error, &crate::settings::diagnostic(&e), cx),
                 }
                 cx.notify();
@@ -332,7 +394,7 @@ impl Workspace {
         }));
     }
 
-    fn git_file_row(i: usize, row: &FileRow, selected: bool, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn git_file_row(i: usize, row: &FileRow, selected: bool, busy: bool, remote: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let FileRow { change, title, detail, name } = row;
         let path = change.path.clone();
         let open_id = change.document.as_ref().filter(|_| path.starts_with("Notes/")).map(|doc| doc.id.clone());
@@ -356,7 +418,7 @@ impl Workspace {
                     .child(div().text_size(px(10.)).text_color(color).child(label))
                     .when(change.staged, |d| d.child(div().text_size(px(10.)).text_color(Theme::diff_added())
                         .child(if change.unstaged { tr("部分已暂存", "Partly staged") } else { tr("已暂存", "Staged") })))))
-            .child(div().flex_none().flex().items_center().gap(px(2.))
+            .when(!remote, |d| d.child(div().flex_none().flex().items_center().gap(px(2.))
                 .child(tool(("git-open", i), Tool::Open, tr("打开文件", "Open file"), can_open)
                     .when(can_open, |d| d.on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation();
@@ -375,23 +437,61 @@ impl Workspace {
                     .when(!busy && can_discard, |d| d.on_click(cx.listener(move |w, _, _, cx| {
                         cx.stop_propagation(); w.confirm = Some(crate::app::Confirm::GitDiscard(discard_path.clone())); cx.notify();
                     })))))
+            )
             .on_click(cx.listener(move |w, _, window, cx| w.select_git_change(path.clone(), window, cx)))
     }
 
     pub(crate) fn render_git(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if let Some(p) = &mut self.git && p.files.lang != crate::settings::lang() {
-            p.files = GitFiles::new(p.status.as_ref());
+            p.rebuild_git_files();
         }
         let header = crate::trash::page_header(self, tr("Git 变更", "Git changes"), 26., cx);
         let Some(p) = &self.git else { return div().child(header).into_any_element() };
         let status = p.status.as_ref();
+        let remote = p.view == GitView::Remote;
+        let range = p.range();
+        let recent = range.is_some_and(|r| r.pulled);
+        let has_remote = status.is_some_and(|s| !s.remote.is_empty());
+        let local = if remote { status.map_or(0, |s| s.visible_changes().count()) } else { p.files.rows.len() };
+        let incoming = status.and_then(|s| s.remote_diff.as_ref()).map_or(0, |d| d.changes.len());
+        let mut views = vec![(GitView::Local, format!("{} {local}", tr("本地", "Local")))];
+        if has_remote {
+            views.push((GitView::Remote, format!("{} {incoming}", if recent { tr("最近拉取", "Last pull") } else { tr("远程", "Remote") })));
+        }
+        views.push((GitView::History, tr("历史", "History").to_string()));
+        let mut tabs = div().w(px(if has_remote { 256. } else { 170. })).max_w(relative(0.62)).h(px(28.)).flex_none().p(px(2.)).flex().gap(px(2.)).rounded(px(9.)).bg(Theme::fill_hover_strong());
+        for (i, (view, label)) in views.into_iter().enumerate() {
+            let active = p.view == view;
+            tabs = tabs.child(div().id(("git-view", i)).flex_1().min_w_0().h_full().flex().items_center().justify_center().rounded(px(7.)).text_size(px(12.))
+                .when(active, |d| d.bg(theme::raised(Theme::bg_body())).shadow(theme::shadow_button()))
+                .when(!active, |d| d.cursor_pointer().text_color(Theme::text_caption()).hover(|s| s.text_color(Theme::text()))
+                    .on_click(cx.listener(move |w, _, window, cx| {
+                        if let Some(p) = &mut w.git { p.switch_git_view(view); }
+                        w.reload_git_preview(window, cx);
+                    })))
+                .child(div().truncate().child(label)));
+        }
+        let branch = status.map(|s| s.branch.as_str()).unwrap_or("—");
+        let (ahead, behind) = status.map_or((0, 0), |s| (s.ahead, s.behind));
+        let summary = if p.view == GitView::History {
+            format!("{branch} · {}", tr("提交历史", "Commit history"))
+        } else if remote {
+            let label = if recent { tr("最近拉取", "Last pull") } else { tr("待拉取", "Incoming") };
+            let commits = range.map_or(behind, |r| r.commits);
+            let number = if commits == 1 { tr("1 次提交", "1 commit").to_string() } else { crate::localized_format!("{} 次提交", "{} commits", commits) };
+            format!("origin/{branch} · {label} · {number}")
+        } else { format!("{branch} · {}", tr("本地工作区", "Local working tree")) };
+        let panel = div().size_full().flex().flex_col().text_color(Theme::text()).child(header)
+            .child(div().flex_none().min_h(px(44.)).px(px(20.)).py(px(7.)).flex().items_center().gap(px(10.)).border_b_1().border_color(Theme::line_border())
+                .child(tabs)
+                .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(Theme::text_caption()).child(summary)));
+        if p.view == GitView::History { return panel.child(self.render_git_history(p, cx)).into_any_element() }
         let count = p.files.rows.len();
         let staged = p.files.staged;
         let unstaged = p.files.unstaged;
         let busy = self.store.file_task_busy() || self.tree_writes_pending();
         let has_changes = status.is_some_and(|s| !s.changes.is_empty());
-        let can_commit = has_changes && !busy;
-        let (ahead, behind) = status.map_or((0, 0), |s| (s.ahead, s.behind));
+        let can_commit = !remote && has_changes && !busy;
         let selected_label = p.selected.as_deref().and_then(|path| p.files.name(path));
         let mut files = div().flex_1().min_h_0();
         if count > 0 {
@@ -401,18 +501,23 @@ impl Workspace {
                 let start = group * FILES_PER_ITEM;
                 div().px(px(8.)).children((start..(start + FILES_PER_ITEM).min(count)).map(|i| {
                     let row = &rows.rows[i];
-                    Self::git_file_row(i, row, selected.as_ref() == Some(&row.change.path), busy, cx)
+                    Self::git_file_row(i, row, selected.as_ref() == Some(&row.change.path), busy, remote, cx)
                 })).into_any_element()
             })).size_full().py(px(8.));
             files = scrolling_list(&p.file_scroll, items);
         }
-        if count == 0 {
+        let remote_empty = if p.remote_refresh.is_some() { tr("正在检查远程更新…", "Checking for updates…") }
+            else if range.is_some() { tr("这些提交没有文件差异。", "No file changes in these commits.") }
+            else if behind > 0 { tr("无法对比远程版本。", "Remote comparison unavailable.") }
+            else { tr("没有待拉取的更新。", "No incoming changes.") };
+        if count == 0 && !remote {
             files = files.p(px(8.)).child(div().p(px(16.)).text_size(px(12.)).line_height(px(20.)).text_color(Theme::text_caption())
                 .child(if has_changes { tr("空行和等价的 XML 源码变更已隐藏，提交时会还原。", "Blank-line and equivalent XML source changes are hidden and will be restored on commit.") }
                     else if status.is_some() { tr("工作区干净，没有未提交的变更。", "Working tree clean. No uncommitted changes.") }
                     else { tr("刷新后查看文档库的变更。", "Refresh to see library changes.") }));
         }
-        let branch = status.map(|s| s.branch.clone()).unwrap_or_else(|| "—".into());
+        let diverged = ahead > 0 && behind > 0;
+        let blocked = diverged || status.is_some_and(Status::has_local_edits);
         let left = div().w(px(256.)).max_w(relative(0.45)).flex_none().h_full().flex().flex_col().border_r_1().border_color(Theme::line_border())
             .child(div().min_h(px(48.)).flex_none().pl(px(14.)).pr(px(8.)).py(px(6.)).flex().flex_wrap().items_center().content_center().gap_y(px(4.))
                 .child(tool("git-panel-commit-tool", Tool::Commit, if staged > 0 { tr("提交已暂存变更", "Commit staged changes") } else { tr("提交本地变更", "Commit local changes") }, can_commit)
@@ -433,56 +538,75 @@ impl Workspace {
                 .child(div().id("git-change-count").flex_none().ml(auto()).pl(px(4.)).whitespace_nowrap().text_size(px(11.)).text_color(Theme::text_caption())
                     .child(count.to_string()).tip(tr("变更文件", "Changed files"), None)))
             .child(files)
-            .child(div().flex_none().p(px(14.)).border_t_1().border_color(Theme::line_border()).flex().flex_col().gap(px(10.))
+            .when(remote && behind > 0, |d| d.child(div().flex_none().p(px(14.)).border_t_1().border_color(Theme::line_border()).flex().flex_col().gap(px(10.))
+                .when(blocked, |d| d.child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(if diverged {
+                    tr("本地与远程历史已分叉，无法快进拉取。", "Branches have diverged. Fast-forward unavailable.")
+                } else { tr("请先提交本地变更，再拉取远程更新。", "Commit local changes before pulling.") })))
+                .child(ui::primary_button("git-pull-all", tr("拉取全部更新", "Pull all updates"))
+                    .when(busy || blocked, |d| d.opacity(0.45))
+                    .when(!busy && !blocked, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Pull, window, cx)))))))
+            .when(!remote, |d| d.child(div().flex_none().p(px(14.)).border_t_1().border_color(Theme::line_border()).flex().flex_col().gap(px(10.))
                 .child(div().text_size(px(11.)).text_color(Theme::text_caption()).child(if staged > 0 { tr("仅提交已暂存的变更", "Commit staged changes only") } else { tr("提交文档库中的全部变更", "Commit all library changes") }))
                 .child(div().px(px(9.)).py(px(7.)).border_1().border_color(Theme::line_border()).rounded(px(6.)).child(p.message.clone()))
                 .child(ui::primary_button("git-panel-commit", if staged > 0 { tr("提交已暂存变更", "Commit staged changes") } else { tr("提交本地变更", "Commit local changes") })
                     .when(!can_commit, |d| d.opacity(0.45))
-                    .when(can_commit, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Commit, window, cx))))));
+                    .when(can_commit, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Commit, window, cx)))))));
         let mut diff = div().flex_1().min_w_0().h_full().flex().flex_col();
         if let Some(preview) = &p.preview {
-            let source_loading = p.source && p.loading;
-            let rows = match (&preview.source, p.source) {
-                (Some(XmlRows::Ready(rows)), true) => rows,
-                _ => preview.formatted.as_ref().unwrap_or(&preview.text),
-            };
-            let (added, removed) = rows.counts;
-            diff = diff.child(div().flex_none().min_h(px(72.)).p(px(18.)).flex().flex_col().gap(px(7.))
-                .child(div().flex().items_center().gap(px(12.))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(selected_label.unwrap_or_default()))
-                    .when(!preview.binary && !source_loading, |d| d
-                        .child(div().flex_none().text_size(px(12.)).text_color(Theme::diff_added()).child(format!("+{added}")))
-                        .child(div().flex_none().text_size(px(12.)).text_color(Theme::danger()).child(format!("−{removed}")))))
-                .child(div().flex().items_center().justify_between().gap(px(8.))
-                    .child(div().min_w_0().truncate().text_size(px(11.)).text_color(Theme::text_caption()).child(if preview.from_index {
-                        tr("暂存区 → 工作区 · 只读对比", "Index → Working tree · Read only")
-                    } else { tr("上次提交 → 工作区 · 只读对比", "Last commit → Working tree · Read only") }))
-                    .when(preview.source.is_some(), |d| d.child(ui::secondary_button("git-diff-source", if p.source { tr("查看正文", "Show text") } else { tr("查看源码", "Show source") })
-                        .on_click(cx.listener(|w, _, window, cx| w.toggle_git_source(window, cx)))))));
-            if source_loading {
-                diff = diff.child(empty(tr("正在载入对比…", "Loading diff…")));
-            } else if let Some(sides) = &preview.drawing {
-                diff = diff.child(drawing_comparison(sides, preview.from_index));
-            } else if preview.binary {
-                diff = diff.child(empty(tr("图片或附件内容已变更，不提供文本对比。", "Image or attachment changed. No text diff available.")));
-            } else if added == 0 && removed == 0 {
-                diff = diff.child(empty(if !p.source && matches!(&preview.source, Some(XmlRows::Ready(rows)) if !rows.rows.is_empty()) {
-                    tr("正文文字相同，可查看源码中的格式或样式变更。", "Text is unchanged. View source to inspect formatting or style changes.")
-                } else { tr("没有可显示的变更。", "No changes to display.") }));
-            } else {
-                diff = diff.child(rows.render());
-            }
+            let sides = if remote && recent { [tr("拉取前", "Before pull"), tr("拉取后", "After pull")] }
+                else if remote { [if diverged { tr("共同祖先", "Merge base") } else { tr("本地提交", "Local commit") }, tr("远程版本", "Remote version")] }
+                else { [if preview.from_index { tr("暂存区", "Index") } else { tr("上次提交", "Last commit") }, tr("工作区", "Working tree")] };
+            diff = Self::git_comparison(p, preview, selected_label.unwrap_or_default(), sides, None, cx);
         } else if p.loading {
             diff = diff.child(empty(tr("正在载入对比…", "Loading diff…")));
-        } else if !has_changes && status.is_some() {
+        } else if remote && count == 0 {
+            diff = diff.child(empty(remote_empty));
+        } else if !remote && !has_changes && status.is_some() {
             diff = diff.child(empty(tr("所有变更均已提交", "All changes committed")));
         } else if count > 0 || status.is_none() {
             diff = diff.child(empty(tr("选择文件，查看变更对比", "Select a file to compare changes")));
         }
-        div().size_full().flex().flex_col().text_color(Theme::text()).child(header)
-            .child(div().flex_none().min_h(px(44.)).px(px(20.)).py(px(7.)).flex().flex_wrap().items_center().gap(px(10.)).border_b_1().border_color(Theme::line_border())
-                .child(div().flex_1().text_size(px(12.)).text_color(Theme::text_caption()).child(format!("{branch} · {}", tr("本地工作区", "Local working tree")))))
-            .child(div().flex_1().min_h_0().flex().child(left).child(diff)).into_any_element()
+        panel.child(div().flex_1().min_h_0().flex().child(left).child(diff)).into_any_element()
+    }
+
+    fn git_comparison(p: &GitPanel, preview: &GitPreview, name: String, sides: [&'static str; 2],
+        history: Option<(String, Stateful<Div>)>, cx: &mut Context<Self>) -> Div {
+        let mut diff = div().flex_1().min_w_0().h_full().flex().flex_col();
+        let (caption, action) = match history {
+            Some((caption, button)) => (caption, Some(button)),
+            None => (format!("{} → {} · {}", sides[0], sides[1], tr("只读对比", "Read only")), None),
+        };
+        let source_loading = p.source && p.loading;
+        let rows = match (&preview.source, p.source) {
+            (Some(XmlRows::Ready(rows)), true) => rows,
+            _ => preview.formatted.as_ref().unwrap_or(&preview.text),
+        };
+        let (added, removed) = rows.counts;
+        diff = diff.child(div().flex_none().min_h(px(72.)).p(px(18.)).flex().flex_col().gap(px(7.))
+            .child(div().flex().items_center().gap(px(12.))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::MEDIUM).child(name))
+                .when(!preview.binary && !source_loading, |d| d
+                    .child(div().flex_none().text_size(px(12.)).text_color(Theme::diff_added()).child(format!("+{added}")))
+                    .child(div().flex_none().text_size(px(12.)).text_color(Theme::danger()).child(format!("−{removed}"))))
+                .when_some(action, |d, a| d.child(a)))
+            .child(div().flex().items_center().justify_between().gap(px(8.))
+                .child(div().min_w_0().truncate().text_size(px(11.)).text_color(Theme::text_caption()).child(caption))
+                .when(preview.source.is_some(), |d| d.child(ui::secondary_button("git-diff-source", if p.source { tr("查看正文", "Show text") } else { tr("查看源码", "Show source") })
+                    .on_click(cx.listener(|w, _, window, cx| w.toggle_git_source(window, cx)))))));
+        if source_loading {
+            diff = diff.child(empty(tr("正在载入对比…", "Loading diff…")));
+        } else if let Some(drawings) = &preview.drawing {
+            diff = diff.child(drawing_comparison(drawings, sides));
+        } else if preview.binary {
+            diff = diff.child(empty(tr("图片或附件内容已变更，不提供文本对比。", "Image or attachment changed. No text diff available.")));
+        } else if added == 0 && removed == 0 {
+            diff = diff.child(empty(if !p.source && matches!(&preview.source, Some(XmlRows::Ready(rows)) if !rows.rows.is_empty()) {
+                tr("正文文字相同，可查看源码中的格式或样式变更。", "Text is unchanged. View source to inspect formatting or style changes.")
+            } else { tr("没有可显示的变更。", "No changes to display.") }));
+        } else {
+            diff = diff.child(rows.render());
+        }
+        diff
     }
 }
 
@@ -549,7 +673,7 @@ mod tests {
             }),
                 kind: 'D', staged: true, unstaged: false, auto_restore: false }).collect();
         let status = Status { changes, ..Default::default() };
-        let rows = labels(&status).collect::<Vec<_>>();
+        let rows = labels(&status.changes).collect::<Vec<_>>();
         assert!(rows[..3].iter().all(|(_, title, _)| title == "Sketches"));
         assert_ne!(rows[0].2, rows[1].2);
         for (change, title, detail) in rows {
@@ -565,7 +689,7 @@ mod tests {
             Change { path: format!("Notes/{id}.xml"), document: Some(doc.into()), kind: 'D', staged: false, unstaged: true, auto_restore: false }
         }).collect();
         let status = Status { changes, ..Default::default() };
-        assert_eq!(labels(&status).map(|(_, title, _)| title).collect::<Vec<_>>(), ["Sketch (2)", "Sketch (3)", "Sketch (1)"]);
+        assert_eq!(labels(&status.changes).map(|(_, title, _)| title).collect::<Vec<_>>(), ["Sketch (2)", "Sketch (3)", "Sketch (1)"]);
     }
 
     #[test]
@@ -579,7 +703,7 @@ mod tests {
             }
         }
         let status = Status { changes, ..Default::default() };
-        let rows = labels(&status).collect::<Vec<_>>();
+        let rows = labels(&status.changes).collect::<Vec<_>>();
         assert_eq!(rows[0].1, "Team › West › Sketch (2)");
         assert_eq!(rows[2].1, "Team › West › Sketch (1)");
         assert_eq!(rows[4].1, "Team › East › Sketch");
