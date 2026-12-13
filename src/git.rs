@@ -1,12 +1,12 @@
 //! Library Git settings. All repository and network work runs off the UI thread.
 use crate::{app::Workspace, editor::core::Core, input::{TextField, TextFieldEvent}, settings::tr, theme::{self, Theme}, ui};
 use async_lock::Mutex;
-use fdl_core::git::{Auth, Config, LibraryRepo, Status, StatusCache};
+use fdl_core::git::{Auth, Config, LibraryRepo, Status, StatusCache, MergePlan, MergeChoice, PullResult};
 use gpui::{prelude::FluentBuilder, *};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc, time::Duration};
 
 mod auto_pull;
-pub(crate) use auto_pull::start_auto_pull;
+pub(crate) use auto_pull::{start_auto_pull, pull_pending};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GitView { Local, Remote, History }
@@ -16,6 +16,7 @@ pub(crate) struct GitPanel {
     ssh_key: Entity<TextField>, ssh_passphrase: Entity<TextField>, lfs_ca_info: Entity<TextField>,
     username: Entity<TextField>, token: Entity<TextField>, pub(super) message: Entity<TextField>,
     auto_pull_minutes: Option<u32>,
+    pub(super) merge: Option<crate::git_panel::MergeReview>,
     pub(super) status: Option<Status>, settings_errors: BTreeMap<&'static str, String>,
     _settings_subs: Vec<Subscription>,
     status_cache: StatusCache, pub(super) remote_refresh: Option<(Arc<str>, bool)>,
@@ -27,7 +28,7 @@ pub(crate) struct GitPanel {
 }
 
 #[derive(Clone)]
-pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, Push, Pull, StageAll, UnstageAll, Stage(String), Unstage(String), Discard(String) }
+pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, Push, Pull, Merge(Arc<MergePlan>, Vec<MergeChoice>, String), StageAll, UnstageAll, Stage(String), Unstage(String), Discard(String) }
 
 #[derive(Default)]
 struct SettingsWrite {
@@ -71,7 +72,7 @@ impl Workspace {
             lfs_ca_info: field(tr("PEM CA 证书路径（可选）", "PEM CA certificate path (optional)"), &config.lfs_ca_info, false),
             message: field(tr("提交说明", "Commit message"), &message, false),
             auto_pull_minutes: None,
-            status: None, settings_errors: error.into_iter().map(|error| ("repository", error)).collect(), _settings_subs: Vec::new(),
+            merge: None, status: None, settings_errors: error.into_iter().map(|error| ("repository", error)).collect(), _settings_subs: Vec::new(),
             status_cache: Default::default(), remote_refresh: None,
             view: GitView::Local, history: Default::default(), other_selected: None, selected: None, preview: None, loading: false, source: false, request: Arc::new(()),
             files: crate::git_panel::GitFiles::new(None), file_scroll: ListState::new(0, ListAlignment::Top, px(0.)),
@@ -146,6 +147,11 @@ impl Workspace {
             return;
         }
         if self.store.file_task_busy() || self.tree_writes_pending() { return }
+        if matches!(action, Action::Pull) && let Some(panel) = &mut self.git && panel.merge.is_some() {
+            panel.switch_git_view(GitView::Remote);
+            cx.notify();
+            return
+        }
         self.close_history(cx);
         if !self.flush(cx) { return }
         // Save all same-library windows before the worker takes the write lock.
@@ -160,7 +166,7 @@ impl Workspace {
         self.init_git_panel(cx);
         let saved_minutes = auto_pull::settings(cx).0;
         let panel = self.git.as_mut().unwrap();
-        let pulling = matches!(action, Action::Pull);
+        let pulling = matches!(action, Action::Pull | Action::Merge(..));
         let enabling = matches!(action, Action::Enable);
         if enabling { panel.settings_errors.remove("repository"); }
         let refresh = if let Action::Refresh { report_error } = action { Some(report_error) } else { None };
@@ -181,6 +187,7 @@ impl Workspace {
             let mut refresh_all = false;
             let mut adopt_tree = false;
             let mut sync_error = None;
+            let mut plan = None;
             let result = (|| -> anyhow::Result<_> {
                 if enabling { writer.enable_git()?; }
                 let repo = LibraryRepo::open(writer.library_root())?;
@@ -197,13 +204,20 @@ impl Workspace {
                     },
                     Action::Refresh { .. } => String::new(),
                     Action::Push => { repo.push(&auth)?; tr("已推送到远端", "Pushed to remote").to_string() },
-                    Action::Pull => match writer.git_pull(&auth) {
-                        Ok(changed) => {
+                    Action::Pull => match writer.git_pull_or_plan(&auth) {
+                        Ok(PullResult::Review(review)) => { plan = Some(review); String::new() },
+                        Ok(PullResult::Updated(changed)) => {
                             refresh_all = changed;
                             adopt_tree = changed;
                             tr("已与远端同步", "Up to date with remote").to_string()
                         },
                         Err(error) => { sync_error = Some(format!("{error:#}")); String::new() },
+                    },
+                    Action::Merge(review, choices, message) => {
+                        writer.git_merge(&review, &choices, &message, &auth)?;
+                        refresh_all = true;
+                        adopt_tree = true;
+                        tr("已合并并提交到本地", "Merged and committed locally").to_string()
                     },
                     Action::StageAll => { writer.git_stage_all(true)?; String::new() },
                     Action::UnstageAll => { writer.git_stage_all(false)?; String::new() },
@@ -218,14 +232,14 @@ impl Workspace {
                     },
                 };
                 let status = if let Some(cache) = &mut status_cache { Some(repo.status_cached(cache)?) }
-                    else if sync_error.is_some() { repo.status().ok() } else { Some(repo.status()?) };
+                    else if sync_error.is_some() || refresh_all { repo.status().ok() } else { Some(repo.status()?) };
                 Ok((status, notice))
             })().map_err(|e| format!("{e:#}"));
-            (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache)
+            (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache, plan)
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache) = task.await;
+            let (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache, plan) = task.await;
             if let Some((config, auth)) = saved {
                 let _ = AsyncApp::update(cx, |cx| auto_pull::configure(&config, auth, cx));
                 let _ = this.update(cx, |w, _| { if let Some(panel) = &mut w.git { panel.auto_pull_minutes = None; } });
@@ -238,7 +252,11 @@ impl Workspace {
                     Ok((status, notice)) => {
                         if let Some(panel) = w.git.as_mut() {
                             panel.set_status(status);
-                            if pulling && refresh_all { panel.switch_git_view(GitView::Remote); }
+                            if pulling && sync_error.is_none() {
+                                auto_pull::mark_pending(plan.is_some(), cx);
+                                panel.merge = plan.map(|plan| crate::git_panel::MergeReview::new(plan, cx));
+                                panel.switch_git_view(GitView::Remote);
+                            }
                         }
                         if !notice.is_empty() { w.show_toast(&notice, cx); }
                     },
@@ -261,6 +279,7 @@ impl Workspace {
                         let _ = handle.update(cx, |other, window, cx| {
                             other.refresh_after_git(paths, &baselines, window, cx);
                             if pulling && let Some(panel) = &mut other.git {
+                                panel.merge = None;
                                 panel.set_status(w.git.as_ref().and_then(|p| p.status.clone()));
                                 other.reload_git_preview(window, cx);
                             }
@@ -299,6 +318,7 @@ impl Workspace {
                     Ok(counts) => {
                         let old = status.remote_diff.as_ref().map(|d| d.range);
                         status.update_commit_counts(counts);
+                        panel.check_merge();
                         if panel.view == GitView::Remote && old != panel.range() {
                             panel.rebuild_git_files();
                             w.reload_git_preview(window, cx);

@@ -1693,3 +1693,5 @@ fn a_current_worktree_can_commit_on_top_of_v4_git_history() {
     let cloned = Library::new(); LibraryRepo::clone_into(server.0.to_str().unwrap(), &cloned.0, &Auth::default()).unwrap();
     assert_eq!(cloned.store().load(&id).unwrap().title.text, "Current format");
 }
+
+#[path = "merge_tests.rs"] mod merge_tests;

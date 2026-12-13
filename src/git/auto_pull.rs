@@ -8,13 +8,22 @@ pub(super) const INTERVALS: [u32; 6] = [0, 1, 5, 15, 30, 60];
 #[derive(Default)]
 struct AutoPull {
     minutes: u32, has_remote: bool, auth: Auth, error: Option<String>,
-    revision: u64, running: bool, timer: Option<Task<()>>,
+    pending: bool, revision: u64, running: bool, timer: Option<Task<()>>,
 }
 impl Global for AutoPull {}
 
 pub(crate) fn start_auto_pull(cx: &mut App) {
     let root = cx.global::<SharedStore>().library_root();
     if let Ok(config) = LibraryRepo::settings_at(&root) { configure(&config, Auth::environment(), cx); }
+}
+
+pub(crate) fn pull_pending(cx: &App) -> bool { cx.try_global::<AutoPull>().is_some_and(|s| s.pending) }
+
+pub(super) fn mark_pending(pending: bool, cx: &mut App) {
+    let state = cx.default_global::<AutoPull>();
+    state.pending = pending;
+    state.revision += 1;
+    cx.refresh_windows();
 }
 
 pub(super) fn settings(cx: &App) -> (u32, Option<String>) {
@@ -42,6 +51,7 @@ pub(super) fn set_auth(auth: Auth, cx: &mut App) {
 
 fn reschedule(cx: &mut App) {
     let state = cx.global_mut::<AutoPull>();
+    state.pending = false;
     state.error = None;
     state.revision += 1;
     state.timer = None;
@@ -130,7 +140,10 @@ fn finish(revision: u64, result: anyhow::Result<()>, cx: &mut App) {
     let state = cx.global_mut::<AutoPull>();
     state.running = false;
     if state.revision == revision {
-        let error = result.err().map(|error| format!("{error:#}"));
+        let pending = result.as_ref().is_err_and(|e| e.is::<fdl_core::git::Diverged>());
+        if state.pending != pending { state.pending = pending; cx.refresh_windows(); }
+        let state = cx.global_mut::<AutoPull>();
+        let error = result.err().filter(|_| !pending).map(|error| format!("{error:#}"));
         if state.error != error { state.error = error; cx.refresh_windows(); }
     }
     schedule(cx);

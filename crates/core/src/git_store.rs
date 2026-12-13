@@ -129,6 +129,24 @@ impl Store {
         self.finish_git_pull(|repo| repo.pull(auth))
     }
 
+    pub fn git_pull_or_plan(&mut self, auth: &crate::git::Auth) -> Result<crate::git::PullResult> {
+        let lock = self.begin_write()?;
+        let result = crate::git::LibraryRepo::open(&self.root)?.pull_or_plan(auth)?;
+        drop(lock);
+        if matches!(result, crate::git::PullResult::Updated(true)) { self.reload_after_git()?; }
+        Ok(result)
+    }
+
+    pub fn git_merge(&mut self, plan: &crate::git::MergePlan, choices: &[crate::git::MergeChoice], message: &str, auth: &crate::git::Auth) -> Result<()> {
+        self.finish_git_pull(|repo| repo.apply_merge(plan, choices, message, auth).map(|_| true)).map(|_| ())
+    }
+
+    pub(crate) fn remap_git_assets(doc: &mut Document, paths: &HashMap<String, String>) {
+        rewrite_asset_sources(&mut doc.blocks, paths, paths);
+        rewrite_asset_text(&mut doc.title, paths);
+        if let Some(cover) = &mut doc.cover && let Some(path) = paths.get(&cover.src) { cover.src = path.clone(); }
+    }
+
     pub fn git_apply_auto_pull(&mut self, pull: crate::git::PreparedPull) -> Result<bool> {
         self.finish_git_pull(|repo| repo.apply_auto_pull(pull))
     }

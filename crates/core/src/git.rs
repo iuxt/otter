@@ -13,6 +13,8 @@ mod settings;
 mod staging;
 mod status_cache;
 mod sync;
+mod merge;
+pub use merge::{Diverged, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullResult};
 pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
 pub(crate) use staging::CommitScope;
@@ -482,6 +484,12 @@ impl LibraryRepo {
     pub fn pull(&self, auth: &Auth) -> Result<bool> { self.pull_with_log(auth, PULL_REFLOG) }
 
     fn pull_with_log(&self, auth: &Auth, reflog: &str) -> Result<bool> {
+        let (config, target) = self.fetch_pull(auth)?;
+        self.finish_pull(config, target, auth, reflog)
+    }
+
+    fn fetch_pull(&self, auth: &Auth) -> Result<(Config, git2::Commit<'_>)> {
+        self.check_sync_branch()?;
         ensure!(self.pull_worktree()?.is_some(), "请先提交本地变更，再拉取远端版本");
         let config = self.config()?; validate_remote(&config.remote)?;
         {
@@ -490,6 +498,10 @@ impl LibraryRepo {
             remote.fetch(&[&format!("refs/heads/{}:refs/remotes/origin/{}", config.branch, config.branch)], Some(&mut options), None)?;
         }
         let target = self.repo.find_reference(&format!("refs/remotes/origin/{}", config.branch))?.peel_to_commit()?;
+        Ok((config, target))
+    }
+
+    fn finish_pull(&self, config: Config, target: git2::Commit<'_>, auth: &Auth, reflog: &str) -> Result<bool> {
         let Some(pull) = self.prepare_pull(config, target, auth)? else { return Ok(false) };
         // Re-check after network I/O; callers also hold the Store write lock.
         let working = self.pull_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
@@ -527,7 +539,7 @@ impl LibraryRepo {
         if previous == target.id() { return Ok(None) }
         if previous != Oid::ZERO_SHA1 {
             if self.repo.graph_descendant_of(previous, target.id())? { return Ok(None) }
-            ensure!(self.repo.graph_descendant_of(target.id(), previous)?, "本地与远端历史已分叉，未覆盖任何文章");
+            if !self.repo.graph_descendant_of(target.id(), previous)? { return Err(Diverged.into()) }
         }
         let tree = target.tree()?;
         let files = tree_files(&self.repo, &tree)?;

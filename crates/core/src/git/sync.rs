@@ -137,6 +137,10 @@ impl LibraryRepo {
             if let Some(oid) = merge_value(base.files.get(path), remote.files.get(path), local.files.get(path))
                 .with_context(|| format!("同步冲突：{path}"))? { files.insert(path.clone(), *oid); }
         }
+        self.write_library_tree(files)
+    }
+
+    pub(super) fn write_library_tree(&self, files: BTreeMap<String, Oid>) -> Result<Oid> {
         let mut index = Index::new()?;
         for (path, id) in files {
             index.add(&IndexEntry { ctime: IndexTime::new(0, 0), mtime: IndexTime::new(0, 0), dev: 0, ino: 0,
@@ -146,7 +150,7 @@ impl LibraryRepo {
     }
 }
 
-fn merge_value<T: PartialEq>(base: T, remote: T, local: T) -> Option<T> {
+pub(super) fn merge_value<T: PartialEq>(base: T, remote: T, local: T) -> Option<T> {
     if local == base { Some(remote) }
     else if remote == base || remote == local { Some(local) }
     else { None }

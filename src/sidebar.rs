@@ -193,6 +193,8 @@ impl Workspace {
 
         let nav = nav.when(self.store.with(|s| s.git_enabled()), |d| d.child(
             footer_row("nav-git", "storage", crate::settings::tr("Git 变更", "Git changes"))
+                .when(crate::git::pull_pending(cx) || self.git.as_ref().is_some_and(|p| p.merge.is_some()), |d| d.child(
+                    div().ml_auto().mr(px(8.)).size(px(8.)).rounded_full().bg(theme::c(craft::O350))))
                 .when(self.view == View::Git, |d| d.bg(Theme::sidebar_selected()).text_color(Theme::text()))
                 .on_click(cx.listener(|w, _, window, cx| w.open_git(window, cx)))));
 

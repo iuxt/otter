@@ -52,7 +52,7 @@ fn managed_asset(path: &str) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CommitRange {
-    before: Option<Oid>, after: Oid, pub commits: usize, pub pulled: bool,
+    before: Option<Oid>, pub(super) after: Oid, pub commits: usize, pub pulled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -361,7 +361,7 @@ impl LibraryRepo {
     }
 }
 
-fn preview_sources(block: &mut Block, f: &mut impl FnMut(&mut String, bool) -> Result<()>) -> Result<()> {
+pub(super) fn preview_sources(block: &mut Block, f: &mut impl FnMut(&mut String, bool) -> Result<()>) -> Result<()> {
     match &mut block.kind {
         BlockKind::Image { src, .. } => f(src, true)?,
         BlockKind::Drawing(d) => {
