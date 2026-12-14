@@ -1,0 +1,11 @@
+<!-- 本项目绘制 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="oatmeal" x1=".5" y1="0" x2=".5" y2="1">
+      <stop stop-color="#E7D9CD"/>
+      <stop offset=".6" stop-color="#CCB9AA"/>
+      <stop offset="1" stop-color="#AA9281"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#oatmeal)" d="M59 715C72 561 215 442 342 442C428 442 426 479 512 479C598 479 596 442 682 442C809 442 952 561 965 715L512 794Z"/>
+</svg>

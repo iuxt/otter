@@ -1,0 +1,10 @@
+<!-- 本项目绘制 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="espresso" x1=".4" y1="0" x2=".6" y2="1">
+      <stop stop-color="#5C4B43"/>
+      <stop offset="1" stop-color="#3A302C"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#espresso)" d="M512 526C469 526 423 533 423 562C423 574 439 574 480 618C488 627 495 629 512 629C529 629 536 627 544 618C585 574 601 574 601 562C601 533 555 526 512 526Z"/>
+</svg>

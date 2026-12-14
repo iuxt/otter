@@ -1,0 +1,137 @@
+{
+  "fill-specializations": [
+    {
+      "value": {
+        "solid": "srgb:0.976,0.965,0.950,1.000"
+      }
+    },
+    {
+      "appearance": "dark",
+      "value": {
+        "solid": "srgb:0.133,0.128,0.151,1.000"
+      }
+    }
+  ],
+  "groups": [
+    {
+      "name": "Face",
+      "layers": [
+        {
+          "name": "Nose",
+          "image-name": "nose.svg",
+          "glass": false
+        },
+        {
+          "name": "Eyes",
+          "image-name": "eyes.svg",
+          "glass": false
+        },
+        {
+          "name": "Whiskers",
+          "image-name": "whiskers.svg",
+          "glass": false
+        },
+        {
+          "name": "Cheeks",
+          "image-name": "cheeks.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.94,0.881,0.813,1.000",
+                  "srgb:0.724,0.635,0.579,1.000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0.1
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.965,0.965,0.965,1.000"
+              }
+            }
+          ]
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.09
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    },
+    {
+      "name": "Sea otter",
+      "layers": [
+        {
+          "name": "Mask",
+          "image-name": "mask.svg",
+          "glass": false,
+          "fill-specializations": [
+            {
+              "appearance": "dark",
+              "value": {
+                "linear-gradient": [
+                  "srgb:0.80,0.727,0.668,1.000",
+                  "srgb:0.57,0.475,0.422,1.000"
+                ],
+                "orientation": {
+                  "start": {
+                    "x": 0.5,
+                    "y": 0.1
+                  },
+                  "stop": {
+                    "x": 0.5,
+                    "y": 1
+                  }
+                }
+              }
+            },
+            {
+              "appearance": "tinted",
+              "value": {
+                "solid": "srgb:0.8,0.8,0.8,1.000"
+              }
+            }
+          ]
+        },
+        {
+          "name": "Coat",
+          "image-name": "coat.svg",
+          "glass": false
+        },
+        {
+          "name": "Ears",
+          "image-name": "ears.svg",
+          "glass": false
+        }
+      ],
+      "shadow": {
+        "kind": "neutral",
+        "opacity": 0.12
+      },
+      "translucency": {
+        "enabled": false,
+        "value": 0
+      }
+    }
+  ],
+  "supported-platforms": {
+    "squares": [
+      "macOS"
+    ]
+  }
+}

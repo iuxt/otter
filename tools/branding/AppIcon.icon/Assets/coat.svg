@@ -1,0 +1,16 @@
+<!-- 本项目绘制 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="throat" x1=".45" y1=".52" x2=".5" y2="1">
+      <stop stop-color="#504038"/>
+      <stop offset="1" stop-color="#725E52"/>
+    </linearGradient>
+    <radialGradient id="fur" cx=".48" cy=".02" r=".85">
+      <stop stop-color="#B7A69C"/>
+      <stop offset=".63" stop-color="#A08E83"/>
+      <stop offset="1" stop-color="#877267"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#throat)" d="M55 752H969V1024H55Z"/>
+  <path fill="url(#fur)" d="M33 826C33 522 221 245 512 245C803 245 991 522 991 826Z"/>
+</svg>

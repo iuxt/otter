@@ -1,0 +1,11 @@
+<!-- 本项目绘制 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <g fill="#7B6658">
+    <circle cx="361" cy="622" r="8"/>
+    <circle cx="400" cy="627" r="8"/>
+    <circle cx="380" cy="655" r="8"/>
+    <circle cx="663" cy="622" r="8"/>
+    <circle cx="624" cy="627" r="8"/>
+    <circle cx="644" cy="655" r="8"/>
+  </g>
+</svg>

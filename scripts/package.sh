@@ -38,14 +38,6 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R assets/licenses "$app/Contents/Resources/"
 cp target/dist/quiet_md "$app/Contents/MacOS/quiet_md"
-# .icns：Finder 和 Dock 用图标文件，不是裸 PNG。
-iconset=$(mktemp -d)/icon.iconset
-mkdir -p "$iconset"
-for s in 16 32 128 256 512; do
-  sips -z $s $s assets/branding/app-icon.png --out "$iconset/icon_${s}x${s}.png" >/dev/null
-  sips -z $((s * 2)) $((s * 2)) assets/branding/app-icon.png --out "$iconset/icon_${s}x${s}@2x.png" >/dev/null
-done
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/app-icon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -54,7 +46,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Quiet.md</string>
   <key>CFBundleIdentifier</key><string>$bundle_id</string>
   <key>CFBundleExecutable</key><string>quiet_md</string>
-  <key>CFBundleIconFile</key><string>app-icon</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
@@ -63,6 +55,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSDocumentsFolderUsageDescription</key><string>Quiet.md 把文档库放在「文稿」里的 Quiet.md 文件夹。</string>
 </dict></plist>
 PLIST
+scripts/macos-icon.sh "$app"
 
 echo "== 签名（hardened runtime + 时间戳）"
 codesign --force --options runtime --timestamp --sign "$sign_id" "$app"

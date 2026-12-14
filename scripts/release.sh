@@ -31,7 +31,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 out=${RELEASE_OUT:-$PWD/dist-release}
 mkdir -p "$out"
 app="$out/quiet.md.app"
-rm -rf "$app" "$out/AppIcon.iconset"
+rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
@@ -39,14 +39,6 @@ cp "$binary" "$app/Contents/MacOS/"
 ditto -c -k --keepParent "$binary.dSYM/" "$out/dSYM-quiet-md-$version-macos-$arch.zip"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R assets/licenses "$app/Contents/Resources/"
-icons="$out/AppIcon.iconset"
-mkdir -p "$icons"
-for size in 16 32 128 256 512; do
-  sips -z "$size" "$size" assets/branding/app-icon.png --out "$icons/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z "$double" "$double" assets/branding/app-icon.png --out "$icons/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -64,6 +56,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSDocumentsFolderUsageDescription</key><string>Quiet.md 将笔记保存在文稿中的 Quiet.md 文件夹。</string>
 </dict></plist>
 PLIST
+scripts/macos-icon.sh "$app"
 plutil -lint "$app/Contents/Info.plist"
 case "$SIGNING_IDENTITY" in
   local) python3 scripts/sign-local-macos.py "$app" ;;

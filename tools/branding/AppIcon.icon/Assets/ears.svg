@@ -1,0 +1,21 @@
+<!-- 本项目绘制 -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="earFur" x1=".4" y1="0" x2=".5" y2="1">
+      <stop stop-color="#B5A398"/>
+      <stop offset="1" stop-color="#867166"/>
+    </linearGradient>
+    <linearGradient id="innerEar" x1=".4" y1="0" x2=".62" y2="1">
+      <stop stop-color="#8B7366"/>
+      <stop offset="1" stop-color="#A38B7D"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#earFur)">
+    <circle cx="157" cy="448" r="87"/>
+    <circle cx="867" cy="448" r="87"/>
+  </g>
+  <g fill="url(#innerEar)">
+    <circle cx="160" cy="455" r="52"/>
+    <circle cx="864" cy="455" r="52"/>
+  </g>
+</svg>
