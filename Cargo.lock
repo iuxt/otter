@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "1.9.1"
+version = "1.9.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4519,7 +4519,7 @@ dependencies = [
 
 [[package]]
 name = "quiet_md"
-version = "1.9.1"
+version = "1.9.3"
 dependencies = [
  "anyhow",
  "async-lock",

@@ -1158,6 +1158,19 @@ fn arrowhead_drawable(from: Point, to: Point, head: Arrowhead, options: &DrawOpt
     };
 
     let ops = match head {
+        Arrowhead::Arrow => {
+            // Excalidraw's open arrow widens as the last segment gets shorter.
+            let length = (from.distance(to) * 0.5).min(25.);
+            let angle = (20. + 10. * ((25. - length) / 15.).min(1.)).to_radians();
+            let base = tip - dir * (length * angle.cos());
+            let wing = normal * (length * angle.sin());
+            let mut o = options_for(1.0, 0.95);
+            let mut ops = Vec::new();
+            for end in [base + wing, base - wing] {
+                ops.extend(rough::double_line(end.x, end.y, tip.x, tip.y, &mut o));
+            }
+            ops
+        }
         Arrowhead::Bar => {
             let base = tip - dir * (size * 0.5);
             let left = base + normal * (size * 0.5);

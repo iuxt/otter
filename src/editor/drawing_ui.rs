@@ -16,7 +16,7 @@ const MENU_W: f32 = 217.;
 const LIBRARY_W: f32 = 260.;
 const FIELD_W: f32 = 250.;
 
-pub(super) struct ExportPreview { pub image: Arc<RenderImage>, revision: u64, selection: Vec<usize>, dark: bool, background: bool, show_frames: bool }
+pub(super) struct ExportPreview { pub image: Arc<RenderImage>, sizes: [(u32, u32); 3], revision: u64, selection: Vec<usize>, dark: bool, background: bool, show_frames: bool }
 
 impl DrawingEditor {
     pub(super) fn header(&self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -63,10 +63,9 @@ impl DrawingEditor {
                 .child(self.tray(cx)).child(self.zoom_tray(cx)).into_any_element());
             let max_h = (f32::from(window.viewport_size().height) - 156.).max(165.);
             let overlay = match self.panel {
-                Some(Panel::Properties) => Some(self.properties(max_h, cx)),
+                Some(Panel::Properties) => Some(self.properties(max_h - 12., cx)),
                 Some(Panel::Menu) => Some(self.menu(max_h, cx)),
                 Some(Panel::Convert) => Some(self.conversion_menu(cx)),
-                Some(Panel::Export) => Some(self.export_menu(window,cx)),
                 Some(Panel::Help) => Some(self.help_menu(max_h)),
                 Some(Panel::Library) => Some(self.library_panel(max_h, cx)),
                 Some(Panel::Chart) => self.chart.as_ref().map(|(data,_,_)| {
@@ -84,7 +83,8 @@ impl DrawingEditor {
                 _ => None,
             };
             if let Some(overlay) = overlay.filter(|_| !self.busy && !field_open) {
-                result.push(div().absolute().left(px(12.)).bottom(px(57.)).child(overlay).into_any_element());
+                result.push(div().absolute().left(px(12.)).map(|d| if self.panel == Some(Panel::Properties) { d.top(px(62.)) } else { d.bottom(px(57.)) })
+                    .child(overlay).into_any_element());
             }
         }
         if !self.zen && self.minimap { result.push(self.minimap_panel(cx)); }
@@ -213,13 +213,13 @@ impl DrawingEditor {
     fn zoom_tray(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         ui::popover().id("drawing-zoom").occlude().p(px(4.)).flex().items_center()
             .child(icon_button("drawing-zoom-out", "minus", tr("缩小", "Zoom out"), None, false, true)
-                .on_click(cx.listener(|d, _, _, cx| { d.zoom_at(d.viewport.get().center(), 0.8); cx.notify(); })))
+                .on_click(cx.listener(|d, _, _, cx| d.zoom_step(-1, cx))))
             .child(div().id("drawing-reset-zoom").h(px(31.)).min_w(px(52.)).flex().justify_center().items_center().rounded(px(7.)).text_size(px(13.))
                 .cursor_pointer().hover(|s| s.bg(Theme::fill_hover())).child(format!("{:.0}%", self.zoom * 100.))
                 .tip_above(tr("重置缩放", "Reset zoom"), None)
-                .on_click(cx.listener(|d, _, _, cx| { d.zoom_at(d.viewport.get().center(), 1. / d.zoom); cx.notify(); })))
+                .on_click(cx.listener(|d, _, _, cx| d.zoom_step(0, cx))))
             .child(icon_button("drawing-zoom-in", "plus", tr("放大", "Zoom in"), None, false, true)
-                .on_click(cx.listener(|d, _, _, cx| { d.zoom_at(d.viewport.get().center(), 1.25); cx.notify(); })))
+                .on_click(cx.listener(|d, _, _, cx| d.zoom_step(1, cx))))
     }
 
     fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
@@ -270,7 +270,7 @@ impl DrawingEditor {
             .child(menu_button("drawing-menu-import", "import", tr("打开绘图…", "Open drawing…"), can_import)
                 .on_click(cx.listener(move |d, _, w, cx| { if can_import { d.import(w, cx); } })))
             .child(menu_button("drawing-menu-export", "export", tr("导出绘图…", "Export drawing…"), available)
-                .on_click(cx.listener(|d, _, _, cx| d.open_export(cx))))
+                .on_click(cx.listener(|d, _, w, cx| d.open_export(w, cx))))
             .child(menu_button("drawing-library", "drawing-rectangle", tr("素材库", "Library"), available)
                 .on_click(cx.listener(|d, _, _, cx| d.toggle_panel(Panel::Library, cx))))
             .child(menu_button("drawing-find", "search", tr("查找画板文字", "Find text on canvas"), available)
@@ -284,47 +284,79 @@ impl DrawingEditor {
                 .on_click(cx.listener(|d, _, _, cx| { if d.editable() && d.doc.scene.non_deleted().next().is_some() { d.reset_confirmation = true; cx.notify(); } })))
     }
 
-    fn export_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn export_menu(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let selection = if self.export_selection { self.selection.as_slice() } else { &[] };
         let opts = self.export_options; let mut cache = self.export_preview.borrow_mut();
-        if cache.as_ref().is_none_or(|p| p.revision != self.revision || p.dark!=opts.dark || p.background!=opts.background || p.show_frames!=opts.show_frames || p.selection!=selection) {
+        if cache.as_ref().is_none_or(|p| p.revision != self.revision || p.dark != opts.dark || p.background != opts.background || p.show_frames != opts.show_frames || p.selection != selection) {
             if let Some(p) = cache.take() { let _ = window.drop_image(p.image); }
             let doc = if selection.is_empty() { &self.doc } else { &self.selection_export_document() };
-            *cache = doc.export_thumbnail(opts).map(|image| ExportPreview { image, selection: selection.to_vec(), revision:self.revision, dark:opts.dark, background:opts.background, show_frames:opts.show_frames });
+            *cache = doc.export_thumbnail(opts).map(|drawing_scene::ExportThumbnail { image, sizes }| ExportPreview {
+                image, sizes, selection: selection.to_vec(), revision: self.revision, dark: opts.dark, background: opts.background, show_frames: opts.show_frames,
+            });
         }
-        let image = cache.as_ref().map(|p| p.image.clone());
-        let mut panel = ui::popover().id("drawing-export-panel").occlude().w(px(MENU_W)).py(px(5.))
-            .child(menu_button("drawing-export-back", "chevron-left", tr("导出绘图", "Export drawing"), true)
-                .on_click(cx.listener(|d, _, _, cx| d.toggle_panel(Panel::Menu, cx)))).child(horizontal_line());
-        if let Some(image) = image {
-            panel = panel.child(canvas(|_,_,_| (), move |b,_,w,_| {
-                let sz = image.size(0); let scale = (f32::from(b.size.width)/sz.width.0.max(1) as f32).min(f32::from(b.size.height)/sz.height.0.max(1) as f32);
-                let sz = size(px(sz.width.0 as f32*scale),px(sz.height.0 as f32*scale));
-                let _ = w.paint_image(Bounds::new(b.center()-point(sz.width/2.,sz.height/2.),sz),Corners::default(),image,0,false);
-            }).w_full().h(px(78.)));
-        }
-        if !self.selection.is_empty() {
-            panel = panel.child(menu_button("drawing-export-selection", "check", tr("图片仅导出选区", "Export selection only as image"), true)
-                .when(self.export_selection, checked).on_click(cx.listener(|d, _, _, cx| { d.export_selection = !d.export_selection; cx.notify(); })));
-        }
-        for (n, label, enabled) in [(0, tr("包含背景", "Background"), self.export_options.background), (1, tr("深色模式", "Dark mode"), self.export_options.dark), (2, tr("嵌入可编辑图源", "Embed drawing source"), self.export_options.embed)] {
-            panel = panel.child(menu_button(("drawing-export-option", n as usize), "check", label, true).when(enabled, checked)
+        let narrow = window.viewport_size().width < px(680.);
+        let mut preview = div().flex().flex_col().items_center().gap(px(10.)).min_w_0()
+            .map(|d| if narrow { d.w_full().h(px(182.)).flex_none() } else { d.flex_1().h(px(312.)) });
+        if let Some(p) = cache.as_ref() {
+            let (width, height) = p.sizes[opts.scale as usize - 1];
+            let image = p.image.clone();
+            preview = preview.child(div().relative().w_full().flex_1().min_h_0().rounded(px(10.)).overflow_hidden()
+                .bg(Theme::bg_body()).border_1().border_color(Theme::line_border())
+                .child(canvas(|_,_,_| (), move |b,_,w,_| {
+                    if !opts.background {
+                        for y in 0..(f32::from(b.size.height)/10.).ceil() as usize {
+                            for x in (y%2..(f32::from(b.size.width)/10.).ceil() as usize).step_by(2) {
+                                w.paint_quad(fill(Bounds::new(b.origin + point(px(x as f32*10.), px(y as f32*10.)), size(px(10.), px(10.))), Theme::bg_overlay()));
+                            }
+                        }
+                    }
+                    let sz = image.size(0);
+                    let scale = ((f32::from(b.size.width)-24.)/sz.width.0 as f32).min((f32::from(b.size.height)-24.)/sz.height.0 as f32).max(0.);
+                    let sz = size(px(sz.width.0 as f32*scale),px(sz.height.0 as f32*scale));
+                    let _ = w.paint_image(Bounds::new(b.center()-point(sz.width/2.,sz.height/2.),sz),Corners::default(),image,0,false);
+                }).size_full()))
+                .child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(format!("PNG  ·  {width} × {height} px")));
+        } else { preview = preview.justify_center().child(tr("无法预览画板", "Preview unavailable")); }
+
+        let mut controls = div().flex().flex_col().flex_none().gap(px(6.)).map(|d| if narrow { d.w_full() } else { d.w(px(294.)) })
+            .child(div().flex().items_center().justify_between().mb(px(5.)).text_size(px(17.)).font_weight(FontWeight::SEMIBOLD)
+                .child(tr("导出绘图", "Export drawing")).child(ui::close_button("drawing-export-close")
+                    .on_click(cx.listener(|d, _, _, cx| { d.panel = None; cx.notify(); }))));
+        for (n, label, enabled) in [
+            (0usize, tr("图片仅导出选区", "Export selection only as image"), self.export_selection),
+            (1, tr("包含背景", "Background"), opts.background),
+            (2, tr("深色模式", "Dark mode"), opts.dark),
+            (3, tr("嵌入可编辑图源", "Embed drawing source"), opts.embed),
+        ] {
+            if n == 0 && self.selection.is_empty() { continue; }
+            controls = controls.child(ui::menu_row(("drawing-export-option", n), "drawing-export".into()).mx_0()
+                .child(div().flex_1().child(label)).child(crate::settings::switch(("drawing-export-switch", n), enabled))
                 .on_click(cx.listener(move |d, _, _, cx| {
-                    match n { 0 => d.export_options.background = !d.export_options.background, 1 => d.export_options.dark = !d.export_options.dark, _ => d.export_options.embed = !d.export_options.embed }
+                    match n {
+                        0 => d.export_selection = !d.export_selection,
+                        1 => d.export_options.background = !d.export_options.background,
+                        2 => d.export_options.dark = !d.export_options.dark,
+                        _ => d.export_options.embed = !d.export_options.embed,
+                    }
                     cx.notify();
                 })));
         }
-        panel = panel.child(div().px(px(12.)).py(px(7.)).flex().items_center().justify_between().text_size(px(12.))
-            .child(tr("PNG 倍率", "PNG scale"))
-            .children([1, 2, 3].map(|n| div().id(("drawing-export-scale", n as usize)).px(px(7.)).py(px(4.)).rounded(px(5.)).cursor_pointer()
-                .bg(if self.export_options.scale == n as f32 { Theme::drawing_selection() } else { Theme::bg_overlay() }).child(format!("{n}×"))
+        controls = controls.child(div().px(px(8.)).flex().items_center().gap(px(4.)).text_size(px(13.))
+            .child(div().flex_1().child(tr("PNG 倍率", "PNG scale")))
+            .children([1, 2, 3].map(|n| div().id(("drawing-export-scale", n as usize)).px(px(10.)).py(px(5.)).rounded(px(6.)).cursor_pointer()
+                .bg(if opts.scale == n as f32 { Theme::drawing_selection() } else { Theme::bg_overlay() }).child(format!("{n}×"))
                 .on_click(cx.listener(move |d, _, _, cx| { d.export_options.scale = n as f32; cx.notify(); })))))
-            .child(horizontal_line());
-        for (kind, label) in [(ExportKind::Source, "Excalidraw (.excalidraw)"), (ExportKind::Png, "PNG"), (ExportKind::Svg, "SVG")] {
-            panel = panel.child(menu_button(("drawing-export", kind as usize), "export", label, !self.busy)
-                .on_click(cx.listener(move |d, _, w, cx| { d.panel = None; d.export(kind, w, cx); cx.notify(); })));
-        }
-        panel
+            .child(horizontal_line())
+            .child(div().flex().gap(px(8.)).children([(ExportKind::Png, "PNG"), (ExportKind::Svg, "SVG")].map(|(kind, label)|
+                ui::primary_button(label, label).flex_1().on_click(cx.listener(move |d, _, w, cx| {
+                    d.panel = None; d.export(kind, w, cx); cx.notify();
+                })))))
+            .child(menu_button("drawing-export-source", "export", "Excalidraw (.excalidraw)", true)
+                .on_click(cx.listener(|d, _, w, cx| { d.panel = None; d.export(ExportKind::Source, w, cx); cx.notify(); })));
+        div().id("drawing-export-scrim").absolute().inset_0().occlude().bg(ui::scrim()).flex().items_center().justify_center().p(px(16.))
+            .child(ui::dialog("drawing-export-panel").w(px(if narrow { 400. } else { 860. })).max_w_full().max_h_full().overflow_y_scroll()
+                .p(px(24.)).flex().when(narrow, |d| d.flex_col()).gap(px(24.)).items_center().child(preview).child(controls)
+                .on_mouse_down_out(cx.listener(|d, _, _, cx| { d.panel = None; cx.notify(); })))
     }
 
     fn properties(&self, max_h: f32, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -340,8 +372,7 @@ impl DrawingEditor {
             let label = self.bound_text_index(e).map(|i| &self.doc.scene.elements[i]);
             match label.unwrap_or(e) { Element::Text(t) => Some(t), _ => None }
         });
-        let mut body = ui::popover().id("drawing-props-panel").occlude().w(px(PROPERTIES_W)).max_h(px(max_h)).overflow_y_scroll().p(px(11.)).flex().flex_col().gap(px(9.));
-        if !self.selection.is_empty() { body = body.child(self.geometry_controls(cx)); }
+        let mut body = ui::popover().id("drawing-props-panel").occlude().w(px(PROPERTIES_W)).max_h(px(max_h)).overflow_y_scroll().p(px(11.)).flex().flex_col().gap(px(7.));
         if self.selection.len() > 1 { body = body.child(self.alignment_controls(cx)); }
         if tool == Tool::Pen {
             use scene::types::StrokeVariability::{Constant, Variable};
@@ -358,7 +389,7 @@ impl DrawingEditor {
         if !matches!(tool, Tool::Image | Tool::Text) {
             body = body.child(self.swatches(tr("描边", "Stroke"), Colors::Stroke, b.map_or(&opts.stroke_color, |b| &b.stroke_color), &STROKES, cx));
         }
-        if matches!(tool, Tool::Select | Tool::Rect | Tool::Diamond | Tool::Ellipse | Tool::Sticky) {
+        if matches!(tool, Tool::Select | Tool::Rect | Tool::Diamond | Tool::Ellipse | Tool::Sticky | Tool::Bucket | Tool::AutoShape) {
             let background = b.map_or(opts.background_color.as_str(), |b| &b.background_color);
             body = body.child(self.swatches(tr("背景", "Background"), Colors::Fill, background, &FILLS, cx));
             if background != "transparent" {
@@ -377,7 +408,7 @@ impl DrawingEditor {
                 property_button(("stroke-width", i), tr("描边宽度", "Stroke width"), (width - v).abs() < 0.001, cx, StyleChoice::Width(v))
                     .child(div().w(px(13. + v as f32 * 0.3)).h(px(v as f32)).rounded_full().bg(Theme::text()))
             });
-            body = body.child(section(tr("描边宽度", "Stroke width"), div().flex().flex_wrap().gap(px(4.)).children(width_buttons)
+            body = body.child(section(tr("描边宽度", "Stroke width"), div().flex().gap(px(3.)).children(width_buttons.map(|b| b.w(px(25.))))
                 .child(self.precision_button("custom-stroke-width", Property::StrokeWidth, format!("{width}"), cx))));
         }
         if !matches!(tool, Tool::Text | Tool::Image | Tool::Pen) {
@@ -450,6 +481,7 @@ impl DrawingEditor {
                     .child(icon_button("prop-copy", "copy", tr("创建副本", "Duplicate"), None, false, true).bg(Theme::bg_overlay()).on_click(cx.listener(|d, _, _, cx| d.duplicate(cx))))
                     .child(icon_button("prop-delete", "trash-2", tr("删除", "Delete"), None, false, true).bg(Theme::bg_overlay()).on_click(cx.listener(|d, _, _, cx| d.delete(cx))))
                     .child(icon_button("prop-link", "link", tr("链接", "Link"), None, b.is_some_and(|b| b.link.is_some()), true).bg(Theme::bg_overlay()).on_click(cx.listener(|d, _, w, cx| d.open_link_editor(w, cx))))));
+            body = body.child(self.geometry_controls(cx));
             body = body.child(div().flex().flex_wrap().gap(px(4.))
                 .child(menu_button("drawing-group", "drawing-rectangle", tr("编组", "Group selection"), self.selection.len() > 1)
                     .on_click(cx.listener(|d, _, _, cx| d.group_selection(false, cx))))
@@ -776,14 +808,16 @@ impl DrawingEditor {
     pub(super) fn confirmation(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let reset = self.reset_confirmation; let replace = self.pending_import.is_some();
         div().id("drawing-confirm-scrim").absolute().inset_0().occlude().bg(ui::scrim()).flex().justify_center().items_center()
-            .child(ui::dialog("drawing-confirm").p(px(20.)).flex().flex_col().gap(px(16.))
-                .child(if replace { tr("打开绘图并替换未保存的画板修改？", "Open drawing and replace unsaved changes?") } else if reset { tr("清空画布上的内容？", "Clear the canvas?") } else { tr("放弃未保存的画板修改？", "Discard unsaved drawing changes?") })
-                .child(div().flex().justify_end().gap(px(8.))
+            .child(ui::dialog("drawing-confirm").max_w_full().p(px(20.)).flex().flex_col().gap(px(16.))
+                .child(if replace { tr("打开绘图并替换未保存的画板修改？", "Open drawing and replace unsaved changes?") } else if reset { tr("清空画布上的内容？", "Clear the canvas?") } else { tr("要保存画板修改吗？", "Save changes to the drawing?") })
+                .child(div().flex().flex_wrap().justify_end().gap(px(8.))
+                    .when(!reset, |row| row.child(ui::secondary_button("drawing-discard", "放弃修改")
+                        .on_click(cx.listener(|d, _, w, cx| d.close(w, cx)))))
                     .child(ui::secondary_button("drawing-keep", "取消").on_click(cx.listener(move |d, _, w, cx| {
                         if reset { d.pending_import = None; d.reset_confirmation = false; cx.notify(); } else { d.keep_editing(w, cx); }
                     })))
-                    .child(ui::primary_button("drawing-confirm-action", if replace { "打开绘图" } else if reset { "重置画布" } else { "放弃修改" })
-                        .on_click(cx.listener(move |d, _, w, cx| { if let Some(doc) = d.pending_import.take() { d.replace_scene(doc,w,cx); } else if reset { d.reset_canvas(cx); } else { d.close(w, cx); } })))))
+                    .child(ui::primary_button("drawing-confirm-action", if replace { "打开绘图" } else if reset { "重置画布" } else { "保存并返回" })
+                        .on_click(cx.listener(move |d, _, w, cx| { if let Some(doc) = d.pending_import.take() { d.replace_scene(doc,w,cx); } else if reset { d.reset_canvas(cx); } else { d.save_and_return(w, cx); } })))))
     }
 }
 

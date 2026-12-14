@@ -400,7 +400,7 @@ impl DrawingEditor {
     }
 
     pub(crate) fn confirm_exit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.busy { self.close_after_save = self.saving; return true; }
+        if self.busy { self.close_after_save |= self.saving; return true; }
         if !self.dirty() && !self.mermaid && self.text_at.is_none() && self.edit_link.is_none() && self.edit_frame.is_none() && self.edit_property.is_none() && self.polyline.is_empty() && self.gesture.is_none() { return false; }
         self.discard = true;
         self.gesture = None;
@@ -411,7 +411,7 @@ impl DrawingEditor {
     fn keep_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.discard = false;
         let _ = self.parent.update(cx, |_, cx| cx.emit(EditorEvent::DrawingExitCanceled));
-        let focus = if self.text_at.is_some() || self.edit_link.is_some() || self.edit_frame.is_some() || self.edit_property.is_some() { self.field.read(cx).focus_handle(cx) } else { self.focus.clone() };
+        let focus = if self.mermaid || self.text_at.is_some() || self.edit_link.is_some() || self.edit_frame.is_some() || self.edit_property.is_some() { self.field.read(cx).focus_handle(cx) } else { self.focus.clone() };
         window.focus(&focus);
         cx.notify();
     }
@@ -421,12 +421,22 @@ impl DrawingEditor {
         if !self.confirm_exit(cx) { self.close(window, cx); }
     }
 
+    fn save_and_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy { return; }
+        self.discard = false;
+        self.close_after_save = true;
+        self.save(window, cx);
+    }
+
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.gesture.is_some() { return; }
         if self.mermaid { self.insert_mermaid(window, cx, true); return; }
         self.finish_field(window, cx);
         self.finish_polyline(cx);
-        if !self.dirty() { return; }
+        if !self.dirty() {
+            if std::mem::take(&mut self.close_after_save) { self.close(window, cx); }
+            return;
+        }
         self.busy = true;
         self.saving = true;
         self.error = None;
@@ -468,7 +478,11 @@ impl DrawingEditor {
                         }
                         if exit { d.close(window, cx); } else { cx.notify(); }
                     }
-                    Err(e) => { log::warn!("save drawing: {e:#}"); d.error = Some(tr("无法保存画板。可以先导出图源。", "Could not save drawing. You can export the source.")); cx.notify(); }
+                    Err(e) => {
+                        log::warn!("save drawing: {e:#}");
+                        d.error = Some(tr("无法保存画板。可以先导出图源。", "Could not save drawing. You can export the source."));
+                        if exit { d.keep_editing(window, cx); } else { cx.notify(); }
+                    }
                 }
             });
         }).detach();
@@ -555,8 +569,12 @@ impl DrawingEditor {
         }).detach();
     }
 
-    fn open_export(&mut self, cx: &mut Context<Self>) {
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy || self.discard || self.reset_confirmation || self.gesture.is_some() { return; }
+        if self.mermaid { return; }
+        self.finish_field(window, cx);
+        self.finish_polyline(cx);
+        window.focus(&self.focus);
         self.export_selection = !self.selection.is_empty();
         self.panel = Some(Panel::Export);
         cx.notify();
@@ -611,6 +629,13 @@ impl DrawingEditor {
     fn zoom_selection(&mut self, fill: bool, cx: &mut Context<Self>) {
         let bounds = selection_bounds(&self.doc.scene, &self.selection).or_else(|| drawing_scene::bounds(&self.doc.scene));
         self.fit_bounds(bounds, 96., if fill { 30. } else { 1. }); cx.notify();
+    }
+
+    fn zoom_step(&mut self, step: i8, cx: &mut Context<Self>) {
+        if self.fit { self.fit_view(); }
+        let target = if step == 0 { 1. } else { ((self.zoom * 100.).round() + 10. * f64::from(step)).max(10.) / 100. };
+        self.zoom_at(self.viewport.get().center(), target / self.zoom);
+        cx.notify();
     }
 
     fn zoom_at(&mut self, at: Point<Pixels>, factor: f64) {
@@ -763,10 +788,12 @@ impl DrawingEditor {
                     self.gesture = Some(Gesture::Move { start: p, delta: World::zero(), copy: event.modifiers.alt });
                 }
             } else if event.click_count == 2 {
-                self.selection.clear(); self.start_text(p, None, String::new(), window, cx);
+                self.selection.clear();
+                self.begin_text(self.text_target(p, event.modifiers.secondary() || event.modifiers.alt), p, window, cx);
             } else {
                 let previous = if event.modifiers.shift { self.selection.clone() } else { Vec::new() };
                 self.selection.clone_from(&previous);
+                if previous.is_empty() && self.panel == Some(Panel::Properties) { self.panel = None; }
                 if !event.modifiers.shift { self.editing_group = None; }
                 self.gesture = Some(Gesture::Box { start: p, end: p, previous, deep: event.modifiers.secondary() });
             }
@@ -926,16 +953,10 @@ impl DrawingEditor {
         let gesture = self.gesture.take();
         if gesture.is_none() { return; }
         if let Some(Gesture::Text { start, end, target }) = gesture {
-            if let TextTarget::Existing(index) = target {
-                self.edit_canvas_text(index, window, cx);
-            } else if let Some((at, width)) = self.text_drag(start, end) {
+            if !matches!(target, TextTarget::Existing(_)) && let Some((at, width)) = self.text_drag(start, end) {
                 self.start_text(at, None, String::new(), window, cx);
                 self.text_width = self.text_at.is_some().then_some(width);
-            } else if let TextTarget::Container(index) = target {
-                self.start_container_text(index, window, cx);
-            } else {
-                self.start_text(start, None, String::new(), window, cx);
-            }
+            } else { self.begin_text(target, start, window, cx); }
             cx.notify(); return;
         }
         if let Some(Gesture::Lasso { path, previous }) = &gesture {
@@ -943,6 +964,10 @@ impl DrawingEditor {
             let roots: Vec<_> = self.doc.scene.elements.iter().enumerate().filter_map(|(i, e)| ids.contains(e.id()).then_some(i)).collect();
             self.selection = self.expand_selection(&roots); self.selection.extend(previous); self.selection.sort_unstable(); self.selection.dedup();
             if !self.selection.is_empty() { self.tool = Tool::Select; self.panel = Some(Panel::Properties); }
+            cx.notify(); return;
+        }
+        if matches!(gesture, Some(Gesture::Box { .. })) {
+            if !self.selection.is_empty() { self.panel = Some(Panel::Properties); }
             cx.notify(); return;
         }
         let mut next = self.doc.scene.clone();
@@ -1158,6 +1183,7 @@ impl DrawingEditor {
                 self.doc.scene.elements.push(el);
                 if let Some(c) = container {
                     self.selection = vec![c];
+                    if !self.tool_locked { self.tool = Tool::Select; self.panel = Some(Panel::Properties); }
                     self.sync_text(index);
                 } else { self.after_drawing(index); }
             }
@@ -1402,7 +1428,7 @@ impl DrawingEditor {
                         Ok(doc) => {
                             if d.insert_scene(doc, at, w, cx) {
                                 d.mermaid = false; w.focus(&d.focus);
-                                if save_after { d.save(w,cx); }
+                                if save_after { d.save(w,cx); return; }
                             }
                             else { d.error = Some(tr("无法插入 Mermaid 图表", "Could not insert Mermaid diagram")); }
                         }
@@ -1412,7 +1438,7 @@ impl DrawingEditor {
                         }
                     }
                 }
-                cx.notify();
+                if std::mem::take(&mut d.close_after_save) { d.keep_editing(w, cx); } else { cx.notify(); }
             });
         }).detach();
     }
@@ -1431,6 +1457,14 @@ impl DrawingEditor {
             if scene::collision::hit_test_element(e, p, 0.) && !scene::color::is_transparent(&e.base().background_color) { break; }
         }
         TextTarget::Free
+    }
+
+    fn begin_text(&mut self, target: TextTarget, at: World, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            TextTarget::Existing(index) => self.edit_canvas_text(index, window, cx),
+            TextTarget::Container(index) => self.start_container_text(index, window, cx),
+            TextTarget::Free => self.start_text(at, None, String::new(), window, cx),
+        }
     }
 
     fn text_drag(&self, start: World, end: World) -> Option<(World, f64)> {
@@ -1530,12 +1564,13 @@ impl DrawingEditor {
     }
 
     fn tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view_only && tool != Tool::Pan { return; }
+        if self.view_only && !matches!(tool, Tool::Pan | Tool::Select) { return; }
         self.finish_field(window, cx);
         if self.mermaid { return; }
         if !self.polyline.is_empty() { self.finish_polyline(cx); }
         self.line_edit = None; self.crop = None; self.selected_points.clear();
-        self.panel = (tool == Tool::Text || self.panel == Some(Panel::Properties)).then_some(Panel::Properties);
+        self.panel = matches!(tool, Tool::Rect | Tool::Diamond | Tool::Ellipse | Tool::Line | Tool::Arrow | Tool::Pen | Tool::Text | Tool::Sticky | Tool::AutoShape | Tool::Bucket)
+            .then_some(Panel::Properties);
         self.more_fonts = false;
         self.colors = None;
         self.tool = tool;
@@ -1553,6 +1588,10 @@ impl DrawingEditor {
         if self.busy { return; }
         if self.reset_confirmation { if key == "escape" { self.pending_import = None; self.reset_confirmation = false; cx.notify(); } return; }
         if self.discard { if key == "escape" { self.keep_editing(window, cx); } return; }
+        if self.panel == Some(Panel::Export) {
+            if key == "escape" { self.panel = None; cx.notify(); }
+            return;
+        }
         if key == "escape" && self.gesture.is_some() { self.gesture = None; cx.notify(); return; }
         if self.gesture.is_some() { return; }
         if matches!(key, "space" | " ") { self.space = true; cx.notify(); return; }
@@ -1567,11 +1606,9 @@ impl DrawingEditor {
                 "left" | "right" | "up" | "down" if m.shift => self.align_selection(match key {
                     "left" => AlignSelection::Left, "right" => AlignSelection::Right, "up" => AlignSelection::Top, _ => AlignSelection::Bottom,
                 }, cx),
-                "=" | "+" | "-" | "0" => {
-                    let view = self.viewport.get();
-                    let factor = match key { "-" => 1. / 1.2, "0" => 1. / self.zoom, _ => 1.2 };
-                    self.zoom_at(view.center(), factor); cx.notify();
-                }
+                "=" | "+" => self.zoom_step(1, cx),
+                "-" => self.zoom_step(-1, cx),
+                "0" => self.zoom_step(0, cx),
                 "'" => { self.toggle_grid(cx); }
                 _ => {}
             }
@@ -1580,11 +1617,13 @@ impl DrawingEditor {
         match key {
             "enter" | "escape" if self.crop.take().is_some() => cx.notify(),
             "escape" if self.line_edit.take().is_some() => { self.selected_points.clear(); cx.notify(); }
-            "escape" if self.editing_group.take().is_some() => { self.selection.clear(); cx.notify(); }
+            "escape" if self.editing_group.take().is_some() => self.tool(Tool::Select, window, cx),
+            "escape" if self.panel == Some(Panel::Properties) && (self.colors.is_some() || self.more_fonts) => {
+                self.colors = None; self.more_fonts = false; cx.notify();
+            }
+            "escape" if self.panel.is_some_and(|p| p != Panel::Properties) => { self.panel = None; cx.notify(); }
+            "escape" if self.tool != Tool::Select || !self.selection.is_empty() || self.panel.is_some() => self.tool(Tool::Select, window, cx),
             "escape" if self.zen => { self.zen = false; cx.notify(); }
-            "escape" if self.panel.take().is_some() => cx.notify(),
-            "escape" if self.tool != Tool::Select => self.tool(Tool::Select, window, cx),
-            "escape" if !self.selection.is_empty() => { self.selection.clear(); cx.notify(); }
             "enter" if self.selected().is_some_and(|i| matches!(self.doc.scene.elements[i], Element::Image(_))) => { self.crop = self.selected(); cx.notify(); }
             "enter" if self.selected().is_some() => self.edit_selection_text(window, cx),
             "q" => { self.tool_locked = !self.tool_locked; cx.notify(); }
@@ -1700,11 +1739,11 @@ struct SelectionFrame { bounds: scene::bounds::Bounds, pivot: World, angle: f64,
 impl SelectionFrame {
     fn local(self, p: World) -> World { p.rotate(-self.angle, self.pivot) }
     fn corners(self, zoom: f64, handles: bool) -> [World; 4] {
-        let padding = if self.linear { if handles { 12. } else { 4. } } else { 0. };
+        let padding = if self.linear && handles { 12. } else { 4. };
         rect_corners(self.bounds.expand(padding / zoom)).map(|p| p.rotate(self.angle, self.pivot))
     }
     fn resize_handles(self, zoom: f64) -> impl Iterator<Item = Option<World>> {
-        let [_,_,_,_,n,e,s,w] = crop_handles(self.bounds);
+        let [_,_,_,_,n,e,s,w] = crop_handles(self.bounds.expand(4. / zoom));
         let horizontal = self.sides && self.bounds.width() * zoom > 40.;
         let vertical = self.sides && self.bounds.height() * zoom > 40.;
         self.corners(zoom, true).into_iter().map(Some).chain([
@@ -1712,7 +1751,7 @@ impl SelectionFrame {
         ].into_iter().map(move |p| p.map(|p| p.rotate(self.angle, self.pivot))))
     }
     fn rotation_handle(self, zoom: f64) -> World {
-        World::new(self.bounds.center().x, self.bounds.min_y - (if self.linear { 28. } else { 17. }) / zoom).rotate(self.angle, self.pivot)
+        World::new(self.bounds.center().x, self.bounds.min_y - (if self.linear { 28. } else { 20. }) / zoom).rotate(self.angle, self.pivot)
     }
 }
 
@@ -1875,13 +1914,11 @@ fn paint_grid(bounds: Bounds<Pixels>, origin: Point<Pixels>, interval: f64, majo
     if let Ok(path) = major.build() { window.paint_path(path, Theme::text_caption().opacity(0.18)); }
 }
 
-fn paint_selection(bounds: Bounds<Pixels>, line_corners: Option<[Point<Pixels>; 4]>, resize: impl Iterator<Item = Point<Pixels>>, rotate: Option<Point<Pixels>>, paper: Hsla, window: &mut Window) {
-    let ink = Theme::text_caption();
-    if let Some(corners) = line_corners {
-        let mut path = PathBuilder::stroke(px(1.)); path.move_to(corners[0]);
-        for p in corners.iter().skip(1) { path.line_to(*p); } path.close();
-        if let Ok(path) = path.build() { window.paint_path(path, ink); }
-    } else { window.paint_quad(outline(bounds, ink, BorderStyle::Solid)); }
+fn paint_selection(corners: [Point<Pixels>; 4], resize: impl Iterator<Item = Point<Pixels>>, rotate: Option<Point<Pixels>>, paper: Hsla, window: &mut Window) {
+    let ink = Theme::drawing_accent();
+    let mut path = PathBuilder::stroke(px(1.)); path.move_to(corners[0]);
+    for p in corners.iter().skip(1) { path.line_to(*p); } path.close();
+    if let Ok(path) = path.build() { window.paint_path(path, ink); }
     let mut handle = |center, radius| {
         let extents = Bounds::new(center - point(px(4.), px(4.)), size(px(8.), px(8.)));
         window.paint_quad(quad(extents, px(radius), paper, Edges::all(px(1.5)), ink, BorderStyle::Solid));
@@ -1968,6 +2005,7 @@ fn touch(element: &mut Element) {
 
 impl Render for DrawingEditor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.discard && !self.focus.is_focused(window) { window.focus(&self.focus); }
         self.laser.retain(|(_, at)| at.elapsed().as_millis() < 900);
         if !self.laser.is_empty() { let weak = cx.weak_entity(); window.on_next_frame(move |_, cx| { let _ = weak.update(cx, |_, cx| cx.notify()); }); }
         let laser = self.laser.clone();
@@ -2065,9 +2103,7 @@ impl Render for DrawingEditor {
                 if let Ok(path) = path.build() { window.paint_path(path, Theme::drawing_accent().opacity(alpha)); }
             }
             if let Some((frame, rotate)) = handles && crop_handles.is_none() {
-                let b = frame.bounds;
-                let box_bounds = Bounds::from_corners(screen(World::new(b.min_x, b.min_y)), screen(World::new(b.max_x, b.max_y)));
-                paint_selection(box_bounds, (frame.linear || frame.angle != 0.).then(|| frame.corners(zoom, false).map(screen)), frame.resize_handles(zoom).flatten().map(screen), rotate.then(|| screen(frame.rotation_handle(zoom))), paper, window);
+                paint_selection(frame.corners(zoom, false).map(screen), frame.resize_handles(zoom).flatten().map(screen), rotate.then(|| screen(frame.rotation_handle(zoom))), paper, window);
             }
             if let Some(points) = crop_handles {
                 for p in points {
@@ -2103,6 +2139,7 @@ impl Render for DrawingEditor {
         }).size_full();
         let mut card = div().id("drawing-dialog").size_full().occlude().bg(Theme::bg_body())
             .relative().flex().flex_col().overflow_hidden().track_focus(&self.focus).key_context("DrawingEditor")
+            .when(self.panel != Some(Panel::Export), |card| card
             .on_action(cx.listener(|d, _: &SaveDrawing, w, cx| { if !d.discard && !d.reset_confirmation { d.save(w, cx); } }))
             .on_action(cx.listener(|d, _: &UndoDrawing, _, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(false, cx); } }))
             .on_action(cx.listener(|d, _: &RedoDrawing, _, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(true, cx); } }))
@@ -2128,8 +2165,8 @@ impl Render for DrawingEditor {
             .on_action(cx.listener(|d, _: &FindDrawing, w, cx| { d.start_find(w, cx); }))
             .on_action(cx.listener(|d, _: &EditDrawingPoints, w, cx| { if d.editable() { d.edit_points(w, cx); } }))
             .on_action(cx.listener(|d, _: &OpenDrawing, w, cx| { if d.editable() && d.text_at.is_none() && d.edit_link.is_none() && d.edit_frame.is_none() && d.edit_property.is_none() && d.polyline.is_empty() { d.import(w, cx); } }))
-            .on_action(cx.listener(|d, _: &ExportDrawing, _, cx| { d.open_export(cx); }))
-            .on_action(cx.listener(|d, _: &DrawingPalette, w, cx| d.open_palette(w,cx)))
+            .on_action(cx.listener(|d, _: &ExportDrawing, w, cx| { d.open_export(w, cx); }))
+            .on_action(cx.listener(|d, _: &DrawingPalette, w, cx| d.open_palette(w,cx))))
             .on_key_down(cx.listener(Self::key))
             .on_key_up(cx.listener(|d, e: &KeyUpEvent, _, cx| { if matches!(e.keystroke.key.as_str(), "space" | " ") { d.space = false; cx.notify(); } }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2165,6 +2202,7 @@ impl Render for DrawingEditor {
                 }))
                 .child(painting))
             .children(self.canvas_chrome(window, cx)));
+        if self.panel == Some(Panel::Export) { card = card.child(self.export_menu(window, cx)); }
         if self.discard || self.reset_confirmation { card = card.child(self.confirmation(cx)); }
         card
     }
@@ -2287,6 +2325,23 @@ fn paint(d: &Drawable, map: impl Fn(World) -> Point<Pixels>, zoom: f64, dark: bo
 #[cfg(test)]
 mod tests {
     use super::{DrawingScene, Scene, Element, ElementOptions, Arrowhead, ArrowSnap, World, scene, factory, linear_points, endpoints, endpoint_at, move_endpoint, arrow_binding, selection_frame, linear_path, hit_at, roundness, Tool};
+
+    #[test]
+    fn default_arrow_has_two_open_wings_scaled_to_the_segment() {
+        use super::{Op, render_element};
+        for (length, wing) in [(100., 25.), (16., 8.)] {
+            let tip = World::new(length, 0.);
+            let arrow = factory::new_arrow(vec![World::zero(), tip], None, Some(Arrowhead::Arrow), &ElementOptions::default());
+            let head = render_element(&arrow).pop().unwrap();
+            let starts: Vec<_> = head.ops.iter().filter_map(|op| match *op {
+                Op::MoveTo(x, y) => Some(World::new(x, y)),
+                Op::CubicTo(_, _, _, _, x, y) if World::new(x, y) == tip => None,
+                _ => panic!("unexpected arrowhead segment {op:?}"),
+            }).collect();
+            assert!(starts.iter().any(|p| p.y < 0.) && starts.iter().any(|p| p.y > 0.));
+            assert!(starts.iter().all(|p| (tip.distance(*p) - wing).abs() < 0.001));
+        }
+    }
 
     #[test]
     fn midpoint_snapping_is_optional_and_prefers_the_top_bindable_shape() {

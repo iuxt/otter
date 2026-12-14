@@ -165,11 +165,25 @@ pub type RasterPixmap = tiny_skia::Pixmap;
 
 pub fn rasterize_pixels(svg: &str, scale: f32, max_edge: u32) -> Result<tiny_skia::Pixmap, String> {
     let tree = usvg::Tree::from_str(svg, svg_options()).map_err(|e| e.to_string())?;
+    render_tree(&tree, scale, max_edge)
+}
+
+// Use the same parsed tree for the preview and the three PNG sizes.
+pub fn export_preview(svg: &str, max_edge: u32) -> Result<(RasterPixmap, [(u32, u32); 3]), String> {
+    let tree = usvg::Tree::from_str(svg, svg_options()).map_err(|e| e.to_string())?;
+    let sizes = [1., 2., 3.].map(|scale| {
+        let (_, w, h) = raster_size(tree.size(), scale, 4096);
+        (w, h)
+    });
+    Ok((render_tree(&tree, 3., max_edge)?, sizes))
+}
+
+fn render_tree(tree: &usvg::Tree, scale: f32, max_edge: u32) -> Result<RasterPixmap, String> {
     let (scale, width, height) = raster_size(tree.size(), scale, max_edge);
     let mut pixmap = tiny_skia::Pixmap::new(width, height)
         .ok_or_else(|| format!("invalid pixmap size {width}x{height}"))?;
     resvg::render(
-        &tree,
+        tree,
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );

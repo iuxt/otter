@@ -59,6 +59,11 @@ impl Default for ExportOptions {
     fn default() -> Self { Self { background: true, dark: false, embed: false, scale: 2., show_frames: true } }
 }
 
+pub(super) struct ExportThumbnail {
+    pub image: std::sync::Arc<gpui::RenderImage>,
+    pub sizes: [(u32, u32); 3],
+}
+
 #[derive(Clone)]
 pub(super) struct DrawingScene {
     pub scene: Scene,
@@ -469,9 +474,10 @@ impl DrawingScene {
         export::SvgExporter::export_region(&self.scene, background, &self.files, options.dark, options.show_frames, self.export_region)
     }
 
-    pub(super) fn export_thumbnail(&self, options: ExportOptions) -> Option<std::sync::Arc<gpui::RenderImage>> {
+    pub(super) fn export_thumbnail(&self, options: ExportOptions) -> Option<ExportThumbnail> {
         let svg = self.render_export(if options.background { &self.background } else { "transparent" }, options);
-        render_image(export::rasterize_pixels(&svg, options.scale, 256).ok()?)
+        let (image, sizes) = export::export_preview(&svg, 960).ok()?;
+        Some(ExportThumbnail { image: render_image(image)?, sizes })
     }
 
     pub(super) fn sample_color(&self, p: Point, dark: bool, show_frames: bool) -> Option<String> {
@@ -787,8 +793,13 @@ mod tests {
         let mut doc = DrawingScene::new();
         doc.scene.elements.push(quiet_excalidraw::factory::new_rectangle(0., 0., 2100., 20., &ElementOptions::default()));
         assert_eq!(doc.preview_dimensions().unwrap().0, 2048);
-        let bytes = doc.export_png(ExportOptions::default()).unwrap();
-        assert_eq!(image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png).into_dimensions().unwrap().0, 4096);
+        let preview = doc.export_thumbnail(ExportOptions::default()).unwrap();
+        assert_eq!(preview.sizes[0].0, 2120);
+        assert_eq!(preview.sizes[1].0, 4096);
+        for (i, size) in preview.sizes.into_iter().enumerate() {
+            let bytes = doc.export_png(ExportOptions { scale: (i+1) as f32, ..Default::default() }).unwrap();
+            assert_eq!(image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Png).into_dimensions().unwrap(), size);
+        }
     }
 
     #[test]
@@ -897,6 +908,7 @@ mod tests {
         let png = doc.export_png(settings).unwrap();
         let pixels = image::load_from_memory(&png).unwrap().into_rgba8();
         assert_eq!(pixels.dimensions(), (100,80));
+        assert_eq!(doc.export_thumbnail(settings).unwrap().sizes, [(100,80), (200,160), (300,240)]);
         assert_eq!(pixels.get_pixel(99,60).0, [255,0,0,255]);
         let svg = doc.export_svg(settings).unwrap();
         assert!(!svg.contains("Frame title"));

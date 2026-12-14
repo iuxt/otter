@@ -55,11 +55,11 @@ def source(name, elements, files=None, *, english=True):
     return lib
 
 
-def run(name, steps, elements=None, files=None, *, english=True):
+def run(name, steps, elements=None, files=None, *, english=True, save=True):
     lib = source(name, copy.deepcopy(shapes if elements is None else elements), files, english=english)
     script = work / (name + ".txt")
     script.write_text(start + "dclick 650 290\nwait 400\n"
-                      + steps + "\nwait 150\nshot result\nkey cmd-s\nwait 900\nclick 108 24\nwait 350\n")
+                      + steps + "\nwait 150\nshot result\n" + ("key cmd-s\nwait 900\nclick 108 24\nwait 350\n" if save else ""))
     folder = work / name
     subprocess.run([sys.executable, str(here / "run.py"), str(script), str(lib), str(folder)],
                    check=True, timeout=90, env=dict(os.environ, FDL_NOBLINK="1"))
@@ -411,7 +411,51 @@ scene = run("centered-shape", "key r\npointer drag 600 450 700 500 alt shift\n",
 rect = live(scene, "rectangle")[0]
 assert (rect["x"], rect["y"], rect["width"], rect["height"]) == (500, 302, 200, 200)
 
-scene = run("precise-width", "click 600 499\nwait 150\nshot properties\nclick 90 181\ntype 160\nkey enter\n")
+scene = run("hollow-label-move", """key r
+drag 390 300 610 420
+click 800 500
+dclick 500 360
+type 需求评审
+key cmd-enter
+click 800 500
+drag 390 360 390 520
+""", [])
+rect, = live(scene, "rectangle")
+label, = live(scene, "text")
+assert label["containerId"] == rect["id"] and label["originalText"] == "需求评审"
+assert rect["y"] == 412 and label["y"] + label["height"] / 2 == 472
+
+scene = run("escape-after-drawing", """key r
+click 64 158
+drag 390 300 610 420
+key escape
+key backspace
+""", [])
+rect, = live(scene, "rectangle")
+assert rect["strokeColor"] == "#e03131"
+
+scene = run("zoom-step", """key cmd-=
+click 334 917
+key r
+drag 400 400 520 460
+""", [])
+rect, = live(scene, "rectangle")
+assert math.isclose(rect["width"], 100) and math.isclose(rect["height"], 50)
+
+scene = run("save-and-return", """key r
+drag 390 300 610 420
+key enter
+type Save this
+click 108 24
+wait 200
+shot confirm
+click 710 496
+wait 1200
+""", [], save=False)
+label, = live(scene, "text")
+assert label["originalText"] == "Save this" and label["containerId"] == live(scene, "rectangle")[0]["id"]
+
+scene = run("precise-width", "click 600 499\nwait 150\nshot properties\nclick 90 807\ntype 160\nkey enter\n")
 assert live(scene, "rectangle")[1]["width"] == 160
 
 library_export = work / "library.excalidrawlib"
@@ -422,7 +466,7 @@ assert len(library["libraryItems"]) == 1
 assert len(json.loads(library_export.read_text())["libraryItems"]) == 1
 
 export_path = work / "drawing.png"
-scene = run("export-reimport", f"key cmd-shift-e\nwait 150\nclick 100 752\npick {export_path}\nclick 100 840\nwait 500\npick {export_path}\nkey cmd-o\nwait 500\n")
+scene = run("export-reimport", f"key cmd-shift-e\nwait 150\nclick 982 471\npick {export_path}\nclick 790 556\nwait 500\npick {export_path}\nkey cmd-o\nwait 500\n")
 assert export_path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 assert [e["id"] for e in live(scene)] == [e["id"] for e in shapes]
 
@@ -530,7 +574,7 @@ drag 280 339 930 669
 key cmd-shift-e
 wait 200
 pick {frame_png}
-click 100 840
+click 790 576
 wait 400
 """)
 frame = live(scene, "frame")[0]

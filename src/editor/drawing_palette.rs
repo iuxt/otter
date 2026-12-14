@@ -60,7 +60,7 @@ impl DrawingEditor {
         self.palette = None; w.focus(&self.focus);
         match cmd {
             Tool(t) => self.tool(t,w,cx), Fit => self.fit_view(), ZoomSelected => self.zoom_selection(true, cx),
-            Minimap => self.minimap = !self.minimap, Stats => self.stats = !self.stats, Export => self.open_export(cx),
+            Minimap => self.minimap = !self.minimap, Stats => self.stats = !self.stats, Export => self.open_export(w, cx),
             Import => self.import(w,cx), Find => self.start_find(w,cx), Library => self.panel = Some(Panel::Library), Help => self.panel = Some(Panel::Help),
             Dark => self.dark_canvas = !self.dark_canvas, Grid => self.toggle_grid(cx), Snap => self.objects_snap = !self.objects_snap,
             Zen => self.zen = !self.zen, View => { self.view_only = !self.view_only; self.selection.clear(); },

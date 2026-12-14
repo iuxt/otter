@@ -20,7 +20,14 @@ use std::collections::HashMap;
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
 pub const BANNER_H: f32 = 40.;
-const PAGE_SIZE: usize = 10;
+const DAY_H: f32 = 26.;
+const LIST_PAD: f32 = 6.;
+const PAGER_H: f32 = 24.;
+const FOOTER_GAP: f32 = 6.;
+
+fn row_height(v: &Version) -> f32 {
+    if v.label.is_some() { 46. } else { 38. }
+}
 
 pub struct HistoryView {
     pub id: String,
@@ -35,24 +42,85 @@ pub struct HistoryView {
     delta_task: Option<Task<()>>,
     pub error: Option<String>,
     pub list_scroll: ScrollHandle,
+    list_height: f32,
+    pages: Vec<std::ops::Range<usize>>,
     page: usize,
 }
 
 impl HistoryView {
+    fn new(id: &str, versions: Vec<Version>) -> Self {
+        let mut history = Self {
+            id: id.to_string(),
+            versions,
+            selected: None,
+            marks: true,
+            named_only: false,
+            delta: HashMap::new(),
+            delta_task: None,
+            error: None,
+            list_scroll: ScrollHandle::new(),
+            list_height: 0.,
+            pages: Vec::new(),
+            page: 0,
+        };
+        history.paginate();
+        history
+    }
+
     fn visible_versions(&self) -> impl Iterator<Item = &Version> {
         self.versions.iter().filter(|v| !self.named_only || (v.label.is_some() && !v.name.starts_with("git:")))
     }
 
     fn page_versions(&self) -> impl Iterator<Item = &Version> {
-        self.visible_versions().skip(self.page * PAGE_SIZE).take(PAGE_SIZE)
+        let range = &self.pages[self.page];
+        self.visible_versions().skip(range.start).take(range.len())
     }
 
-    fn page_count(&self) -> usize {
-        self.visible_versions().count().div_ceil(PAGE_SIZE).max(1)
+    fn paginate(&mut self) {
+        // Reserve the pager only if the entire list would overflow without it.
+        let limit = self.list_height - PAGER_H - FOOTER_GAP;
+        let mut pages = Vec::new();
+        let (mut start, mut end, mut used, mut total) = (0, 0, 0., 0.);
+        let mut day = None;
+        for v in self.visible_versions() {
+            let key = day_key(v.ms / 1000);
+            let height = row_height(v) + if day == Some(key) { 0. } else { DAY_H };
+            total += height;
+            if end > start && used + height > limit {
+                pages.push(start..end);
+                start = end;
+                used = DAY_H + row_height(v);
+            } else {
+                used += height;
+            }
+            day = Some(key);
+            end += 1;
+        }
+        if total <= self.list_height {
+            pages.clear();
+            start = 0;
+        }
+        pages.push(start..end);
+        self.pages = pages;
+        self.set_page(self.page);
+    }
+
+    fn resize_list(&mut self, height: f32) -> bool {
+        let old = self.pages[self.page].clone();
+        let selected = self.selected.as_ref().and_then(|name| self.visible_versions().position(|v| &v.name == name));
+        self.list_height = height;
+        let count = self.pages.len();
+        self.paginate();
+        if let Some(index) = selected.filter(|i| old.contains(i))
+            && let Some(page) = self.pages.iter().position(|range| range.contains(&index))
+        {
+            self.set_page(page);
+        }
+        self.pages.len() != count || self.pages[self.page] != old
     }
 
     fn set_page(&mut self, page: usize) {
-        let page = page.min(self.page_count() - 1);
+        let page = page.min(self.pages.len() - 1);
         if self.page != page {
             self.page = page;
             self.list_scroll.set_offset(Point::default());
@@ -135,18 +203,7 @@ impl Workspace {
         if !self.flush(cx) { return }
         let versions = self.store.history_versions(id);
         let first = versions.first().map(|v| v.name.clone());
-        self.history = Some(HistoryView {
-            id: id.to_string(),
-            versions,
-            selected: None,
-            marks: true,
-            named_only: false,
-            delta: HashMap::new(),
-            delta_task: None,
-            error: None,
-            list_scroll: ScrollHandle::new(),
-            page: 0,
-        });
+        self.history = Some(HistoryView::new(id, versions));
         self.doc_menu = false;
         self.doc_sub = None;
         self.mark_history_drawer(true, cx);
@@ -303,6 +360,7 @@ impl Workspace {
         if let Some(h) = self.history.as_mut() {
             h.named_only = !h.named_only;
             h.page = 0;
+            h.paginate();
             h.list_scroll.set_offset(Point::default());
         }
         self.queue_history_deltas(cx);
@@ -350,7 +408,7 @@ impl Workspace {
             h.versions = versions;
             h.delta.clear();
             h.error = None;
-            h.set_page(h.page);
+            h.paginate();
         }
         match target {
             Some(name) => self.preview_version(&name, window, cx),
@@ -452,7 +510,7 @@ impl Workspace {
         }
         if let Some(h) = self.history.as_mut() {
             if let Some(v) = h.versions.iter_mut().find(|v| v.name == r.name) { v.label = label; }
-            h.set_page(h.page);
+            h.paginate();
         }
         self.queue_history_deltas(cx);
         window.focus(&self.focus);
@@ -506,15 +564,15 @@ impl Workspace {
         let selected = h.selected.clone();
         let renaming = self.version_rename.as_ref().map(|r| (r.name.clone(), r.field.clone()));
         let visible: Vec<_> = h.page_versions().collect();
-        let pages = h.page_count();
+        let pages = h.pages.len();
         let mut rows: Vec<AnyElement> = vec![];
         let mut day: Option<(i64, u32, u32)> = None;
-        for (i, v) in (h.page * PAGE_SIZE..).zip(&visible) {
+        for (i, v) in h.pages[h.page].clone().zip(&visible) {
             let key = day_key(v.ms / 1000);
             if day != Some(key) {
                 day = Some(key);
                 rows.push(
-                    div().flex_none().h(px(26.)).px(px(14.)).flex().items_end().pb(px(4.))
+                    div().flex_none().h(px(DAY_H)).px(px(14.)).flex().items_end().pb(px(4.))
                         .text_size(px(11.)).text_color(Theme::text_caption()).child(day_label(v.ms / 1000)).into_any_element(),
                 );
             }
@@ -528,7 +586,7 @@ impl Workspace {
             let click_name = name.clone();
             rows.push(
                 div().id(("history-row", i)).group(group.clone()).w_full().flex_none()
-                    .h(px(if label.is_some() { 46. } else { 38. }))
+                    .h(px(row_height(v)))
                     .pl(px(12.)).pr(px(8.))
                     .flex().flex_row().items_center().gap(px(10.))
                     .border_l_2()
@@ -586,8 +644,25 @@ impl Workspace {
                     .child(crate::localized_format!("仅看命名 ({})", "Named ({})", count))
                     .on_click(cx.listener(|w, _, _, cx| w.toggle_history_named(cx))),
             );
-        let list = div().id("history-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&h.list_scroll)
-            .flex().flex_col().py(px(6.))
+        let workspace = cx.weak_entity();
+        let scroll = h.list_scroll.clone();
+        let measured = h.list_height;
+        let list = div().on_children_prepainted(move |_, _, cx| {
+            // Measure the space without the pager so toggling it cannot change the decision.
+            let height = f32::from(scroll.bounds().size.height) - 2. * LIST_PAD
+                + if pages > 1 { PAGER_H + FOOTER_GAP } else { 0. };
+            if height == measured { return }
+            let workspace = workspace.clone();
+            cx.defer(move |cx| {
+                let _ = workspace.update(cx, |w, cx| {
+                    if let Some(h) = w.history.as_mut() && h.resize_list(height) {
+                        w.queue_history_deltas(cx);
+                        cx.notify();
+                    }
+                });
+            });
+        }).id("history-list").flex_1().min_h_0().overflow_y_scroll().track_scroll(&h.list_scroll)
+            .flex().flex_col().py(px(LIST_PAD))
             .when(visible.is_empty(), |d| d.child(
                 div().px(px(20.)).py(px(28.)).text_size(px(12.)).line_height(px(19.)).text_color(Theme::text_caption())
                     .child(if h.versions.is_empty() {
@@ -596,8 +671,8 @@ impl Workspace {
                         crate::settings::tr("还没有命名版本。把鼠标移到某一版上，点「命名」。", "Nothing named yet. Hover a version and choose Name.")
                     })))
             .children(rows);
-        let footer = div().flex_none().border_t_1().border_color(Theme::line_divider()).px(px(14.)).py(px(10.)).flex().flex_col().gap(px(6.))
-            .when(pages > 1, |d| d.child(div().flex().items_center().justify_between()
+        let footer = div().flex_none().border_t_1().border_color(Theme::line_divider()).px(px(14.)).py(px(10.)).flex().flex_col().gap(px(FOOTER_GAP))
+            .when(pages > 1, |d| d.child(div().h(px(PAGER_H)).flex().items_center().justify_between()
                 .child(self.history_page_button(false, h.page > 0, cx))
                 .child(div().text_size(px(11.)).text_color(Theme::text_caption()).child(format!("{} / {}", h.page + 1, pages)))
                 .child(self.history_page_button(true, h.page + 1 < pages, cx))))
@@ -643,7 +718,7 @@ impl Workspace {
         let (id, glyph, label) = if next {
             ("history-next", "chevron-right", crate::settings::tr("下一页", "Next page"))
         } else { ("history-previous", "chevron-left", crate::settings::tr("上一页", "Previous page")) };
-        div().id(id).flex_none().w(px(28.)).h(px(24.)).flex().items_center().justify_center().rounded(px(5.))
+        div().id(id).flex_none().w(px(28.)).h(px(PAGER_H)).flex().items_center().justify_center().rounded(px(5.))
             .child(crate::editor_ui::icon(glyph, 16., Theme::text_caption()))
             .when(!enabled, |d| d.opacity(0.4))
             .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(Theme::fill_hover())).tip(label, None)
@@ -653,50 +728,83 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{HashMap, HistoryView, ScrollHandle, Version, PAGE_SIZE};
+    use super::{HistoryView, Version, DAY_H, PAGER_H, FOOTER_GAP};
+
+    fn history(count: usize) -> HistoryView {
+        HistoryView::new("", (0..count).map(|i| Version {
+            name: i.to_string(), ms: (count - i) as u64, size: 0, label: None,
+        }).collect())
+    }
+
+    #[test]
+    fn pages_fill_the_drawer_and_keep_a_visible_selection_on_resize() {
+        let mut h = history(20);
+        let full = DAY_H + 20. * 38.;
+        h.resize_list(full);
+        assert_eq!(h.pages.len(), 1);
+        assert_eq!(h.page_versions().count(), 20);
+        h.selected = Some("18".into());
+        h.resize_list(full - 1.);
+        assert_eq!(h.pages, [0..19, 19..20]);
+        h.resize_list(DAY_H + 12. * 38. + PAGER_H + FOOTER_GAP);
+        assert_eq!(h.pages, [0..12, 12..20]);
+        assert_eq!(h.page, 1);
+        h.set_page(0);
+        h.resize_list(DAY_H + 5. * 38. + PAGER_H + FOOTER_GAP);
+        assert_eq!(h.page, 0);
+        assert_eq!(h.pages, [0..5, 5..10, 10..15, 15..20]);
+        h.resize_list(full);
+        assert_eq!(h.pages.len(), 1);
+    }
+
+    #[test]
+    fn day_headings_repeat_at_page_breaks_and_stay_with_their_rows() {
+        let mut h = history(6);
+        h.versions[0].ms = 172_800_000;
+        h.versions[1].label = Some("Named".into());
+        h.resize_list(2. * DAY_H + 38. + 46. + PAGER_H + FOOTER_GAP);
+        assert_eq!(h.pages, [0..2, 2..4, 4..6]);
+        h.resize_list(2. * DAY_H + 38. + 46. + PAGER_H + FOOTER_GAP - 1.);
+        assert_eq!(h.pages, [0..1, 1..3, 3..5, 5..6]);
+        h.resize_list(1.);
+        assert_eq!(h.pages.len(), 6);
+        h.named_only = true;
+        h.versions[1].label = None;
+        h.paginate();
+        assert_eq!(h.pages.len(), 1);
+        assert_eq!(h.page_versions().count(), 0);
+    }
 
     #[test]
     fn pages_follow_the_named_filter_and_clamp_after_removal() {
-        let mut history = HistoryView {
-            id: String::new(),
-            versions: (0..=2 * PAGE_SIZE).map(|index| Version {
-                name: if index == 0 { "git:commit".into() } else { index.to_string() },
-                ms: (2 * PAGE_SIZE - index) as u64,
-                size: 0,
-                label: (index <= PAGE_SIZE + 1).then(|| format!("Version {index}")),
-            }).collect(),
-            selected: Some("git:commit".into()),
-            marks: true,
-            named_only: false,
-            delta: HashMap::new(),
-            delta_task: None,
-            error: None,
-            list_scroll: ScrollHandle::new(),
-            page: 0,
-        };
-        assert_eq!(history.page_count(), 3);
-        assert_eq!(history.page_versions().count(), PAGE_SIZE);
-        let first_page = history.pending_deltas();
-        assert_eq!(first_page.len(), PAGE_SIZE);
+        let mut h = history(22);
+        h.versions[0].name = "git:commit".into();
+        for v in &mut h.versions[..12] { v.label = Some(format!("Version {}", v.name)); }
+        h.selected = Some("git:commit".into());
+        h.resize_list(DAY_H + 10. * 46. + PAGER_H + FOOTER_GAP);
+        assert_eq!(h.pages, [0..10, 10..21, 21..22]);
+        let first_page = h.pending_deltas();
+        assert_eq!(first_page.len(), 10);
         assert_eq!(first_page.last().unwrap(), &("9".into(), "10".into()));
-        history.delta.insert("9".into(), Some((2, 1)));
-        assert_eq!(history.pending_deltas().len(), PAGE_SIZE - 1);
-        history.set_page(2);
-        assert_eq!(history.page_versions().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["20"]);
-        assert_eq!(history.selected.as_deref(), Some("git:commit"));
-        assert_eq!(history.pending_deltas(), [("git:commit".into(), "1".into())]);
+        h.delta.insert("9".into(), Some((2, 1)));
+        assert_eq!(h.pending_deltas().len(), 9);
+        h.set_page(2);
+        assert_eq!(h.page_versions().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["21"]);
+        assert_eq!(h.selected.as_deref(), Some("git:commit"));
+        assert_eq!(h.pending_deltas(), [("git:commit".into(), "1".into())]);
 
-        history.named_only = true;
-        history.set_page(0);
-        assert_eq!(history.page_count(), 2);
-        assert_eq!(history.page_versions().next().unwrap().name, "1");
-        history.set_page(1);
-        assert_eq!(history.page_versions().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["11"]);
+        h.named_only = true;
+        h.paginate();
+        h.set_page(0);
+        assert_eq!(h.pages.len(), 2);
+        assert_eq!(h.page_versions().next().unwrap().name, "1");
+        h.set_page(1);
+        assert_eq!(h.page_versions().map(|v| v.name.as_str()).collect::<Vec<_>>(), ["11"]);
 
-        history.versions.remove(PAGE_SIZE + 1);
-        history.set_page(history.page);
-        assert_eq!(history.page_count(), 1);
-        assert_eq!(history.page, 0);
-        assert_eq!(history.page_versions().count(), PAGE_SIZE);
+        h.versions.remove(11);
+        h.paginate();
+        assert_eq!(h.pages.len(), 1);
+        assert_eq!(h.page, 0);
+        assert_eq!(h.page_versions().count(), 10);
     }
 }

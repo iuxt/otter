@@ -91,6 +91,7 @@ diff -ru $R/block-0.1.6/src vendor/block/src
 
 `vendor/gpui-excalidraw` 取自 [LittleGuest/gpui-excalidraw](https://github.com/LittleGuest/gpui-excalidraw/tree/2641e1b9c00b51e5e8329094a7d88cd1223ed630)。只保留场景、几何、手绘路径和 SVG/PNG 渲染所需的 Rust 模块。用本地 `quiet_excalidraw` crate 暴露这部分代码，界面、字体与图标由 Quiet.md 提供。
 
+- 默认箭头按 Excalidraw 的开放式双翼绘制，短线按末段长度缩小并加宽夹角。导出预览共用一次 SVG 解析，按实际栅格化规则计算三个 PNG 倍率的尺寸。
 - 画板字体为汉字匹配手写、标准、等宽或展示用系统字体。画布与 SVG/PNG 共用字体候选及字形分段规则，混排时保留原西文字体。
 - 栅格化使用内置画板字体和系统字体，只解析内嵌图片，预览长边上限为 2048 像素，显式 PNG 导出可到 4096 像素。画板预览可直接取内存像素，保存画板可以只算预览尺寸，PNG 导出复用同一套栅格化逻辑。
 - SVG 输出处理旋转、透明度和填充线条颜色，补充 PNG 渲染所需的内嵌图片命名空间和图片透明度。
