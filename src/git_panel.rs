@@ -525,7 +525,7 @@ impl Workspace {
                     else { tr("刷新后查看文档库的变更。", "Refresh to see library changes.") }));
         }
         let diverged = ahead > 0 && behind > 0;
-        let blocked = status.is_some_and(Status::has_local_edits);
+        let blocked = status.is_some_and(|s| s.head.is_none() && s.has_local_edits());
         let left = div().w(px(256.)).max_w(relative(0.45)).flex_none().h_full().flex().flex_col().border_r_1().border_color(Theme::line_border())
             .child(div().min_h(px(48.)).flex_none().pl(px(14.)).pr(px(8.)).py(px(6.)).flex().flex_wrap().items_center().content_center().gap_y(px(4.))
                 .child(tool("git-panel-commit-tool", Tool::Commit, if staged > 0 { tr("提交已暂存变更", "Commit staged changes") } else { tr("提交本地变更", "Commit local changes") }, can_commit)
@@ -549,7 +549,8 @@ impl Workspace {
             .when(remote && behind > 0, |d| d.child(div().flex_none().p(px(14.)).border_t_1().border_color(Theme::line_border()).flex().flex_col().gap(px(10.))
                 .when(blocked || diverged, |d| d.child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(if diverged && !blocked {
                     tr("本地和远程都有新提交。拉取后可预览合并结果。", "Both sides have new commits. Pull to review the merge.")
-                } else { tr("请先提交本地变更，再拉取远程更新。", "Commit local changes before pulling.") })))
+                } else { tr("本地文档库还没有提交，无法与远程版本合并。", "This library has no commits to merge with the remote version.") })))
+                .when_some(crate::git::pull_hint(cx).filter(|_| !blocked && !diverged), |d, hint| d.child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(hint)))
                 .child(ui::primary_button("git-pull-all", tr("拉取全部更新", "Pull all updates"))
                     .when(busy || blocked, |d| d.opacity(0.45))
                     .when(!busy && !blocked, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Pull, window, cx)))))))

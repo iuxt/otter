@@ -1,4 +1,4 @@
-//! Plan against immutable commits. Only the final confirmed tree enters the worktree.
+//! Plan against immutable Git trees. Only the final confirmed tree enters the worktree.
 use super::*;
 use super::sync::merge_value;
 use crate::{docxml, manifest::{Deleted, Note}, model::{Block, BlockKind, Document, RichText}, store::{FILES, IMAGE}};
@@ -12,6 +12,19 @@ impl std::fmt::Display for Diverged {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("本地与远端历史已分叉，未覆盖任何文章") }
 }
 impl std::error::Error for Diverged {}
+
+#[derive(Debug)]
+pub enum DraftConflict { Working, Staged, IncompleteIndex }
+impl std::fmt::Display for DraftConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Working => "本地修改与远端冲突，请手动拉取",
+            Self::Staged => "暂存区与远端冲突，请检查已暂存的修改",
+            Self::IncompleteIndex => "无法合并暂存区，请检查已暂存的修改",
+        })
+    }
+}
+impl std::error::Error for DraftConflict {}
 
 pub enum PullResult { Updated(bool), Review(Arc<MergePlan>) }
 
@@ -44,7 +57,10 @@ enum Operation {
     File(String, Option<Oid>),
 }
 
+enum MergeMode { Commits, Staged, Working { index: Oid } }
+
 pub struct MergePlan {
+    mode: MergeMode, sources: [Oid; 2],
     removed: BTreeMap<String, Oid>,
     pull: PreparedPull, draft: Snapshot, bodies: BTreeMap<String, Document>,
     conflicts: Vec<MergeConflict>, automatic: Vec<String>, parents: BTreeMap<String, String>,
@@ -61,8 +77,8 @@ struct Snapshot {
 }
 
 impl LibraryRepo {
-    fn snapshot(&self, commit: Oid) -> Result<Snapshot> {
-        let tree = self.repo.find_commit(commit)?.tree()?;
+    fn snapshot(&self, tree: Oid) -> Result<Snapshot> {
+        let tree = self.repo.find_tree(tree)?;
         let mut files = tree_files(&self.repo, &tree)?;
         validate_tree(&self.repo, &files)?;
         self.validate_commit_assets(&files, None)?;
@@ -84,26 +100,95 @@ impl LibraryRepo {
     }
 
     pub(crate) fn pull_or_plan(&self, auth: &Auth) -> Result<PullResult> {
-        let (config, target) = self.fetch_pull(auth)?;
+        let (config, target, trees) = self.fetch_pull(auth)?;
         let previous = self.head_oid();
         if previous == Oid::ZERO_SHA1 || previous == target.id() || self.repo.graph_descendant_of(target.id(), previous)?
             || self.repo.graph_descendant_of(previous, target.id())? {
-            return self.finish_pull(config, target, auth, PULL_REFLOG).map(PullResult::Updated)
+            return self.finish_pull(config, target, trees, auth, PULL_REFLOG)
         }
         let ancestor = self.repo.merge_base(previous, target.id()).context("本地和远端没有可用于同步的共同历史")?;
-        let base = self.snapshot(ancestor)?;
-        let local = self.snapshot(previous)?;
-        let remote = self.snapshot(target.id())?;
+        let base = self.repo.find_commit(ancestor)?.tree_id();
+        let local = self.repo.find_commit(previous)?.tree_id();
+        let remote = target.tree_id();
         self.download_assets(&config, auth, &target)?;
-        let pull = PreparedPull { root: self.root.clone(), config, previous, target: target.id() };
-        let mut plan = MergePlan { pull, removed: BTreeMap::new(), draft: Snapshot::default(), bodies: BTreeMap::new(), conflicts: vec![], automatic: vec![], parents: BTreeMap::new() };
-        plan.prepare(self, &base, &local, &remote)?;
+        let pull = PreparedPull { root: self.root.clone(), config, previous, target: target.id(), local: trees };
+        let plan = self.merge_plan(&pull, MergeMode::Commits, base, local, remote)?;
         Ok(PullResult::Review(Arc::new(plan)))
+    }
+
+    pub(super) fn local_trees(&self) -> Result<LocalTrees> {
+        Ok(LocalTrees { index: self.index_tree()?.id(), working: self.working_tree(false)? })
+    }
+
+    fn merge_plan(&self, pull: &PreparedPull, mode: MergeMode, base: Oid, local: Oid, remote: Oid) -> Result<MergePlan> {
+        let mut plan = MergePlan { pull: pull.clone(), sources: [remote, local], mode, removed: BTreeMap::new(), draft: Snapshot::default(),
+            bodies: BTreeMap::new(), conflicts: vec![], automatic: vec![], parents: BTreeMap::new() };
+        plan.prepare(self, &self.snapshot(base)?, &self.snapshot(local)?, &self.snapshot(remote)?)?;
+        Ok(plan)
+    }
+
+    // Replay the staged changes first, then the edits made since staging. Neither
+    // tree becomes a commit, and no intermediate version is checked out.
+    pub(super) fn pull_with_drafts(&self, pull: &PreparedPull, reflog: &str) -> Result<PullResult> {
+        let base = self.repo.find_commit(pull.previous)?.tree_id();
+        let target = self.repo.find_commit(pull.target)?.tree_id();
+        let LocalTrees { index, working } = pull.local;
+        let (index, next) = if base == target { (index, working) }
+        else if base == index && base == working { (target, target) }
+        else {
+            self.cache_draft_assets(base, working)?;
+            let plan = if index == working {
+                self.merge_plan(pull, MergeMode::Staged, base, index, target)?
+            } else {
+                let staged = if index == base { target } else {
+                    let plan = self.merge_plan(pull, MergeMode::Staged, base, index, target)
+                        .context(DraftConflict::IncompleteIndex)?;
+                    ensure!(plan.conflicts.is_empty(), DraftConflict::Staged);
+                    self.resolved_tree(&plan, &[])?
+                };
+                self.merge_plan(pull, MergeMode::Working { index: staged }, index, working, staged)?
+            };
+            if !plan.conflicts.is_empty() { return Ok(PullResult::Review(Arc::new(plan))) }
+            let next = self.resolved_tree(&plan, &[])?;
+            (plan.result_index(next), next)
+        };
+        self.apply_drafts(pull, index, next, reflog)?;
+        Ok(PullResult::Updated(true))
+    }
+
+    // A conflict preview or a retained copy may need the original local bytes.
+    fn cache_draft_assets(&self, base: Oid, working: Oid) -> Result<()> {
+        let lfs = lfs::Lfs::new(self.repo.path());
+        let base = self.repo.find_tree(base)?;
+        let working = self.repo.find_tree(working)?;
+        for delta in self.repo.diff_tree_to_tree(Some(&base), Some(&working), None)?.deltas() {
+            let file = delta.new_file();
+            if file.id().is_zero() { continue }
+            let Some(path) = file.path().and_then(Path::to_str).filter(|p| is_asset_path(p)) else { continue };
+            let blob = self.repo.find_blob(file.id())?;
+            let pointer = Pointer::parse(blob.content())?.context("图片缺少 LFS 指针")?;
+            lfs.store_from(&pointer, std::fs::File::open(safe_path(&self.root, path)?)?)?;
+        }
+        Ok(())
+    }
+
+    fn resolved_tree(&self, plan: &MergePlan, choices: &[MergeChoice]) -> Result<Oid> {
+        let files = plan.resolve(self, choices)?;
+        validate_tree(&self.repo, &files)?;
+        self.validate_commit_assets(&files, None)?;
+        self.write_library_tree(files)
+    }
+
+    fn apply_drafts(&self, pull: &PreparedPull, index: Oid, next: Oid, reflog: &str) -> Result<()> {
+        let working = self.read_worktree(false, None)?;
+        self.check_sync_branch()?;
+        ensure!(self.config()? == pull.config && self.head_oid() == pull.previous && self.index_tree()?.id() == pull.local.index
+            && working.id == pull.local.working, "同步期间本地文档库发生变化，请重试");
+        self.apply_pull_trees(pull, working, &self.repo.find_tree(index)?, &self.repo.find_tree(next)?, reflog)
     }
 
     pub(crate) fn apply_merge(&self, plan: &MergePlan, choices: &[MergeChoice], message: &str, auth: &Auth) -> Result<()> {
         let pull = &plan.pull;
-        ensure!(!message.trim().is_empty(), "请填写提交说明");
         ensure!(choices.len() == plan.conflicts.len(), "请先确认所有冲突");
         let config = self.config()?;
         let check = || -> Result<()> {
@@ -115,21 +200,27 @@ impl LibraryRepo {
             Ok(())
         };
         check()?;
-        ensure!(!config.name.trim().is_empty() && !config.email.trim().is_empty(), "请先配置 Git 作者名称和邮箱");
-        ensure!(self.pull_worktree()?.is_some(), "请先提交本地变更，再拉取远端版本");
-        let files = plan.resolve(self, choices)?;
-        validate_tree(&self.repo, &files)?;
-        self.validate_commit_assets(&files, None)?;
-        let tree = self.repo.find_tree(self.write_library_tree(files)?)?;
+        ensure!(self.local_trees()? == pull.local, "合并期间版本已变化，请重新拉取");
+        if !plan.is_draft() {
+            ensure!(!message.trim().is_empty(), "请填写提交说明");
+            ensure!(!config.name.trim().is_empty() && !config.email.trim().is_empty(), "请先配置 Git 作者名称和邮箱");
+        }
+        let tree = self.repo.find_tree(self.resolved_tree(plan, choices)?)?;
         let lfs = lfs::Lfs::new(self.repo.path());
         for pointer in self.pointers(None, &tree)? { lfs.copy_to(&pointer, &mut std::io::sink())?; }
         ensure!(self.download_branch(&config, auth)? == Some(pull.target), "合并期间版本已变化，请重新拉取");
+        check()?;
+        if plan.is_draft() {
+            return self.apply_drafts(&PreparedPull { config, ..pull.clone() }, plan.result_index(tree.id()), tree.id(), PULL_REFLOG)
+        }
         let author = Signature::now(&config.name, &config.email)?;
         let target = self.repo.commit(None, &author, &author, message.trim(), &tree,
             &[&self.repo.find_commit(pull.previous)?, &self.repo.find_commit(pull.target)?])?;
-        let working = self.pull_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
-        check()?;
-        self.apply_pull(&PreparedPull { target, previous: pull.previous, config, root: self.root.clone() }, working, PULL_REFLOG)
+        let merged = PreparedPull { target, config, ..pull.clone() };
+        if let PullResult::Review(_) = self.pull_with_drafts(&merged, PULL_REFLOG)? {
+            anyhow::bail!("未提交的修改与合并结果冲突，本地文档未更改")
+        }
+        Ok(())
     }
 
     fn body(&self, oid: Oid) -> Result<Document> {
@@ -138,11 +229,15 @@ impl LibraryRepo {
 }
 
 impl MergePlan {
+    pub fn is_draft(&self) -> bool { !matches!(self.mode, MergeMode::Commits) }
+    fn result_index(&self, next: Oid) -> Oid {
+        match self.mode { MergeMode::Working { index } => index, MergeMode::Staged => next, MergeMode::Commits => unreachable!() }
+    }
     pub fn conflicts(&self) -> &[MergeConflict] { &self.conflicts }
     pub fn automatic(&self) -> &[String] { &self.automatic }
     pub fn parents(&self) -> &BTreeMap<String, String> { &self.parents }
     pub fn matches(&self, status: &Status) -> bool {
-        status.branch == self.pull.config.branch && status.remote == self.pull.config.remote
+        status.local_trees == Some(self.pull.local) && status.branch == self.pull.config.branch && status.remote == self.pull.config.remote
             && status.head.as_deref() == Some(self.pull.previous.to_string().as_str())
             && status.remote_diff.as_ref().is_some_and(|d| d.range.after == self.pull.target)
     }
@@ -438,6 +533,17 @@ impl MergePlan {
             } else { manifest.notes.push(note); }
         }
         manifest.validate().context("合并后的文档层级无效")?;
+        // Avoid leaving a formatting-only change when the chosen metadata matches an input.
+        for source in self.sources {
+            let id = repo.repo.find_tree(source)?.get_name(MANIFEST).context("缺少文档库清单 quiet.json")?.id();
+            let mut original = Manifest::parse(repo.repo.find_blob(id)?.content())?;
+            original.notes.sort_by(|a, b| a.id.cmp(&b.id));
+            original.trash.sort_by(|a, b| a.id.cmp(&b.id));
+            if original == manifest {
+                out.files.insert(MANIFEST.into(), id);
+                return Ok(out.files)
+            }
+        }
         out.files.insert(MANIFEST.into(), repo.repo.blob(&serde_json::to_vec_pretty(&manifest)?)?);
         Ok(out.files)
     }

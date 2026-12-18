@@ -470,7 +470,7 @@ fn commits_reject_cross_document_assets_in_inline_files_and_links() {
     let signature = Signature::now("Test", "test@example.invalid").unwrap();
     let incoming = repo.repo.commit(None, &signature, &signature, "foreign reference", &tree, &[&head]).unwrap();
     let incoming = repo.repo.find_commit(incoming).unwrap();
-    let error = repo.prepare_pull(repo.config().unwrap(), incoming, &Auth::default()).err().unwrap();
+    let error = repo.prepare_pull(repo.config().unwrap(), incoming, repo.local_trees().unwrap(), &Auth::default()).err().unwrap();
     assert!(error.to_string().contains("不属于该文档"));
     assert_eq!(repo.head_oid(), head.id());
 }
@@ -791,7 +791,7 @@ fn local_push_clone_pull_and_divergence_keep_documents_and_resources_safe() {
     assert_eq!(std::fs::metadata(&attachment).unwrap().modified().unwrap(), attachment_time);
     assert_eq!(std::fs::read(second.0.join(&drawing.source)).unwrap(), b"drawing source");
     b.rename(&id, "Local draft").unwrap();
-    assert!(b.git_pull(&Auth::default()).is_err());
+    assert!(!b.git_pull(&Auth::default()).unwrap());
     assert_eq!(b.load(&id).unwrap().title.text, "Local draft");
     configure(&second.git(), &server.0); second.git().commit("local").unwrap();
     a.rename(&id, "Diverged remote").unwrap(); first.git().commit("diverged").unwrap(); first.git().push(&Auth::default()).unwrap();
@@ -940,7 +940,11 @@ fn automatic_pull_uses_saved_settings_and_rechecks_the_worktree_before_applying(
     assert_eq!(b.load(&id).unwrap().title.text, "Original");
     b.rename(&id, "Local draft").unwrap();
     assert!(!b.git_apply_auto_pull(pending).unwrap());
-    assert!(cloned.prepare_auto_pull(&auth).unwrap().is_none());
+    let pending = cloned.prepare_auto_pull(&auth).unwrap().unwrap();
+    let before = (cloned.head_oid(), cloned.local_trees().unwrap());
+    assert!(b.git_apply_auto_pull(pending).unwrap_err().is::<DraftConflict>());
+    assert_eq!((cloned.head_oid(), cloned.local_trees().unwrap()), before);
+    assert_eq!(cloned.status().unwrap().behind, 1);
     assert_eq!(b.load(&id).unwrap().title.text, "Local draft");
 
     b.git_discard(MANIFEST).unwrap();

@@ -6,7 +6,7 @@ use gpui::{prelude::FluentBuilder, *};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc, time::Duration};
 
 mod auto_pull;
-pub(crate) use auto_pull::{start_auto_pull, pull_pending};
+pub(crate) use auto_pull::{start_auto_pull, pull_pending, pull_hint};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum GitView { Local, Remote, History }
@@ -217,7 +217,8 @@ impl Workspace {
                         writer.git_merge(&review, &choices, &message, &auth)?;
                         refresh_all = true;
                         adopt_tree = true;
-                        tr("已合并并提交到本地", "Merged and committed locally").to_string()
+                        if review.is_draft() { tr("已拉取远程更新", "Pulled remote changes").to_string() }
+                        else { tr("已合并并提交到本地", "Merged and committed locally").to_string() }
                     },
                     Action::StageAll => { writer.git_stage_all(true)?; String::new() },
                     Action::UnstageAll => { writer.git_stage_all(false)?; String::new() },

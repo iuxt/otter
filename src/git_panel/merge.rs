@@ -15,7 +15,7 @@ pub(crate) struct MergeReview {
 impl GitPanel {
     pub(crate) fn check_merge(&mut self) {
         if let Some(review) = &mut self.merge {
-            review.stale = self.status.as_ref().is_none_or(|s| !review.plan.matches(s) || s.has_local_edits());
+            review.stale = self.status.as_ref().is_none_or(|s| !review.plan.matches(s));
         }
     }
 }
@@ -222,8 +222,13 @@ impl Workspace {
                 let review = m.step == Step::Review;
                 if review {
                     let enabled = !busy && !m.stale && done == items.len();
-                    footer = footer.child(caption(tr("仅提交到本地，不会自动推送。", "Commits locally without pushing.")))
-                        .child(ui::primary_button("merge-submit", tr("合并并提交", "Merge and commit"))
+                    let (hint, action) = if m.plan.is_draft() {
+                        (tr("拉取后，本地修改仍未提交。", "Local edits will remain uncommitted."), tr("应用并拉取", "Apply and pull"))
+                    } else {
+                        (tr("仅提交到本地，不会自动推送。", "Commits locally without pushing."), tr("合并并提交", "Merge and commit"))
+                    };
+                    footer = footer.child(caption(hint))
+                        .child(ui::primary_button("merge-submit", action)
                             .when(!enabled, |d| d.opacity(0.45)).when(enabled, |d| d.on_click(cx.listener(|w, _, window, cx| {
                                 let Some(m) = w.merge_mut() else { return };
                                 let Some(choices) = m.choices.iter().cloned().collect::<Option<Vec<_>>>() else { return };
@@ -265,7 +270,7 @@ impl Workspace {
                 .child(div().text_color(Theme::primary()).child(if review { tr("修改", "Edit") } else { tr("查看", "View") }))
                 .on_click(cx.listener(move |w, _, _, cx| { if let Some(m) = w.merge_mut() { m.open(i, cx); cx.notify(); } })));
         }
-        body.when(review, |d| d.child(div().mt(px(24.)).mb(px(8.)).child(tr("提交说明", "Commit message")))
+        body.when(review && !m.plan.is_draft(), |d| d.child(div().mt(px(24.)).mb(px(8.)).child(tr("提交说明", "Commit message")))
             .child(div().p(px(10.)).rounded(px(7.)).border_1().border_color(Theme::line_border()).child(m.message.clone())))
     }
 

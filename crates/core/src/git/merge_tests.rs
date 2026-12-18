@@ -21,10 +21,14 @@ impl Pair {
         Self { server, first, second, id }
     }
 
+    fn publish(&self) {
+        self.first.git().commit("remote").unwrap().unwrap();
+        self.first.git().push(&Auth::default()).unwrap();
+    }
+
     fn plan(&self) -> Arc<MergePlan> {
         let auth = Auth::default();
-        self.first.git().commit("remote").unwrap().unwrap();
-        self.first.git().push(&auth).unwrap();
+        self.publish();
         self.second.git().commit("local").unwrap().unwrap();
         let head = self.second.git().head_oid();
         let PullResult::Review(plan) = self.second.store().git_pull_or_plan(&auth).unwrap() else { panic!("expected a merge") };
@@ -206,4 +210,200 @@ fn retaining_a_changed_image_block_restores_its_deleted_asset() {
     assert_eq!(fs::read(p.second.0.join(&path)).unwrap(), b"image bytes");
     assert!(store.load(&p.id).unwrap().asset_sources().contains(&path));
     assert!(p.second.git().status().unwrap().changes.is_empty());
+}
+
+#[test]
+fn pull_combines_independent_edits_and_preserves_partial_staging() {
+    let p = Pair::new();
+    let repo = p.second.git();
+    let path = format!("Notes/{}.xml", p.id);
+    p.edit(&p.second, "one", "staged");
+    repo.stage(&path).unwrap();
+    p.edit(&p.second, "two", "draft");
+    p.edit(&p.first, "three", "remote");
+    p.publish();
+    let mut store = p.second.store();
+    assert!(matches!(store.git_pull_or_plan(&Auth::default()).unwrap(), PullResult::Updated(true)));
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "staged\ndraft\nremote\nfour");
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+    let status = repo.status().unwrap();
+    assert_eq!((status.ahead, status.behind), (0, 0));
+    assert!(status.changes.iter().any(|c| c.path == path && c.staged && c.unstaged));
+    store.git_discard(&path).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "staged\ntwo\nremote\nfour");
+}
+
+#[test]
+fn pull_keeps_local_new_notes_and_remote_changes_in_the_shared_manifest() {
+    let p = Pair::new();
+    let mut store = p.second.store();
+    let local = store.create_from(&doc("Draft")).unwrap();
+    let remote = p.first.store().create_from(&doc("Incoming")).unwrap();
+    p.publish();
+    assert!(store.git_pull(&Auth::default()).unwrap());
+    assert_eq!(store.load(&local).unwrap().title.text, "Draft");
+    assert_eq!(store.load(&remote).unwrap().title.text, "Incoming");
+    let repo = p.second.git();
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+    let status = repo.status().unwrap();
+    assert!(status.changes.iter().all(|c| !c.staged));
+    assert!(status.changes.iter().any(|c| c.path == format!("Notes/{local}.xml")));
+    assert!(!repo.revision_paths(&repo.head_oid().to_string()).unwrap().contains_key(&local));
+}
+
+#[test]
+fn draft_conflicts_require_review_without_committing_or_overwriting_later_edits() {
+    let p = Pair::new();
+    let repo = p.second.git();
+    let auth = Auth::default();
+    p.edit(&p.first, "one", "remote");
+    p.edit(&p.second, "one", "draft");
+    p.publish();
+    let head = repo.head_oid();
+    let local = repo.local_trees().unwrap();
+    let mut store = p.second.store();
+    assert!(store.git_pull(&auth).is_err());
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    assert!(plan.is_draft() && plan.matches(&repo.status().unwrap()));
+    assert_eq!(plan.conflicts().len(), 1);
+    assert_eq!(repo.head_oid(), head);
+    assert_eq!(repo.local_trees().unwrap(), local);
+    p.edit(&p.second, "two", "later");
+    assert!(!plan.matches(&repo.status().unwrap()));
+    assert!(store.git_merge(&plan, &[MergeChoice::Both], "", &auth).is_err());
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "draft\nlater\nthree\nfour");
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    store.git_merge(&plan, &[MergeChoice::Both], "", &auth).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "draft\nremote\nlater\nthree\nfour");
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+    assert_eq!(repo.index_tree().unwrap().id(), repo.repo.head().unwrap().peel_to_tree().unwrap().id());
+}
+
+#[test]
+fn pull_can_keep_both_uncommitted_and_remote_drawings() {
+    let p = Pair::new();
+    let path = &p.first.store().load(&p.id).unwrap().asset_sources()[0];
+    fs::write(p.first.0.join(path), b"remote").unwrap();
+    fs::write(p.second.0.join(path), b"draft").unwrap();
+    p.publish();
+    let auth = Auth::default();
+    let mut store = p.second.store();
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    assert!(plan.is_draft());
+    store.git_merge(&plan, &[MergeChoice::Both], "", &auth).unwrap();
+    let sources = store.load(&p.id).unwrap().asset_sources();
+    assert_eq!(sources.len(), 2);
+    assert_eq!(fs::read(p.second.0.join(&sources[0])).unwrap(), b"draft");
+    assert_eq!(fs::read(p.second.0.join(&sources[1])).unwrap(), b"remote");
+    assert_eq!(p.second.git().head_oid(), p.first.git().head_oid());
+}
+
+#[test]
+fn divergent_pull_keeps_uncommitted_edits_out_of_the_merge_commit() {
+    let p = Pair::new();
+    p.edit(&p.first, "one", "remote");
+    p.publish();
+    p.edit(&p.second, "two", "committed");
+    let repo = p.second.git();
+    repo.commit("local").unwrap();
+    p.edit(&p.second, "three", "draft");
+    let auth = Auth::default();
+    let mut store = p.second.store();
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    assert!(!plan.is_draft() && plan.matches(&repo.status().unwrap()));
+    store.git_merge(&plan, &[], "merge", &auth).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "remote\ncommitted\ndraft\nfour");
+    store.git_discard(&format!("Notes/{}.xml", p.id)).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "remote\ncommitted\nthree\nfour");
+    assert!(repo.status().unwrap().changes.is_empty());
+}
+
+#[test]
+fn staged_conflicts_preserve_both_local_versions_until_review() {
+    let p = Pair::new();
+    let auth = Auth::default();
+    p.edit(&p.first, "one", "remote");
+    p.publish();
+    p.edit(&p.second, "one", "staged");
+    let repo = p.second.git();
+    repo.stage_all().unwrap();
+    let mut store = p.second.store();
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    repo.unstage_all().unwrap();
+    assert!(!plan.matches(&repo.status().unwrap()));
+    assert!(store.git_merge(&plan, &[MergeChoice::Local], "", &auth).is_err());
+    repo.stage_all().unwrap();
+    p.edit(&p.second, "staged", "later");
+    let before = (repo.head_oid(), repo.local_trees().unwrap());
+    assert!(store.git_pull_or_plan(&auth).err().unwrap().to_string().contains("暂存区与远端冲突"));
+    assert_eq!((repo.head_oid(), repo.local_trees().unwrap()), before);
+    p.edit(&p.second, "later", "staged");
+    store.git_merge(&plan, &[MergeChoice::Local], "", &auth).unwrap();
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+    let status = repo.status().unwrap();
+    assert_eq!(status.changes.len(), 1);
+    assert!(status.changes[0].staged && !status.changes[0].unstaged);
+}
+
+#[test]
+fn automatic_pull_preserves_staged_and_unstaged_edits_and_checks_for_later_staging() {
+    let p = Pair::new();
+    let auth = Auth::default();
+    let repo = p.second.git();
+    repo.update_settings(|c| c.auto_pull_minutes = 1).unwrap();
+    p.edit(&p.first, "three", "remote");
+    p.publish();
+    p.edit(&p.second, "one", "staged");
+    let mut store = p.second.store();
+    let pending = repo.prepare_auto_pull(&auth).unwrap().unwrap();
+    repo.stage_all().unwrap();
+    assert!(!store.git_apply_auto_pull(pending).unwrap());
+    p.edit(&p.second, "two", "draft");
+    let pending = repo.prepare_auto_pull(&auth).unwrap().unwrap();
+    assert!(store.git_apply_auto_pull(pending).unwrap());
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "staged\ndraft\nremote\nfour");
+    let path = format!("Notes/{}.xml", p.id);
+    assert!(repo.status().unwrap().changes.iter().any(|c| c.path == path && c.staged && c.unstaged));
+    store.git_discard(&path).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "staged\ntwo\nremote\nfour");
+    assert!(repo.prepare_auto_pull(&auth).unwrap().is_none());
+}
+
+#[test]
+fn automatic_conflict_leaves_drafts_for_manual_resolution() {
+    let p = Pair::new();
+    let auth = Auth::default();
+    let repo = p.second.git();
+    repo.update_settings(|c| c.auto_pull_minutes = 1).unwrap();
+    p.edit(&p.first, "one", "remote");
+    p.publish();
+    p.edit(&p.second, "one", "local");
+    let mut store = p.second.store();
+    let before = (repo.head_oid(), repo.local_trees().unwrap());
+    let pending = repo.prepare_auto_pull(&auth).unwrap().unwrap();
+    assert!(matches!(store.git_apply_auto_pull(pending).unwrap_err().downcast_ref(), Some(DraftConflict::Working)));
+    assert_eq!((repo.head_oid(), repo.local_trees().unwrap()), before);
+    let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!() };
+    assert!(plan.is_draft() && plan.matches(&repo.status().unwrap()));
+    store.git_merge(&plan, &[MergeChoice::Both], "", &auth).unwrap();
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "local\nremote\ntwo\nthree\nfour");
+    assert_eq!(repo.head_oid(), p.first.git().head_oid());
+}
+
+#[test]
+fn automatic_pull_reports_conflicting_partial_staging_without_changing_either_version() {
+    let p = Pair::new();
+    let repo = p.second.git();
+    repo.update_settings(|c| c.auto_pull_minutes = 1).unwrap();
+    p.edit(&p.first, "one", "remote");
+    p.publish();
+    p.edit(&p.second, "one", "staged");
+    repo.stage_all().unwrap();
+    p.edit(&p.second, "staged", "draft");
+    let before = (repo.head_oid(), repo.local_trees().unwrap());
+    let pending = repo.prepare_auto_pull(&Auth::default()).unwrap().unwrap();
+    let error = p.second.store().git_apply_auto_pull(pending).unwrap_err();
+    assert!(matches!(error.downcast_ref(), Some(DraftConflict::Staged)));
+    assert_eq!((repo.head_oid(), repo.local_trees().unwrap()), before);
 }

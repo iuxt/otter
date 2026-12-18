@@ -14,7 +14,7 @@ mod staging;
 mod status_cache;
 mod sync;
 mod merge;
-pub use merge::{Diverged, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullResult};
+pub use merge::{Diverged, DraftConflict, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullResult};
 pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
 pub(crate) use staging::CommitScope;
@@ -85,7 +85,7 @@ pub struct Config {
 #[derive(Clone, Debug)]
 pub struct Change { pub path: String, pub document: Option<std::sync::Arc<ChangeDocument>>, pub kind: char, pub staged: bool, pub unstaged: bool, pub auto_restore: bool }
 #[derive(Clone, Debug, Default)]
-pub struct Status { pub branch: String, pub remote: String, pub head: Option<String>, pub changes: Vec<Change>, pub ahead: usize, pub behind: usize, pub remote_diff: Option<RemoteDiff> }
+pub struct Status { pub branch: String, pub remote: String, pub head: Option<String>, pub changes: Vec<Change>, pub ahead: usize, pub behind: usize, pub remote_diff: Option<RemoteDiff>, pub local_trees: Option<LocalTrees> }
 impl Status {
     pub fn visible_changes(&self) -> impl Iterator<Item = &Change> { self.changes.iter().filter(|c| !c.auto_restore) }
 
@@ -116,9 +116,13 @@ impl From<&git2::Commit<'_>> for Commit {
 
 pub struct LibraryRepo { root: PathBuf, repo: Repository }
 
+#[derive(Clone)]
 pub struct PreparedPull {
-    root: PathBuf, config: Config, previous: Oid, target: Oid,
+    root: PathBuf, config: Config, previous: Oid, target: Oid, local: LocalTrees,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalTrees { index: Oid, working: Oid }
 
 struct Worktree { id: Oid, placeholders: BTreeSet<String> }
 
@@ -274,7 +278,8 @@ impl LibraryRepo {
             let docs = self.change_documents([Some(&after), before.as_ref(), Some(&index)], ids);
             for change in &mut changes { change.document = changes::owner(&change.path).and_then(|id| docs.get(id).cloned()); }
         }
-        Ok((Status { branch: config.branch, remote: config.remote, head: head.map(|c| c.id().to_string()), changes, ..Default::default() }, working))
+        let local_trees = Some(LocalTrees { index: index.id(), working: working.id });
+        Ok((Status { branch: config.branch, remote: config.remote, head: head.map(|c| c.id().to_string()), changes, local_trees, ..Default::default() }, working))
     }
 
     fn validate_commit_assets(&self, files: &BTreeMap<String, Oid>, before: Option<&git2::Tree<'_>>) -> Result<()> {
@@ -484,13 +489,20 @@ impl LibraryRepo {
     pub fn pull(&self, auth: &Auth) -> Result<bool> { self.pull_with_log(auth, PULL_REFLOG) }
 
     fn pull_with_log(&self, auth: &Auth, reflog: &str) -> Result<bool> {
-        let (config, target) = self.fetch_pull(auth)?;
-        self.finish_pull(config, target, auth, reflog)
+        let (config, target, trees) = self.fetch_pull(auth)?;
+        match self.finish_pull(config, target, trees, auth, reflog)? {
+            PullResult::Updated(changed) => Ok(changed),
+            PullResult::Review(plan) => anyhow::bail!("同步冲突：{}", plan.conflicts()[0].title),
+        }
     }
 
-    fn fetch_pull(&self, auth: &Auth) -> Result<(Config, git2::Commit<'_>)> {
+    fn fetch_pull(&self, auth: &Auth) -> Result<(Config, git2::Commit<'_>, LocalTrees)> {
         self.check_sync_branch()?;
-        ensure!(self.pull_worktree()?.is_some(), "请先提交本地变更，再拉取远端版本");
+        let previous = self.head_oid();
+        let trees = self.local_trees()?;
+        if previous == Oid::ZERO_SHA1 {
+            ensure!(self.bootstrap_worktree()?.is_some(), "本地文档库没有共同历史，请先备份本地文档");
+        }
         let config = self.config()?; validate_remote(&config.remote)?;
         {
             let mut remote = self.remote(&config)?;
@@ -498,25 +510,33 @@ impl LibraryRepo {
             remote.fetch(&[&format!("refs/heads/{}:refs/remotes/origin/{}", config.branch, config.branch)], Some(&mut options), None)?;
         }
         let target = self.repo.find_reference(&format!("refs/remotes/origin/{}", config.branch))?.peel_to_commit()?;
-        Ok((config, target))
+        ensure!(self.config()? == config && self.head_oid() == previous, "同步期间本地文档库发生变化，请重试");
+        Ok((config, target, trees))
     }
 
-    fn finish_pull(&self, config: Config, target: git2::Commit<'_>, auth: &Auth, reflog: &str) -> Result<bool> {
-        let Some(pull) = self.prepare_pull(config, target, auth)? else { return Ok(false) };
-        // Re-check after network I/O; callers also hold the Store write lock.
-        let working = self.pull_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
-        ensure!(self.config()? == pull.config && self.head_oid() == pull.previous, "拉取期间本地内容发生变化，未覆盖文章");
+    fn finish_pull(&self, config: Config, target: git2::Commit<'_>, trees: LocalTrees, auth: &Auth, reflog: &str) -> Result<PullResult> {
+        let Some(pull) = self.prepare_pull(config, target, trees, auth)? else { return Ok(PullResult::Updated(false)) };
+        if pull.previous != Oid::ZERO_SHA1 { return self.pull_with_drafts(&pull, reflog) }
+        self.check_sync_branch()?;
+        let working = self.bootstrap_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
+        ensure!(self.config()? == pull.config && self.head_oid() == pull.previous && self.index_tree()?.id() == trees.index
+            && working.id == trees.working, "同步期间本地文档库发生变化，请重试");
         self.apply_pull(&pull, working, reflog)?;
-        Ok(true)
+        Ok(PullResult::Updated(true))
     }
 
     /// Download and validate objects without locking or changing the working tree.
     pub fn prepare_auto_pull(&self, auth: &Auth) -> Result<Option<PreparedPull>> {
         let config = self.config()?;
-        if config.auto_pull_minutes == 0 || config.remote.is_empty() || self.pull_worktree()?.is_none() { return Ok(None) }
+        if config.auto_pull_minutes == 0 || config.remote.is_empty() { return Ok(None) }
+        self.check_sync_branch()?;
         validate_remote(&config.remote)?;
+        let previous = self.head_oid();
+        let trees = self.local_trees()?;
+        if previous == Oid::ZERO_SHA1 && self.bootstrap_worktree()?.is_none() { return Ok(None) }
         let Some(target) = self.download_branch(&config, auth)? else { return Ok(None) };
-        self.prepare_pull(config, self.repo.find_commit(target)?, auth)
+        if self.config()? != config || self.head_oid() != previous { return Ok(None) }
+        self.prepare_pull(config, self.repo.find_commit(target)?, trees, auth)
     }
 
     fn download_branch(&self, config: &Config, auth: &Auth) -> Result<Option<Oid>> {
@@ -534,7 +554,7 @@ impl LibraryRepo {
         self.repo.head().ok().and_then(|h| h.target()).unwrap_or(Oid::ZERO_SHA1)
     }
 
-    fn prepare_pull(&self, config: Config, target: git2::Commit<'_>, auth: &Auth) -> Result<Option<PreparedPull>> {
+    fn prepare_pull(&self, config: Config, target: git2::Commit<'_>, local: LocalTrees, auth: &Auth) -> Result<Option<PreparedPull>> {
         let previous = self.head_oid();
         if previous == target.id() { return Ok(None) }
         if previous != Oid::ZERO_SHA1 {
@@ -547,7 +567,7 @@ impl LibraryRepo {
         let before = (previous != Oid::ZERO_SHA1).then(|| self.repo.find_commit(previous)?.tree()).transpose()?;
         self.validate_commit_assets(&files, before.as_ref())?;
         self.download_assets(&config, auth, &target)?;
-        Ok(Some(PreparedPull { root: self.root.clone(), config, previous, target: target.id() }))
+        Ok(Some(PreparedPull { root: self.root.clone(), config, previous, target: target.id(), local }))
     }
 
     fn download_assets(&self, config: &Config, auth: &Auth, target: &git2::Commit<'_>) -> Result<()> {
@@ -558,8 +578,10 @@ impl LibraryRepo {
 
     pub(crate) fn apply_auto_pull(&self, pull: PreparedPull) -> Result<bool> {
         if self.root != pull.root || self.config()? != pull.config || self.head_oid() != pull.previous { return Ok(false) }
-        let Some(working) = self.pull_worktree()? else { return Ok(false) };
-        self.apply_pull(&pull, working, PULL_REFLOG)?;
+        self.check_sync_branch()?;
+        let working = self.read_worktree(false, None)?;
+        if working.id != pull.local.working || self.index_tree()?.id() != pull.local.index { return Ok(false) }
+        // Keep incoming changes visible even when the user needs to resolve a conflict.
         if let Ok(Some(tracking)) = self.tracking_ref(&pull.config.remote, &pull.config.branch) {
             let previous = self.repo.refname_to_id(&tracking).unwrap_or(Oid::ZERO_SHA1);
             // A manual refresh may have observed a newer tip during the download.
@@ -567,28 +589,36 @@ impl LibraryRepo {
                 let _ = self.repo.reference_matching(&tracking, pull.target, true, previous, "Quiet.md: automatic pull");
             }
         }
-        Ok(true)
+        if pull.previous == Oid::ZERO_SHA1 || (working.id == pull.local.index && self.repo.find_commit(pull.previous)?.tree_id() == working.id) {
+            self.apply_pull(&pull, working, PULL_REFLOG)?;
+            return Ok(true)
+        }
+        match self.pull_with_drafts(&pull, PULL_REFLOG)? {
+            PullResult::Updated(changed) => Ok(changed),
+            PullResult::Review(_) => Err(DraftConflict::Working.into()),
+        }
     }
 
     fn apply_pull(&self, pull: &PreparedPull, working: Worktree, reflog: &str) -> Result<()> {
         let tree = self.repo.find_commit(pull.target)?.tree()?;
-        let before = tree_files(&self.repo, &self.repo.find_tree(working.id)?)?;
-        let after = tree_files(&self.repo, &tree)?;
-        let mut updates = file_updates(&before, &after);
-        updates.extend(working.placeholders.iter().filter_map(|path| after.get(path).map(|&oid| (path.as_str(), Some(oid)))));
-        self.apply_updates(&updates, &tree, pull.target, &pull.config.branch, pull.previous, reflog)
+        self.apply_pull_trees(pull, working, &tree, &tree, reflog)
     }
 
-    fn pull_worktree(&self) -> Result<Option<Worktree>> {
+    fn apply_pull_trees(&self, pull: &PreparedPull, working: Worktree, index: &git2::Tree<'_>, next: &git2::Tree<'_>, reflog: &str) -> Result<()> {
+        let before = tree_files(&self.repo, &self.repo.find_tree(working.id)?)?;
+        let after = tree_files(&self.repo, next)?;
+        let mut updates = file_updates(&before, &after);
+        updates.extend(working.placeholders.iter().filter_map(|path| after.get(path).map(|&oid| (path.as_str(), Some(oid)))));
+        self.apply_updates(&updates, index, pull.target, &pull.config.branch, pull.previous, reflog)
+    }
+
+    fn bootstrap_worktree(&self) -> Result<Option<Worktree>> {
         let (status, working) = self.status_and_worktree(None)?;
-        if status.changes.is_empty() { return Ok(Some(working)) }
-        if status.head.is_some() {
-            return Ok((!status.has_local_edits()).then_some(working));
-        }
+        ensure!(status.head.is_none(), "同步期间本地文档库发生变化，请重试");
         // A fresh empty clone has only bootstrap metadata, not an initial commit.
         let shared = Manifest::parse(&std::fs::read(self.root.join(MANIFEST))?)?;
         let empty = shared.notes.is_empty() && shared.trash.is_empty();
-        Ok((empty && self.files()?.iter().all(|p| matches!(p.as_str(), MANIFEST | ".gitattributes" | ".gitignore"))).then_some(working))
+        Ok((empty && !status.has_local_edits() && self.files()?.iter().all(|p| matches!(p.as_str(), MANIFEST | ".gitattributes" | ".gitignore"))).then_some(working))
     }
 
     pub fn revision_paths(&self, commit: &str) -> Result<BTreeMap<String, String>> {
