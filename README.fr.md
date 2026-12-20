@@ -11,10 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="Dernière version"></a>
-  <a href="https://github.com/s1dashu/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/s1dashu/quiet-md/ci.yml?branch=main&label=CI" alt="État de la CI"></a>
+  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="État de la CI"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows et Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Faite avec Rust et GPUI">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="Licence MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="Licence MIT"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="Stable">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/s1dashu/quiet-md/issues), ou mieux, envoyez une pull request.
+> Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/iuxt/quiet-md/issues), ou mieux, envoyez une pull request.
 
 ## Pourquoi Quiet.md
 
@@ -108,7 +108,7 @@ Un écran 120 Hz laisse 8,3 ms par image. Même à P95 sur un document d'un mill
 
 Merci à toutes les personnes qui ont contribué à construire Quiet.md. Issues et pull requests sont bienvenues : compilation, tests et conventions de code sont dans [CONTRIBUTING.md](CONTRIBUTING.md).
 
-[![Contributeurs](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
+[![Contributeurs](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
 
 ## Dernières mises à jour
 
@@ -129,7 +129,7 @@ Merci à toutes les personnes qui ont contribué à construire Quiet.md. Issues 
 - **0.1.2** (4 nov) : les menus et raccourcis macOS standard (Masquer, Placer dans le Dock, Zoom, Plein écran). Cliquer sur l'icône du Dock rouvre une fenêtre après la fermeture de la dernière. Correction de certains caractères chinois rendus avec les mauvais glyphes.
 - **0.1.1** (3 nov) : première version Windows x64, installée par utilisateur, qui conserve vos notes à la désinstallation. Interface chinoise et anglaise et guide intégré peaufinés.
 
-Les notes complètes de chaque version sont sur [Releases](https://github.com/s1dashu/quiet-md/releases).
+Les notes complètes de chaque version sont sur [Releases](https://github.com/iuxt/quiet-md/releases).
 
 ## Licence
 

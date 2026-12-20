@@ -11,10 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="최신 릴리스"></a>
-  <a href="https://github.com/s1dashu/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/s1dashu/quiet-md/ci.yml?branch=main&label=CI" alt="CI 상태"></a>
+  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="CI 상태"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, Linux 지원">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Rust와 GPUI로 제작">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT 라이선스"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="MIT 라이선스"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="정식 버전">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> 버그를 발견했거나 아이디어가 있다면 [이슈를 남겨 주세요](https://github.com/s1dashu/quiet-md/issues). 풀 리퀘스트를 보내 주시면 더 좋습니다.
+> 버그를 발견했거나 아이디어가 있다면 [이슈를 남겨 주세요](https://github.com/iuxt/quiet-md/issues). 풀 리퀘스트를 보내 주시면 더 좋습니다.
 
 ## Quiet.md를 쓰는 이유
 
@@ -108,7 +108,7 @@
 
 Quiet.md를 함께 만들어 주신 모든 분께 감사드립니다. 이슈와 풀 리퀘스트를 환영합니다. 빌드, 테스트, 코드 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
 
-[![기여자](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
+[![기여자](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
 
 ## 최근 업데이트
 
@@ -129,7 +129,7 @@ Quiet.md를 함께 만들어 주신 모든 분께 감사드립니다. 이슈와 
 - **0.1.2**(11월 4일): macOS 표준 메뉴와 단축키(Hide, Minimize, Zoom, Full Screen)를 지원합니다. 마지막 창을 닫은 뒤에도 Dock 아이콘을 누르면 창이 다시 열립니다. 일부 중국어 글자가 잘못된 글리프로 표시되던 문제를 고쳤습니다.
 - **0.1.1**(11월 3일): 첫 Windows x64 릴리스입니다. 사용자별로 설치되고, 제거해도 노트는 남습니다. 중국어와 영어 인터페이스, 내장 가이드를 다듬었습니다.
 
-버전별 전체 릴리스 노트는 [Releases](https://github.com/s1dashu/quiet-md/releases)에 있습니다.
+버전별 전체 릴리스 노트는 [Releases](https://github.com/iuxt/quiet-md/releases)에 있습니다.
 
 ## 라이선스
 

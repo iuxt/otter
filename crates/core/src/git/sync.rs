@@ -114,9 +114,13 @@ impl LibraryRepo {
         merged.extra.clone_from(extra);
         let mut files = BTreeMap::new();
         for id in ids {
-            let (base, remote, local) = (base_notes.get(id), remote_notes.get(id), local_notes.get(id));
-            let note = merge_value(base, remote, local).with_context(|| {
-                let title = local.or(remote).or(base).map_or(id, |n| n.title());
+            let (b, r, l) = (base_notes.get(id), remote_notes.get(id), local_notes.get(id));
+            if let (Some(old), Some(left), Some(right)) = (b.and_then(|n| n.body), l.and_then(|n| n.body), r.and_then(|n| n.body)) {
+                ensure!(self.deleted_drawing_edits(id, (old, &base.files), (left, &local.files), (right, &remote.files))?.is_empty(),
+                    "同步冲突：{} ({id})", local_notes[id].title());
+            }
+            let note = merge_value(b, r, l).with_context(|| {
+                let title = l.or(r).or(b).map_or(id, |n| n.title());
                 format!("同步冲突：{title} ({id})")
             })?;
             if let Some(note) = note {

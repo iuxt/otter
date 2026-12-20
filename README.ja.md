@@ -11,10 +11,10 @@
 
 <p align="center">
   <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="最新リリース"></a>
-  <a href="https://github.com/s1dashu/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/s1dashu/quiet-md/ci.yml?branch=main&label=CI" alt="CI のステータス"></a>
+  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="CI のステータス"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows、Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Rust と GPUI で構築">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/s1dashu/quiet-md?color=green" alt="MIT ライセンス"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="MIT ライセンス"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="正式版">
 </p>
 
@@ -39,7 +39,7 @@
 </p>
 
 > [!NOTE]
-> バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/s1dashu/quiet-md/issues)してください。プルリクエストを送ってもらえると、もっとうれしいです。
+> バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/iuxt/quiet-md/issues)してください。プルリクエストを送ってもらえると、もっとうれしいです。
 
 ## Quiet.md を選ぶ理由
 
@@ -109,7 +109,7 @@
 
 Quiet.md の開発に協力してくださったすべての方に感謝します。issue とプルリクエストを歓迎します。ビルド、テスト、コードの規約については [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください。
 
-[![コントリビューター](https://raw.githubusercontent.com/s1dashu/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/s1dashu/quiet-md/graphs/contributors)
+[![コントリビューター](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
 
 ## 最近の更新
 
@@ -130,7 +130,7 @@ Quiet.md の開発に協力してくださったすべての方に感謝しま�
 - **0.1.2**（11 月 4 日）: macOS の標準のメニューとショートカット（Hide、Minimize、Zoom、Full Screen）に対応しました。最後のウインドウを閉じた後でも、Dock のアイコンをクリックするとウインドウが再び開きます。一部の中国語の文字が誤った字形で表示される問題を修正しました。
 - **0.1.1**（11 月 3 日）: 初めての Windows x64 版のリリースです。ユーザーごとにインストールされ、アンインストールしてもノートは残ります。中国語と英語のインターフェースと、内蔵のガイドを磨き上げました。
 
-各バージョンの詳しいリリースノートは [Releases](https://github.com/s1dashu/quiet-md/releases) にあります。
+各バージョンの詳しいリリースノートは [Releases](https://github.com/iuxt/quiet-md/releases) にあります。
 
 ## ライセンス
 

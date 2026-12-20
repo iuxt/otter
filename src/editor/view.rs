@@ -614,6 +614,7 @@ impl Editor {
     pub(crate) fn receive_file_title(&mut self, title: &str, cx: &mut Context<Self>) {
         self.core.receive_file_title(title);
         self.keep_read_only_title();
+        self.refresh_find(false, cx);
         cx.notify();
     }
 
@@ -621,19 +622,12 @@ impl Editor {
         if self.core.doc.title.text == title {
             return;
         }
-        let sel = self.core.sel;
         self.core.checkpoint(core::EditKind::Other);
         self.core.doc.title = RichText::plain(title);
-        let len = title.len();
-        let clamp = |mut p: Pos| {
-            if p.block == TITLE {
-                p.offset = p.offset.min(len);
-            }
-            p
-        };
-        self.core.sel = Selection { anchor: clamp(sel.anchor), head: clamp(sel.head) };
+        self.core.fix_selection();
         self.core.dirty = false;
         self.keep_read_only_title();
+        self.refresh_find(false, cx);
         cx.emit(EditorEvent::Changed);
         cx.notify();
     }

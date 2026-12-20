@@ -57,7 +57,7 @@ impl Editor {
                 self.find_field.update(cx, |f, cx| f.set_text(&s, cx));
             }
         }
-        self.find = Some(Find { replace, matches: vec![], current: None });
+        self.find = Some(Find { replace: replace && !self.read_only, matches: vec![], current: None });
         self.slash = None;
         self.menu = None;
         // 13pt inputs (the fields are made with the 14pt default).
@@ -159,6 +159,7 @@ impl Editor {
     }
 
     fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only { return; }
         let Some((id, r)) = self.find.as_ref().and_then(|f| f.matches.get(f.current?).cloned()) else { return };
         let with = self.replace_field.read(cx).text.clone();
         self.core.replace_text_matches(&[(id, r.clone())], &with);
@@ -177,6 +178,7 @@ impl Editor {
     }
 
     fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only { return; }
         let Some(f) = &self.find else { return };
         if f.matches.is_empty() {
             return;
@@ -207,7 +209,7 @@ impl Editor {
             Some(i) if n > 0 => format!("{} / {n}", i + 1),
             _ => "0 / 0".to_string(),
         };
-        let replace = f.replace;
+        let replace = f.replace && !self.read_only;
         // Tabs: the chosen one semibold in the accent over a 2pt accent bar.
         let tab = |id: &'static str, label: &'static str, active: bool, to_replace: bool| {
             div()
@@ -357,7 +359,7 @@ impl Editor {
                     .border_b_1()
                     .border_color(Theme::line_divider())
                     .child(tab("find-tab", crate::settings::text("查找"), !replace, false))
-                    .child(tab("replace-tab", crate::settings::text("替换"), replace, true))
+                    .when(!self.read_only, |d| d.child(tab("replace-tab", crate::settings::text("替换"), replace, true)))
                     .child(
                         div()
                             .id("find-close")

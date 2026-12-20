@@ -584,6 +584,9 @@ impl Store {
         let lock = Self::prepare_layout_locked(&root)?;
         let mut store = Store { file_changes: vec![], root, index: HashMap::new(), trash: HashMap::new(), manifest: Default::default(), manifest_cache: Default::default(), warnings: vec![], loaded: Default::default(), loaded_titles: Default::default(), parsed: HashMap::new(), parsed_disk: Default::default(), batch: Default::default() };
         store.reload_virtual()?;
+        crate::versions::reconcile(&store.history_base(), |id| {
+            if store.index.contains_key(id) { Some(false) } else { store.trash.contains_key(id).then_some(true) }
+        });
         store.load_parsed();
         drop(lock);
         if let Ok(entries) = std::fs::read_dir(store.recovery_dir()) {
@@ -1138,12 +1141,40 @@ impl Store {
 
     /// Import a parsed document with a fresh UUID, resolving assets from its source directory.
     pub fn import_document(&mut self, id: &str, doc: &Document, source_dir: Option<&Path>, parent: Option<&str>) -> Result<()> {
-        crate::model::Table::check_blocks(&doc.blocks)?;
+        self.import_document_with(id, source_dir, parent, |_| doc)
+    }
+
+    /// Include resources prepared by the importer (e.g. drawing sources) in the
+    /// same write lock and rollback as files copied while normalizing the document.
+    pub fn import_document_with<D: std::borrow::Borrow<Document>>(&mut self, id: &str, source_dir: Option<&Path>,
+        parent: Option<&str>, prepare: impl FnOnce(&Path) -> D) -> Result<()> {
         let _lock = self.begin_write()?;
         self.validate_parent(None, parent)?;
         anyhow::ensure!(!self.index.contains_key(id) && !self.trash.contains_key(id), "文档 UUID 已存在");
-        let doc = assets::normalize_assets_at(&self.root, id, doc, false, source_dir)?;
-        self.save_in(id, &doc, parent)?;
+        let body = self.abs(&self.uuid_rel(NOTES, id, "xml")?);
+        let mut fresh = Vec::new();
+        for dir in RESOURCE_DIRS {
+            let path = crate::git::safe_path(&self.root, &format!("{dir}/{id}"))?;
+            if !path.try_exists()? { fresh.push(path); }
+        }
+        let result = (|| -> Result<()> {
+            let prepared = prepare(&self.root);
+            let doc = prepared.borrow();
+            crate::model::Table::check_blocks(&doc.blocks)?;
+            let doc = assets::normalize_assets_at(&self.root, id, doc, false, source_dir)?;
+            self.save_in(id, &doc, parent)?;
+            Ok(())
+        })();
+        // A body already published to Notes can be adopted on the next open.
+        // Never remove its assets or any directory that predated this import.
+        if result.is_err() && matches!(body.try_exists(), Ok(false)) {
+            for dir in fresh {
+                if let Err(e) = std::fs::remove_dir_all(&dir) && e.kind() != std::io::ErrorKind::NotFound {
+                    self.warnings.push(format!("清理导入资源失败：{}：{e}", dir.display()));
+                }
+            }
+        }
+        result?;
         self.record_file_change(id, None);
         Ok(())
     }

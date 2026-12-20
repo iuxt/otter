@@ -407,3 +407,122 @@ fn automatic_pull_reports_conflicting_partial_staging_without_changing_either_ve
     assert!(matches!(error.downcast_ref(), Some(DraftConflict::Staged)));
     assert_eq!((repo.head_oid(), repo.local_trees().unwrap()), before);
 }
+
+#[test]
+fn removing_a_drawing_conflicts_with_a_source_only_edit() {
+    for (remote_removes, remove_file, keep) in [(true, false, true), (false, true, true), (true, true, false)] {
+        let p = Pair::new();
+        let (removed, edited) = if remote_removes { (&p.first, &p.second) } else { (&p.second, &p.first) };
+        let mut s = removed.store();
+        let mut doc = s.load(&p.id).unwrap();
+        let path = &doc.asset_sources()[0];
+        doc.blocks.pop();
+        doc.blocks[0] = Block::text("independent change");
+        s.save(&p.id, &doc).unwrap();
+        if remove_file { fs::remove_file(removed.0.join(path)).unwrap(); }
+        fs::write(edited.0.join(path), b"new scene").unwrap();
+        let auth = Auth::default();
+        let mut store = p.second.store();
+        let plan = if remote_removes {
+            p.publish();
+            let PullResult::Review(plan) = store.git_pull_or_plan(&auth).unwrap() else { panic!("drawing edit lost") };
+            assert!(plan.is_draft());
+            assert_eq!(fs::read(p.second.0.join(path)).unwrap(), b"new scene");
+            assert_eq!(store.load(&p.id).unwrap().asset_sources(), std::slice::from_ref(path));
+            plan
+        } else { p.plan() };
+        assert_eq!(plan.conflicts().len(), 1);
+        let c = &plan.conflicts()[0];
+        assert_eq!(c.kind, MergeKind::Body);
+        assert_eq!((c.remote.deleted, c.local.deleted), (remote_removes, !remote_removes));
+        let choice = if keep == remote_removes { MergeChoice::Local } else { MergeChoice::Remote };
+        store.git_merge(&plan, &[choice], "resolve drawing", &auth).unwrap();
+        let merged = store.load(&p.id).unwrap();
+        assert_eq!(merged.blocks[0].text.text, "independent change");
+        if keep {
+            assert_eq!(merged.asset_sources(), std::slice::from_ref(path));
+            assert_eq!(fs::read(p.second.0.join(path)).unwrap(), b"new scene");
+        } else {
+            assert!(merged.asset_sources().is_empty());
+            assert!(!p.second.0.join(path).exists());
+        }
+    }
+}
+
+#[test]
+fn commit_and_push_stops_before_replaying_a_removed_drawing() {
+    let p = Pair::new();
+    let mut first = p.first.store();
+    let mut doc = first.load(&p.id).unwrap();
+    let path = &doc.asset_sources()[0];
+    doc.blocks.pop();
+    first.save(&p.id, &doc).unwrap();
+    p.publish();
+    fs::write(p.second.0.join(path), b"draft").unwrap();
+    let mut store = p.second.store();
+    let result = store.git_commit_and_push("edited drawing", &Auth::default(), &mut BTreeSet::new()).unwrap();
+    assert!(result.committed && !result.integrated && result.sync.is_err());
+    assert_eq!(store.load(&p.id).unwrap().asset_sources(), std::slice::from_ref(path));
+    assert_eq!(fs::read(p.second.0.join(path)).unwrap(), b"draft");
+}
+
+#[test]
+fn pull_moves_local_snapshots_with_remote_trash_and_restore() {
+    let p = Pair::new();
+    let mut first = p.first.store();
+    let mut store = p.second.store();
+    store.save_version_now(&p.id).unwrap();
+    let name = store.versions(&p.id)[0].name.clone();
+    for trash in [true, false] {
+        if trash { first.delete(&p.id).unwrap(); } else { first.restore(&p.id).unwrap(); }
+        p.publish();
+        assert!(store.git_pull(&Auth::default()).unwrap());
+        assert_eq!(!store.list_trash().is_empty(), trash);
+        assert_eq!(store.versions(&p.id)[0].name, name);
+        assert_eq!(store.version_document(&p.id, &name).unwrap().title.text, "Plan");
+    }
+}
+
+#[test]
+fn drawing_delete_choices_survive_moves_and_preserve_adjacent_edits() {
+    for (moved, keep, remove_file) in [(false, true, false), (false, false, false), (true, true, true), (true, false, true), (true, false, false)] {
+        let p = Pair::new();
+        let mut remote = p.first.store();
+        let mut local = p.second.store();
+        let mut doc = remote.load(&p.id).unwrap();
+        let path = &doc.asset_sources()[0];
+        doc.blocks.pop();
+        doc.blocks.last_mut().unwrap().text = RichText::plain("four remote");
+        remote.save(&p.id, &doc).unwrap();
+        if remove_file { fs::remove_file(p.first.0.join(path)).unwrap(); }
+        p.publish();
+        let mut doc = local.load(&p.id).unwrap();
+        if moved {
+            doc.blocks.rotate_right(1);
+            // Isolate the move from a timestamp change in quiet.json.
+            fs::write(local.file_path(&p.id).unwrap(), crate::docxml::serialize(&doc)).unwrap();
+        }
+        fs::write(p.second.0.join(path), b"new scene").unwrap();
+        let auth = Auth::default();
+        let PullResult::Review(plan) = local.git_pull_or_plan(&auth).unwrap() else { panic!("expected drawing review") };
+        assert_eq!(plan.conflicts().len(), 1);
+        let c = &plan.conflicts()[0];
+        assert!(c.remote.deleted && !c.both && !c.editable);
+        assert!(matches!(c.local.blocks.as_slice(), [Block { kind: BlockKind::Drawing(_), .. }]));
+        let choice = if keep { MergeChoice::Local } else { MergeChoice::Remote };
+        local.git_merge(&plan, &[choice], "", &auth).unwrap();
+        let merged = local.load(&p.id).unwrap();
+        assert_eq!(merged.plain_text(), "one\ntwo\nthree\nfour remote");
+        if keep {
+            let index = if moved { 0 } else { 4 };
+            assert!(matches!(merged.blocks[index].kind, BlockKind::Drawing(_)));
+            assert_eq!(fs::read(p.second.0.join(path)).unwrap(), b"new scene");
+        } else {
+            assert!(merged.asset_sources().is_empty());
+            if remove_file { assert!(!p.second.0.join(path).exists()); }
+            else { assert_eq!(fs::read(p.second.0.join(path)).unwrap(), b"original"); }
+            let changes: Vec<_> = p.second.git().status().unwrap().changes.into_iter().map(|c| c.path).collect();
+            assert!(changes.is_empty(), "moved={moved}, remove_file={remove_file}, changes={changes:?}");
+        }
+    }
+}

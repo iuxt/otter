@@ -55,16 +55,21 @@ enum Operation {
     Body { range: std::ops::Range<usize>, remote: Vec<Block> },
     Properties(Box<Note>), Extra(BTreeMap<String, serde_json::Value>),
     File(String, Option<Oid>),
+    Drawing(String),
 }
 
 enum MergeMode { Commits, Staged, Working { index: Oid } }
 
 pub struct MergePlan {
     mode: MergeMode, sources: [Oid; 2],
-    removed: BTreeMap<String, Oid>,
+    removed: BTreeMap<String, RemovedAsset>,
     pull: PreparedPull, draft: Snapshot, bodies: BTreeMap<String, Document>,
     conflicts: Vec<MergeConflict>, automatic: Vec<String>, parents: BTreeMap<String, String>,
 }
+
+// Deleting a block can leave the old asset in the tree. Resolve its bytes
+// from the same side as the reference, including when the block was moved.
+struct RemovedAsset { retained: Oid, deleted: Option<Oid> }
 
 #[derive(Clone, PartialEq)]
 struct Entry {
@@ -223,6 +228,32 @@ impl LibraryRepo {
         Ok(())
     }
 
+    // Drawing edits normally change only the LFS pointer. Deleting the last block
+    // can leave that file in the tree, so neither a file nor an XML diff alone suffices.
+    pub(super) fn deleted_drawing_edits(&self, id: &str, base: (Oid, &BTreeMap<String, Oid>),
+        local: (Oid, &BTreeMap<String, Oid>), remote: (Oid, &BTreeMap<String, Oid>)) -> Result<BTreeSet<String>> {
+        let ((base_body, base), (local_body, local), (remote_body, remote)) = (base, local, remote);
+        if local_body == remote_body { return Ok(BTreeSet::new()); }
+        let prefix = format!("{DRAWING}/{id}/");
+        let mut paths = BTreeSet::new();
+        for (path, oid) in base.range(prefix.clone()..).take_while(|(p, _)| p.starts_with(&prefix)) {
+            if [local, remote].iter().any(|files| files.get(path).is_some_and(|v| v != oid)) { paths.insert(path.clone()); }
+        }
+        if paths.is_empty() { return Ok(paths); }
+        let sources = |oid| -> Result<BTreeSet<String>> {
+            let mut out = BTreeSet::new();
+            self.body(oid)?.for_each_block(|block| if let BlockKind::Drawing(d) = &block.kind
+                && let Some(path) = crate::store::relative_asset_path(&d.source) { out.insert(path); });
+            Ok(out)
+        };
+        let (before, left, right) = (sources(base_body)?, sources(local_body)?, sources(remote_body)?);
+        paths.retain(|p| {
+            let edited = if left.contains(p) { local } else { remote };
+            before.contains(p) && left.contains(p) != right.contains(p) && edited.get(p).is_some_and(|oid| *oid != base[p])
+        });
+        Ok(paths)
+    }
+
     fn body(&self, oid: Oid) -> Result<Document> {
         docxml::parse(std::str::from_utf8(self.repo.find_blob(oid)?.content())?)
     }
@@ -369,8 +400,9 @@ impl MergePlan {
                 local: MergeSide::text(serde_json::to_string_pretty(note)?), remote: MergeSide::text(serde_json::to_string_pretty(&other)?),
                 base: None, editable: false, both: false, op: Operation::Properties(Box::new(other)) });
         }
-        if let Some(body) = merge_value(b.body, r.body, l.body) { out.body = body; }
-        else { self.merge_body(repo, b, l, r)?; }
+        let drawings = repo.deleted_drawing_edits(id, (b.body, &b.assets), (l.body, &l.assets), (r.body, &r.assets))?;
+        if drawings.is_empty() && let Some(body) = merge_value(b.body, r.body, l.body) { out.body = body; }
+        else { self.merge_body(repo, b, l, r, &drawings)?; }
         out.assets = self.files(repo, id, title, &b.assets, &l.assets, &r.assets)?;
         Ok(out)
     }
@@ -379,11 +411,15 @@ impl MergePlan {
         let mut files = BTreeMap::new();
         let paths: BTreeSet<_> = b.keys().chain(l.keys()).chain(r.keys()).collect();
         for path in paths {
+            if let Some(asset) = self.removed.get(path) {
+                if let Some(oid) = asset.deleted { files.insert(path.clone(), oid); }
+                continue;
+            }
             let (before, local, remote) = (b.get(path), l.get(path), r.get(path));
             let oid = if let Some(v) = merge_value(before, remote, local) {
                 // A deletion on one side can remove both a block and its file.
                 // Keep the pointer available if the user restores that block.
-                if !id.is_empty() && v.is_none() && let Some(oid) = local.or(remote) { self.removed.insert(path.clone(), *oid); }
+                if !id.is_empty() && v.is_none() && let Some(oid) = local.or(remote) { self.removed.insert(path.clone(), RemovedAsset { retained: *oid, deleted: None }); }
                 v
             } else {
                 let kind = match path.split('/').next() {
@@ -417,9 +453,15 @@ impl MergePlan {
         let mut out = self.draft.clone();
         let mut bodies = self.bodies.clone();
         let mut parents = vec![];
+        let mut deleted_drawings = BTreeSet::new();
         // Resolve splices from the end so that earlier ranges stay valid.
         for (c, choice) in self.conflicts.iter().zip(choices).rev() {
             let id = &c.id;
+            if let Operation::Drawing(path) = &c.op {
+                let side = match choice { Local => &c.local, Remote => &c.remote, _ => anyhow::bail!("画板冲突请选择本地或远程版本") };
+                if side.deleted { deleted_drawings.insert(path.clone()); }
+                continue;
+            }
             if choice == &Local && c.kind != MergeKind::Parent { continue }
             ensure!(choice != &Both || c.both, "此冲突不能保留两份");
             match (&c.op, choice) {
@@ -519,12 +561,15 @@ impl MergePlan {
         let mut manifest = Manifest { extra: out.extra, ..Default::default() };
         for (id, e) in out.notes {
             let note = e.note;
-            let oid = if let Some(doc) = bodies.get(&id) { repo.repo.blob(docxml::serialize(doc).as_bytes())? } else { e.body };
+            let oid = if let Some(doc) = bodies.get_mut(&id) {
+                if !deleted_drawings.is_empty() { body::remove_drawings(&mut doc.blocks, &deleted_drawings); }
+                repo.repo.blob(docxml::serialize(doc).as_bytes())?
+            } else { e.body };
             out.files.insert(format!("{NOTES}/{}", note.filename), oid);
             out.files.extend(e.assets);
             if !self.removed.is_empty() {
                 for path in repo.note_assets(oid)? {
-                    if let Some(asset) = self.removed.get(&path) { out.files.entry(path).or_insert(*asset); }
+                    if let Some(asset) = self.removed.get(&path) { out.files.insert(path, asset.retained); }
                 }
             }
             if let Some((deleted, root)) = e.trash {

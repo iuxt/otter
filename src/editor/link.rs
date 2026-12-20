@@ -80,7 +80,7 @@ pub fn contains_url(s: &str) -> bool {
 
 /// `zE(e, false)`: add the scheme a bare address lacks.
 pub fn normalize(s: &str) -> String {
-    if VCS_RE.is_match(s) || SCHEME_RE.is_match(s) {
+    if VCS_RE.is_match(s) || SCHEME_RE.is_match(s) || crate::markdown::exported_attachment(s).is_some() {
         s.to_string()
     } else if is_email(s) {
         format!("mailto:{s}")
@@ -573,7 +573,7 @@ impl Editor {
         if let Some(url) = self.link_ui.click.take()
             && self.core.sel.is_collapsed()
         {
-            if crate::store::markdown_asset_dir(&url).is_some() {
+            if crate::store::markdown_asset_dir(&url).is_some() || crate::markdown::exported_attachment(&url).is_some() {
                 let path = crate::store::linked_asset_path(&crate::store::Store::root_dir(), &url);
                 self.open_file(path.as_deref(), cx);
             } else { open(cx, &normalize(&url)); }
@@ -668,6 +668,7 @@ mod tests {
     #[test]
     fn normalizes() {
         assert_eq!(normalize("example.com"), "http://example.com");
+        assert_eq!(normalize("Doc.assets/lost.txt"), "Doc.assets/lost.txt");
         assert_eq!(normalize("HTTPS://x.cn"), "HTTPS://x.cn");
         assert_eq!(normalize("a@b.com"), "mailto:a@b.com");
         assert_eq!(normalize("svn://repo"), "svn://repo");

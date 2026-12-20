@@ -37,6 +37,22 @@ fn apply(base: &[Block], side: &[Block], edits: &[Change], remote: bool) -> Vec<
     result
 }
 
+fn drawing_path(b: &Block) -> Option<String> {
+    let BlockKind::Drawing(d) = &b.kind else { return None };
+    crate::store::relative_asset_path(&d.source)
+}
+
+pub(super) fn remove_drawings(blocks: &mut Vec<Block>, paths: &BTreeSet<String>) {
+    blocks.retain_mut(|b| {
+        if drawing_path(b).is_some_and(|p| paths.contains(&p)) { return false; }
+        remove_drawings(&mut b.children, paths);
+        if let BlockKind::Table(t) = &mut b.kind {
+            for cell in t.rows.iter_mut().flatten() { remove_drawings(&mut cell.blocks, paths); }
+        }
+        true
+    });
+}
+
 fn editable(blocks: &[Block]) -> bool {
     blocks.len() == 1 && blocks[0].kind.has_text() && blocks[0].children.is_empty()
         && blocks[0].text.runs.iter().all(|r| r.marks.inline.is_none())
@@ -53,11 +69,35 @@ pub(super) fn edit(blocks: &mut [Block], value: &str) {
 }
 
 impl MergePlan {
-    pub(super) fn merge_body(&mut self, repo: &LibraryRepo, b: &Entry, l: &Entry, r: &Entry) -> Result<()> {
+    pub(super) fn merge_body(&mut self, repo: &LibraryRepo, b: &Entry, l: &Entry, r: &Entry, drawings: &BTreeSet<String>) -> Result<()> {
         let (id, title) = (&l.note.id, &l.note.title);
         let mut base = repo.body(b.body)?;
         let mut local = repo.body(l.body)?;
         let mut remote = repo.body(r.body)?;
+        // Treat contested drawings as insertions at the editor's chosen position.
+        // Otherwise deleting a drawing coalesces with an adjacent paragraph edit,
+        // and a move looks like two identical deletions at the old position.
+        let mut pending = BTreeMap::new();
+        if !drawings.is_empty() {
+            let collect = |doc: &Document| {
+                let mut blocks = BTreeMap::new();
+                doc.for_each_block(|b| if let Some(path) = drawing_path(b) && drawings.contains(&path) {
+                    blocks.entry(path).or_insert_with(|| b.clone());
+                });
+                blocks
+            };
+            let mut original = collect(&base);
+            for (doc, entry, is_local) in [(&local, l, true), (&remote, r, false)] {
+                for (path, block) in collect(doc) {
+                    let deleted = if is_local { r } else { l };
+                    let retained = *entry.assets.get(&path).context("画板缺少图源")?;
+                    self.removed.insert(path.clone(), RemovedAsset { retained, deleted: deleted.assets.get(&path).copied() });
+                    let before = original.remove(&path).context("画板缺少原始版本")?;
+                    pending.insert(path, (before, block, is_local));
+                }
+            }
+            remove_drawings(&mut base.blocks, drawings);
+        }
         let (a, x, y) = (std::mem::take(&mut base.blocks), std::mem::take(&mut local.blocks), std::mem::take(&mut remote.blocks));
         // Display titles belong to the manifest. A stale plain XML title can
         // change on the next save even if the cover and icon did not change.
@@ -70,6 +110,19 @@ impl MergePlan {
                 local: MergeSide::text(docxml::serialize(&local)), remote: MergeSide::text(docxml::serialize(&remote)),
                 base: Some(MergeSide::text(docxml::serialize(&base))), editable: false, both: false, op: Operation::Header(Box::new(remote)) });
             local
+        };
+        let preview = |blocks: &[Block], entry: &Entry, context| -> Result<MergeSide> {
+            let mut preview = blocks.to_vec();
+            for block in &mut preview {
+                changes::preview_sources(block, &mut |src, image| {
+                    let pointer = entry.assets.get(src).and_then(|oid| repo.repo.find_blob(*oid).ok())
+                        .and_then(|blob| Pointer::parse(blob.content()).ok().flatten());
+                    *src = pointer.map(|p| if image { repo.preview_asset(src, &p).unwrap_or_default() } else { p.drawing_source() }).unwrap_or_default();
+                    Ok(())
+                })?;
+            }
+            Ok(MergeSide { context, text: blocks.iter().map(|b| b.text.plain_text()).collect::<Vec<_>>().join("\n"),
+                blocks: preview, deleted: blocks.is_empty(), ..Default::default() })
         };
         let mut ids = HashMap::new();
         let mut keys = |blocks: &[Block]| {
@@ -111,19 +164,14 @@ impl MergePlan {
             let offset = doc.blocks.len();
             if keys(&left) != keys(&right) {
                 let after = (end < rest.first().map_or(a.len(), |e| e.old.start)).then(|| a[end].text.plain_text());
-                let side = |blocks: &[Block], entry: &Entry| -> Result<MergeSide> {
-                    let mut preview = blocks.to_vec();
-                    for block in &mut preview {
-                        changes::preview_sources(block, &mut |src, image| {
-                            let pointer = entry.assets.get(src).and_then(|oid| repo.repo.find_blob(*oid).ok())
-                                .and_then(|blob| Pointer::parse(blob.content()).ok().flatten());
-                            *src = pointer.map(|p| if image { repo.preview_asset(src, &p).unwrap_or_default() } else { p.drawing_source() }).unwrap_or_default();
-                            Ok(())
-                        })?;
+                // A real overlap (e.g. two edits to one table) already offers
+                // the choice between the edited drawing and its deletion.
+                if !pending.is_empty() {
+                    for block in left.iter().chain(&right) {
+                        block.visit(&mut |b| if let Some(path) = drawing_path(b) { pending.remove(&path); });
                     }
-                    Ok(MergeSide { context: [before.clone(), after.clone()], text: blocks.iter().map(|b| b.text.plain_text()).collect::<Vec<_>>().join("\n"),
-                        blocks: preview, deleted: blocks.is_empty(), ..Default::default() })
-                };
+                }
+                let side = |blocks: &[Block], entry: &Entry| preview(blocks, entry, [before.clone(), after.clone()]);
                 self.conflicts.push(MergeConflict { id: id.clone(), title: title.clone(), kind: MergeKind::Body,
                     local: side(&left, l)?, remote: side(&right, r)?, base: Some(side(&a[start..end], b)?),
                     editable: (left.is_empty() || editable(&left)) && (right.is_empty() || editable(&right)),
@@ -132,6 +180,13 @@ impl MergePlan {
             doc.blocks.extend(left);
         }
         doc.blocks.extend_from_slice(&a[pos..]);
+        for (path, (original, edited, is_local)) in pending {
+            let kept = preview(&[edited], if is_local { l } else { r }, [None, None])?;
+            let deleted = MergeSide { deleted: true, ..Default::default() };
+            let (local, remote) = if is_local { (kept, deleted) } else { (deleted, kept) };
+            self.conflicts.push(MergeConflict { id: id.clone(), title: title.clone(), kind: MergeKind::Body, local, remote,
+                base: Some(preview(&[original], b, [None, None])?), editable: false, both: false, op: Operation::Drawing(path) });
+        }
         self.bodies.insert(id.clone(), doc);
         Ok(())
     }

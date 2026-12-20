@@ -993,6 +993,78 @@ fn git_refuses_symlinks_and_parent_repositories() {
 }
 
 #[test]
+fn restoring_an_attachment_preserves_in_place_edits_and_reuses_the_restored_file() {
+    use std::fs;
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let (id, _) = store.create().unwrap();
+    let input = Library::new(); let path = input.0.join("info.txt");
+    fs::write(&path, b"original").unwrap();
+    let src = crate::store::copy_attachment(&lib.0, &id, &path).unwrap();
+    let note = crate::docxml::parse(&format!(r#"<title>Doc</title><source path="{src}" name="info.txt"/>"#)).unwrap();
+    store.save(&id, &note).unwrap();
+    let old = repo.commit("base").unwrap().unwrap();
+    fs::write(lib.0.join(&src), b"edited").unwrap();
+    repo.commit("edit attachment").unwrap();
+    let version = format!("git:0-{old}");
+    let restored = store.restore_version(&id, &version).unwrap().asset_sources();
+    assert!(restored[0].starts_with(&format!("Files/{id}/")) && restored[0].ends_with("/info.txt"));
+    assert_eq!(store.restore_version(&id, &version).unwrap().asset_sources(), restored);
+    assert_eq!(fs::read(lib.0.join(&restored[0])).unwrap(), b"original");
+    assert_eq!(fs::read(lib.0.join(src)).unwrap(), b"edited");
+}
+
+#[test]
+fn discarding_manifest_moves_snapshots_and_labels_in_both_directions() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let id = store.create_from(&doc("Active")).unwrap();
+    repo.commit("base").unwrap();
+    store.save_version_now(&id).unwrap();
+    let name = store.versions(&id)[0].name.clone();
+    store.set_version_label(&id, &name, Some("saved")).unwrap();
+    let check = |s: &Store| {
+        assert_eq!(s.versions(&id)[0].label.as_deref(), Some("saved"));
+        assert_eq!(s.version_document(&id, &name).unwrap().title.text, "Active");
+    };
+    store.delete(&id).unwrap();
+    store.git_discard("quiet.json").unwrap();
+    assert!(store.load(&id).is_ok());
+    check(&store);
+    store.delete(&id).unwrap();
+    repo.commit("trash").unwrap();
+    store.restore(&id).unwrap();
+    store.git_discard("quiet.json").unwrap();
+    assert_eq!(store.list_trash().len(), 1);
+    check(&store);
+}
+
+#[test]
+fn reopening_after_an_external_manifest_checkout_recovers_snapshots_and_labels() {
+    let lib = Library::new(); let mut s = lib.store(); s.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let id = s.create_from(&doc("Offline")).unwrap();
+    repo.commit("active").unwrap();
+    s.save_version_now(&id).unwrap();
+    let name = s.versions(&id)[0].name.clone();
+    s.set_version_label(&id, &name, Some("keep")).unwrap();
+    for trashed in [false, true] {
+        if trashed {
+            s.delete(&id).unwrap();
+            repo.commit("deleted").unwrap();
+            s.restore(&id).unwrap();
+        } else { s.delete(&id).unwrap(); }
+        drop(s);
+        repo.discard("quiet.json").unwrap();
+        s = lib.store();
+        assert_eq!(!s.list_trash().is_empty(), trashed);
+        assert_eq!(s.versions(&id).len(), 1);
+        assert_eq!(s.versions(&id)[0].label.as_deref(), Some("keep"));
+        assert_eq!(s.version_document(&id, &name).unwrap().title.text, "Offline");
+    }
+}
+
+#[test]
 fn historical_images_and_titles_are_independent_of_current_files() {
     let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
     let mut document = doc("Old title");

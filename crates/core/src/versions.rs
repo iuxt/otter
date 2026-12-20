@@ -195,9 +195,27 @@ fn move_dir(src: &Path, dst: &Path) {
     for e in entries.flatten() {
         let name = e.file_name();
         let name = name.to_string_lossy();
-        if safe_name(&name) || is_label(&name) { let _ = std::fs::rename(e.path(), dst.join(name.as_ref())); }
+        if !(safe_name(&name) || is_label(&name)) || !e.file_type().is_ok_and(|t| t.is_file()) { continue; }
+        let target = dst.join(name.as_ref());
+        if matches!(target.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            let _ = std::fs::rename(e.path(), target);
+        }
     }
     let _ = std::fs::remove_dir(src);
+}
+
+/// On open there is no previous index to compare against. Only inspect actual
+/// history directories, and leave unknown UUIDs and symlinks alone.
+pub(crate) fn reconcile(root: &Path, trashed: impl Fn(&str) -> Option<bool>) {
+    for (from, to, was_trashed) in [("history", "history-trash", false), ("history-trash", "history", true)] {
+        let Ok(dir) = crate::git::safe_path(root, from) else { continue };
+        let Ok(entries) = std::fs::read_dir(dir) else { continue };
+        for entry in entries.flatten() {
+            let Ok(id) = entry.file_name().into_string() else { continue };
+            if trashed(&id) != Some(!was_trashed) || !entry.file_type().is_ok_and(|t| t.is_dir()) { continue; }
+            if let Ok(dst) = crate::git::safe_path(root, &format!("{to}/{id}")) { move_dir(&entry.path(), &dst); }
+        }
+    }
 }
 
 pub fn move_to_trash(root: &Path, id: &str) {

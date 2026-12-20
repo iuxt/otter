@@ -178,11 +178,18 @@ impl<'a> Writer<'a> {
 
     fn text_link(&mut self, link: &str) -> Option<String> {
         if crate::paste::link_ok(link) { return Some(link.to_string()); }
+        // A missing import has no managed file. Keep the original destination
+        // so the user can put the asset back beside the exported Markdown.
+        if exported_attachment(link).is_some() {
+            if !self.clipboard && self.opts.assets.is_some() { self.missing += 1; }
+            return Some(link.to_string());
+        }
         crate::store::markdown_asset_dir(link)?;
         let target = link.split(['#', '?']).next().unwrap_or_default();
         let path = percent_decode(target);
         let path = crate::store::relative_asset_path(&path).unwrap_or(path);
         let stored = if self.clipboard { self.absolute_source(&path) } else { self.image(&path, self.opts.assets?) };
+        if stored.is_empty() { return Some(link.to_string()); }
         Some(format!("{}{}", asset_link_target(&stored), &link[target.len()..]))
     }
 
@@ -252,6 +259,16 @@ impl<'a> Writer<'a> {
         }
         unreachable!()
     }
+}
+
+/// The portable, two-component destination written by a full Markdown export.
+pub fn exported_attachment(link: &str) -> Option<String> {
+    let target = link.split(['#', '?']).next()?;
+    let (dir, name) = target.split_once('/')?;
+    let (dir, name) = (percent_decode(dir), percent_decode(name));
+    if !dir.ends_with(".assets") || dir == ".assets" || matches!(name.as_str(), "" | "." | "..")
+        || [dir.as_str(), &name].iter().any(|part| part.contains(['/', '\\', ':'])) { return None; }
+    Some(format!("{dir}/{name}"))
 }
 
 /// A link target that survives the parser: spaces and parentheses escaped.

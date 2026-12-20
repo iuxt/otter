@@ -1023,8 +1023,16 @@ impl Workspace {
                             e.meta = meta;
                         }
                         self.sort();
-                        if self.current.as_deref() == Some(r.id.as_str()) && let Some(ed) = &self.editor {
-                            ed.update(cx, |e, cx| e.receive_file_title(&title, cx));
+                        if self.current.as_deref() == Some(&r.id) { self.receive_file_title(&title, cx); }
+                        // Only previews can remain here. Keep their live documents in sync too.
+                        for peer in cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id()).filter_map(|w| w.downcast::<Workspace>()) {
+                            let _ = peer.update(cx, |ws, _, cx| {
+                                if let Some(entry) = ws.entries.iter_mut().find(|e| e.id == r.id) { entry.title = title.clone(); }
+                                if ws.current.as_deref() == Some(&r.id) && ws.preview.is_some() {
+                                    ws.receive_file_title(&title, cx);
+                                }
+                                cx.notify();
+                            });
                         }
                         self.remember_files(file_before, crate::settings::tr("重命名", "Rename"));
                     }
@@ -1038,6 +1046,14 @@ impl Workspace {
             }
         self.sync_sub_pages(cx);
         cx.notify();
+    }
+
+    pub(crate) fn receive_file_title(&mut self, title: &str, cx: &mut Context<Self>) {
+        if let Some(preview) = &mut self.preview {
+            preview.core.receive_file_title(title);
+        } else if let Some(ed) = &self.editor {
+            ed.update(cx, |e, cx| e.receive_file_title(title, cx));
+        }
     }
 
     pub(crate) fn document_peers(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> Vec<Entity<Editor>> {
@@ -1929,6 +1945,27 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
         handle.update(cx, |w, window, cx| {
             assert!(!w.store.file_task_busy());
             match phase {
+                "find-reading" | "find-title" | "find-renamed" => {
+                    let editor = w.editor.as_ref().unwrap().read(cx);
+                    let find = editor.find.as_ref().unwrap();
+                    assert_eq!(editor.read_only, phase == "find-reading");
+                    assert_eq!(find.replace, !editor.read_only);
+                    match phase {
+                        "find-reading" => {
+                            assert_eq!(editor.core.doc.blocks[0].text.text, "a中a");
+                            assert_eq!(find.matches.len(), 2);
+                        }
+                        "find-title" => assert_eq!(find.matches, [(crate::editor::core::TITLE, 1..2)]),
+                        _ => {
+                            assert_eq!(editor.core.doc.title.text, "dog");
+                            assert!(find.matches.is_empty());
+                        }
+                    }
+                }
+                "preview-renamed" => {
+                    assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.title.text, "原来");
+                    assert_eq!(w.preview.as_ref().unwrap().core.doc.title.text, "dog");
+                }
                 "imported" => {
                     assert_eq!(w.view, View::Doc);
                     assert!(w.current.is_some() && w.editor.is_some());

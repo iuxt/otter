@@ -64,6 +64,7 @@ impl Editor {
             return false;
         }
         self.core.restore(doc);
+        self.refresh_find(false, cx);
         let hint = self.read_only_hint();
         self.toast_kind(ToastKind::Info, hint, cx);
         cx.notify();

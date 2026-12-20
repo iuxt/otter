@@ -933,6 +933,16 @@ pub struct Block {
 }
 
 impl Block {
+    pub(crate) fn visit(&self, f: &mut dyn FnMut(&Block)) {
+        f(self);
+        for child in &self.children { child.visit(f); }
+        if let BlockKind::Table(t) = &self.kind {
+            for cell in t.rows.iter().flatten() {
+                for child in &cell.blocks { child.visit(f); }
+            }
+        }
+    }
+
     pub fn new(kind: BlockKind, text: RichText) -> Self {
         Block {
             id: BlockId::new(),
@@ -1072,20 +1082,7 @@ impl Document {
 
     /// Visit every block in document order, including table cells.
     pub fn for_each_block(&self, mut f: impl FnMut(&Block)) {
-        fn walk(blocks: &[Block], f: &mut dyn FnMut(&Block)) {
-            for b in blocks {
-                f(b);
-                walk(&b.children, f);
-                if let BlockKind::Table(t) = &b.kind {
-                    for row in &t.rows {
-                        for cell in row {
-                            walk(&cell.blocks, f);
-                        }
-                    }
-                }
-            }
-        }
-        walk(&self.blocks, &mut f);
+        for block in &self.blocks { block.visit(&mut f); }
     }
 
     /// The 日期提醒 in the document.

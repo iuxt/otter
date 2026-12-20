@@ -81,11 +81,6 @@ pub(crate) fn import_markdown(store: &mut crate::store::Store, path: &Path, root
     let mut doc = crate::markdown::parse_file(text, &stem, path.parent());
     crate::model::Table::check_blocks(&doc.blocks)?;
     let id = uuid::Uuid::new_v4().to_string();
-    let mut drawings = std::collections::HashMap::new();
-    let mut import = |path: &Path| drawings.entry(path.to_path_buf()).or_insert_with(|| {
-        let (source, w, h) = crate::editor::drawing_scene::prepare_import(path).ok()?;
-        crate::store::Store::save_drawing(store.library_root(), &id, &source, w, h).ok()
-    }).clone();
     fn localize(blocks: &mut [Block], import: &mut impl FnMut(&Path) -> Option<crate::model::Drawing>) {
         for block in blocks {
             localize(&mut block.children, import);
@@ -97,10 +92,17 @@ pub(crate) fn import_markdown(store: &mut crate::store::Store, path: &Path, root
             }
         }
     }
-    localize(&mut doc.blocks, &mut import);
-    if let Some(dir) = path.parent() { crate::markdown::wiki_assets(&mut doc.blocks, dir, root, import); }
-    if doc.blocks.is_empty() { doc.blocks.push(Block::text("")); }
-    store.import_document(&id, &doc, path.parent(), parent)?;
+    store.import_document_with(&id, path.parent(), parent, |library| {
+        let mut drawings = std::collections::HashMap::new();
+        let mut import = |path: &Path| drawings.entry(path.to_path_buf()).or_insert_with(|| {
+            let (source, w, h) = crate::editor::drawing_scene::prepare_import(path).ok()?;
+            crate::store::Store::save_drawing(library, &id, &source, w, h).ok()
+        }).clone();
+        localize(&mut doc.blocks, &mut import);
+        if let Some(dir) = path.parent() { crate::markdown::wiki_assets(&mut doc.blocks, dir, root, import); }
+        if doc.blocks.is_empty() { doc.blocks.push(Block::text("")); }
+        doc
+    })?;
     Ok(id)
 }
 
@@ -874,6 +876,96 @@ mod tests {
         assert!(matches!(doc.blocks[4].kind, BlockKind::Heading { level: 2, .. }));
         assert_eq!(percent_decode("a%20b%E5%9B%BE.png"), "a b图.png");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn markdown_export_reimports_owned_attachments_in_paragraphs_and_tables() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        let mut store = crate::store::Store::open_at(root.clone()).unwrap();
+        let (id, _) = store.create().unwrap();
+        let file = tmp.path().join("info #1.txt");
+        fs::write(&file, b"original bytes").unwrap();
+        let src = crate::store::copy_attachment(&root, &id, &file).unwrap();
+        let doc = crate::docxml::parse(&format!(r#"<title>Doc</title><source path="{src}" name="info #1.txt"/><p>inline <source path="{src}" name="details"/></p>"#)).unwrap();
+        let path = tmp.path().join("My Doc.md");
+        assert_eq!(super::write_markdown_export(&root, &doc, &[], &path, true).unwrap(), 0);
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str("\n| File | Other |\n| --- | --- |\n| [more](My%20Doc.assets/info%20%231.txt#part) | [plain](info.txt) |\n");
+        text.push_str("\n[bad](My%20Doc.assets/..%2Finfo.txt)\n");
+        fs::write(&path, text).unwrap();
+        let copy = super::import_markdown(&mut store, &path, None, None).unwrap();
+        fs::remove_dir_all(tmp.path().join("My Doc.assets")).unwrap();
+        let imported = store.load(&copy).unwrap();
+        let links = imported.asset_sources();
+        assert_eq!(links.len(), 3, "{}", crate::docxml::serialize(&imported));
+        assert_eq!(links[0], links[1]);
+        assert_eq!(links[2], format!("{}#part", links[0]));
+        assert!(links[0].starts_with(&format!("Files/{copy}/")));
+        assert_eq!(fs::read(root.join(percent_decode(&links[0]))).unwrap(), b"original bytes");
+        assert_eq!(super::write_markdown_export(&root, &imported, &[], &path, true).unwrap(), 0);
+        assert_eq!(fs::read(tmp.path().join("My Doc.assets/info #1.txt")).unwrap(), b"original bytes");
+    }
+
+    #[test]
+    fn markdown_export_reimports_escaped_attachment_labels() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        let mut store = crate::store::Store::open_at(root.clone()).unwrap();
+        let (id, _) = store.create().unwrap();
+        let path = tmp.path().join("Doc.md");
+        for name in ["a].txt", "b[.txt", "t[1].txt"] {
+            let file = tmp.path().join(name);
+            fs::write(&file, name).unwrap();
+            let src = crate::store::copy_attachment(&root, &id, &file).unwrap();
+            let doc = crate::docxml::parse(&format!(r#"<title>Doc</title><source path="{src}" name="{name}"/>"#)).unwrap();
+            assert_eq!(super::write_markdown_export(&root, &doc, &[], &path, true).unwrap(), 0);
+            let copy = super::import_markdown(&mut store, &path, None, None).unwrap();
+            let imported = store.load(&copy).unwrap();
+            assert_eq!(imported.blocks.last().unwrap().text.text, name);
+            let paths = imported.asset_sources();
+            assert_eq!(paths.len(), 1);
+            assert!(paths[0].starts_with(&format!("Files/{copy}/")));
+            assert_eq!(fs::read_to_string(root.join(&paths[0])).unwrap(), name);
+        }
+    }
+
+    #[test]
+    fn missing_markdown_attachment_preserves_destination_and_reports_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        let mut store = crate::store::Store::open_at(root.clone()).unwrap();
+        let path = tmp.path().join("Doc.md");
+        let text = "[missing](Doc.assets/lost%20file.txt?x#part)";
+        std::fs::write(&path, text).unwrap();
+        let id = super::import_markdown(&mut store, &path, None, None).unwrap();
+        let doc = store.load(&id).unwrap();
+        assert!(doc.asset_sources().is_empty());
+        assert_eq!(super::write_markdown_export(&root, &doc, &[], &path, true).unwrap(), 1);
+        assert!(std::fs::read_to_string(path).unwrap().contains(text));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_markdown_import_leaves_no_assets_for_git() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        let mut store = crate::store::Store::open_library_at(root.clone()).unwrap();
+        let repo = fdl_core::git::LibraryRepo::open(&root).unwrap();
+        let before = repo.status().unwrap().changes.into_iter().map(|c| c.path).collect::<Vec<_>>();
+        let path = tmp.path().join("Doc.md");
+        fs::write(&path, "![Sketch](Sketch.excalidraw)\n\n[ok](Doc.assets/ok.txt)\n[info](Doc.assets/info.txt)").unwrap();
+        fs::write(tmp.path().join("Sketch.excalidraw"), r#"{"type":"excalidraw","version":2,"elements":[]}"#).unwrap();
+        fs::create_dir(tmp.path().join("Doc.assets")).unwrap();
+        fs::write(tmp.path().join("Doc.assets/ok.txt"), "keep original").unwrap();
+        std::os::unix::fs::symlink(&path, tmp.path().join("Doc.assets/info.txt")).unwrap();
+        assert!(super::import_markdown(&mut store, &path, None, None).is_err());
+        assert!(store.list().is_empty());
+        assert_eq!(repo.status().unwrap().changes.into_iter().map(|c| c.path).collect::<Vec<_>>(), before);
+        assert_eq!(fs::read_to_string(tmp.path().join("Doc.assets/ok.txt")).unwrap(), "keep original");
     }
 
     #[test]

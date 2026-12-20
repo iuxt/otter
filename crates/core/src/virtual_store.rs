@@ -39,6 +39,13 @@ impl Store {
         let mut index = manifest.index();
         for (id, m) in &mut index { m.opened = local.opened.get(id).copied().unwrap_or(0); }
         std::fs::create_dir_all(crate::git::safe_path(&self.root, NOTES)?)?;
+        // Git can move notes between the two lists without going through delete/restore.
+        for id in self.trash.keys().filter(|id| index.contains_key(*id)) {
+            crate::versions::restore_from_trash(&self.history_base(), id);
+        }
+        for t in &manifest.trash {
+            if self.index.contains_key(&t.id) { crate::versions::move_to_trash(&self.history_base(), &t.id); }
+        }
         self.index = index;
         self.trash = manifest.trash.iter().map(|t| (t.id.clone(), Trashed { meta: Manifest::deleted_meta(t), deleted: t.deleted, root: t.root.clone() })).collect();
         self.manifest = manifest;

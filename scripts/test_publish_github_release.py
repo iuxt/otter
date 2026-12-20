@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -29,6 +30,17 @@ class ReleaseTests(unittest.TestCase):
             path = self.root / pattern.format(version=self.version)
             path.write_bytes(platform.encode())
             self.packages.append(path)
+
+    def test_public_repository_matches_release_target(self):
+        paths = [*release.ROOT.glob("README*.md"), *(release.ROOT / name for name in (
+            ".github/workflows/contributors.yml", "scripts/update-contributors.py",
+            "scripts/packaging/windows/quiet-md.iss", "site/public/index.html",
+            "services/stats/wrangler.jsonc", "services/stats/backfill.mjs",
+        ))]
+        for path in paths:
+            with self.subTest(path=path):
+                repos = re.findall(r"[\w.-]+/quiet-md(?=[/?'\"#)\s]|$)", path.read_text(encoding="utf-8"))
+                self.assertEqual(set(repos), {release.REPO})
 
     def release_state(self, assets, draft=True):
         return {"tagName": f"v{self.version}", "isDraft": draft, "isPrerelease": False,

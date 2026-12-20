@@ -72,7 +72,8 @@ pub(super) fn normalize_assets_at<'a>(root: &Path, id: &str, doc: &'a Document, 
     let needs_rewrite = |directory, src: &str| !src.is_empty() && !copies.owns(directory, src);
     let has_inline_assets = |text: &RichText| text.runs.iter().any(|run| {
         run.marks.inline.as_ref().and_then(|inline| inline.file()).is_some_and(|file| file.src_kind == "path" && needs_rewrite(FILES, &file.src))
-            || run.marks.link.as_deref().and_then(markdown_asset_dir).is_some()
+            || run.marks.link.as_deref().is_some_and(|link| markdown_asset_dir(link).is_some()
+                || source_dir.is_some() && crate::markdown::exported_attachment(link).is_some())
     });
     let mut needed = doc.cover.as_ref().is_some_and(|cover| needs_rewrite(IMAGE, &cover.src)) || has_inline_assets(&doc.title);
     doc.for_each_block(|b| {
@@ -146,17 +147,23 @@ impl<'a> AssetCopies<'a> {
                 *inline = crate::docxml::to_inline(InlineKind::File(file));
                 changed = true;
             }
-            if let Some(link) = &mut run.marks.link && let Some(directory) = markdown_asset_dir(link) {
-                let target = link.split(['#', '?']).next().unwrap_or_default();
+            let Some(link) = &mut run.marks.link else { continue };
+            let target = link.split(['#', '?']).next().unwrap_or_default();
+            let path = if let Some(directory) = markdown_asset_dir(link) {
                 let decoded = crate::markdown::percent_decode(target);
                 let asset = self.import_path(&decoded).map(|path| path.to_string_lossy().into_owned())
                     .or_else(|| relative_asset_path(&decoded)).unwrap_or(decoded);
                 let path = self.copy(directory, &asset, false)?.unwrap_or(asset);
-                if owned_asset_path(&path, directory, self.id) {
-                    let updated = format!("{}{}", crate::markdown::asset_link_target(&path), &link[target.len()..]);
-                    if updated != *link { *link = updated; changed = true; }
-                }
-            }
+                if !owned_asset_path(&path, directory, self.id) { continue; }
+                path
+            } else if let Some(base) = self.source_dir && let Some(relative) = crate::markdown::exported_attachment(link) {
+                // Only import a real sibling asset, never follow a symlink or fall back to the library.
+                let source = crate::git::safe_path(base, &relative)?;
+                if !source.is_file() { continue; }
+                self.copy_path(FILES, source, false)?
+            } else { continue };
+            let updated = format!("{}{}", crate::markdown::asset_link_target(&path), &link[target.len()..]);
+            if updated != *link { *link = updated; changed = true; }
         }
         Ok(changed)
     }
@@ -198,11 +205,15 @@ impl<'a> AssetCopies<'a> {
             let relative = relative.iter().map(|part| part.to_string_lossy()).collect::<Vec<_>>().join("/");
             return asset_file(self.root, directory, self.id, &relative).map(|(relative, _)| Some(relative));
         }
+        self.copy_path(directory, path, independent).map(Some)
+    }
+
+    fn copy_path(&mut self, directory: &'static str, path: PathBuf, independent: bool) -> Result<String> {
         let key = (directory, path);
-        if !independent && let Some(relative) = self.copied.get(&key) { return Ok(Some(relative.clone())); }
+        if !independent && let Some(relative) = self.copied.get(&key) { return Ok(relative.clone()); }
         let relative = self.copy_file(directory, &key.1).with_context(|| format!("无法复制文档资源：{}", key.1.display()))?;
         if !independent { self.copied.insert(key, relative.clone()); }
-        Ok(Some(relative))
+        Ok(relative)
     }
 
     fn import_path(&self, src: &str) -> Option<PathBuf> {
@@ -223,18 +234,23 @@ impl<'a> AssetCopies<'a> {
         }
         let hash = hash_file(&mut source)?;
         let ext = path.extension().and_then(|s| s.to_str()).filter(|ext| ext.len() <= 16 && ext.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or("img");
-        let name = if directory == FILES {
+        let suffix = if directory == FILES {
             let name = path.file_name().context("附件缺少文件名")?.to_string_lossy();
             let name = name.replace(['\\', ':', '?', '*', '<', '>', '|', '"'], "_");
             let name = name.trim_start_matches('.').trim_end_matches([' ', '.']);
             let name = if name.is_empty() { "file" } else { name };
-            if name.len() <= 180 { format!("{hash}/{name}") } else { format!("{hash}/file.{ext}") }
-        } else { format!("{hash}.{ext}") };
-        let (relative, target) = asset_file(self.root, directory, self.id, &name)?;
-        if target.is_file() {
-            anyhow::ensure!(hash_file(&mut std::fs::File::open(&target)?)? == hash, "目标资源内容已被修改：{relative}");
-            return Ok(relative);
-        }
+            if name.len() <= 180 { format!("/{name}") } else { format!("/file.{ext}") }
+        } else { format!(".{ext}") };
+        // An in-place edit can leave different bytes at the original content address.
+        // Preserve that file and reuse the same alternate path on repeated restores.
+        let mut n = 0;
+        let (relative, target) = loop {
+            let name = if n == 0 { format!("{hash}{suffix}") } else { format!("{hash}-{n}{suffix}") };
+            let (relative, target) = asset_file(self.root, directory, self.id, &name)?;
+            if !target.try_exists()? { break (relative, target); }
+            if target.is_file() && hash_file(&mut std::fs::File::open(&target)?)? == hash { return Ok(relative); }
+            n += 1;
+        };
         source.rewind()?;
         std::fs::create_dir_all(target.parent().unwrap())?;
         write_atomic_with(&target, |file| {
