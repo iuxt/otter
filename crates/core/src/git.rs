@@ -80,6 +80,7 @@ pub struct Config {
     pub name: String, pub email: String, pub remote: String,
     #[serde(skip)] pub branch: String,
     pub lfs_url: String, pub ssh_key: String, pub lfs_ca_info: String,
+    pub lfs_client_cert: String, pub lfs_client_key: String,
     pub auto_pull_minutes: u32,
 }
 #[derive(Clone, Debug)]

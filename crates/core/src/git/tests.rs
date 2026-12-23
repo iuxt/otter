@@ -1596,7 +1596,7 @@ fn ssh_push_clone_pull_with_self_signed_lfs() {
     let key = std::env::var("QUIET_MD_TEST_KEY").unwrap();
     let server = std::env::var("QUIET_MD_TEST_BARE").unwrap();
     let bare = Repository::init_bare(server).unwrap();
-    let config = Config { name: "SSH Test".into(), email: "ssh@example.invalid".into(), remote, ssh_key: key, lfs_ca_info: ca, ..Default::default() };
+    let mut config = Config { name: "SSH Test".into(), email: "ssh@example.invalid".into(), remote, ssh_key: key, lfs_ca_info: ca, ..Default::default() };
     let auth = Auth { ssh_passphrase: "test-key-password".into(), ..Default::default() };
     let source = Library::new(); let mut store = source.store(); store.enable_git().unwrap();
     let id = store.create_from(&doc("SSH + TLS")).unwrap();
@@ -1615,15 +1615,34 @@ fn ssh_push_clone_pull_with_self_signed_lfs() {
     let endpoint = std::env::var("QUIET_MD_TEST_TLS").unwrap();
     let mut tls_config = git2::Config::open(&source.0.join(".git/test-tls-config")).unwrap();
     let tls_check = url::Url::parse(&endpoint).unwrap().join("/tls-check").unwrap();
-    let check_tls = |config: &git2::Config, url: &url::Url| transport::http_agent(&Config::default(), config, url.as_str()).unwrap().get(url.as_str()).call();
+    let check_tls = |config: &git2::Config, url: &url::Url| transport::http_agent(&Config::default(), config, &tls_check.origin(), url.as_str()).unwrap().get(url.as_str()).call();
     assert!(check_tls(&tls_config, &tls_check).is_err());
     tls_config.set_str("http.sslCAInfo", &config.lfs_ca_info).unwrap();
     check_tls(&tls_config, &tls_check).unwrap();
     let mut wrong_host = tls_check.clone(); wrong_host.set_host(Some("127.0.0.1")).unwrap();
     assert!(check_tls(&tls_config, &wrong_host).is_err());
     repo.configure(&config).unwrap();
-    assert_eq!(transport::ca_info(&repo.repo.config().unwrap(), &endpoint).unwrap(), Some(PathBuf::from(&config.lfs_ca_info)));
+    assert!(transport::ca_info(&repo.repo.config().unwrap(), &endpoint).unwrap().is_none());
+    let denied = repo.push(&auth).unwrap_err();
+    assert!(format!("{denied:#}").contains("403"), "{denied:#}");
+    let dir = Path::new(&config.lfs_ca_info).parent().unwrap();
+    config.lfs_client_key = dir.join("server.key").to_string_lossy().into_owned();
+    assert!(transport::http_agent(&config, &tls_config, &tls_check.origin(), &endpoint).is_err());
+    config.lfs_client_cert = dir.join("client.crt").to_string_lossy().into_owned();
+    // An explicit bad key must fail even when the matching client.key exists.
+    assert!(transport::http_agent(&config, &tls_config, &tls_check.origin(), &endpoint).is_err());
+    config.lfs_client_key = dir.join("missing.pem").to_string_lossy().into_owned();
+    assert!(transport::http_agent(&config, &tls_config, &tls_check.origin(), &endpoint).is_err());
+    config.lfs_client_key.clear();
+    repo.configure(&config).unwrap();
+    assert_eq!(repo.config().unwrap().lfs_client_cert, config.lfs_client_cert);
     repo.push(&auth).unwrap();
+    std::fs::create_dir(dir.join("keys")).unwrap();
+    let private_key = dir.join("keys/device identity.pem");
+    std::fs::rename(dir.join("client.key"), &private_key).unwrap();
+    config.lfs_client_key = private_key.to_string_lossy().into_owned();
+    repo.configure(&config).unwrap();
+    assert_eq!(repo.config().unwrap().lfs_client_key, config.lfs_client_key);
     let destination = Library::new();
     let cloned = LibraryRepo::clone_configured(&config, &destination.0, &auth).unwrap();
     assert_eq!(destination.store().load(&id).unwrap().title.text, "SSH + TLS");
@@ -1652,7 +1671,7 @@ fn ssh_push_clone_pull_with_self_signed_lfs() {
     assert!(!retry.committed && !retry.integrated); retry.sync.unwrap();
     assert_eq!(bare.refname_to_id("refs/heads/main").unwrap(), integrated);
     let text = std::fs::read_to_string(cloned.repo.path().join("config")).unwrap();
-    assert!(!text.contains("test-key-password") && !text.contains("fixture-token"));
+    assert!(!text.contains("test-key-password") && !text.contains("fixture-token") && !text.contains("device identity.pem"));
 }
 
 #[test]

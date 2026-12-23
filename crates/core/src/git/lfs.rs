@@ -124,7 +124,9 @@ impl Lfs {
         let ssh_auth = transport::lfs_auth(config, auth, upload)?;
         let base = ssh_auth.href.unwrap_or(transport::lfs_endpoint(config)?);
         let batch_url = format!("{}/objects/batch", base.trim_end_matches('/'));
-        let agent = transport::http_agent(config, git_config, &batch_url)?;
+        let origin = url::Url::parse(&batch_url)?.origin();
+        let agent_for = |target: &str| transport::http_agent(config, git_config, &origin, target);
+        let agent = agent_for(&batch_url)?;
         for chunk in pointers.chunks(100) {
             let mut request = agent.post(&batch_url).header("Accept", "application/vnd.git-lfs+json");
             if !auth.token.is_empty() && !ssh_auth.header.keys().any(|k| k.eq_ignore_ascii_case("authorization")) {
@@ -149,12 +151,12 @@ impl Lfs {
                         let mut file = File::open(self.path(pointer))?;
                         pointer.copy_verified(&mut file, &mut io::sink())?;
                         file.rewind()?;
-                        let agent = transport::http_agent(config, git_config, &action.href)?;
+                        let agent = agent_for(&action.href)?;
                         let mut request = agent.put(&action.href).header("Content-Type", "application/octet-stream");
                         for (key, value) in &action.header { request = request.header(key, value); }
                         request.send(file).context("上传 LFS 对象失败")?;
                         if let Some(verify) = object.actions.get("verify") {
-                            let agent = transport::http_agent(config, git_config, &verify.href)?;
+                            let agent = agent_for(&verify.href)?;
                             let mut request = agent.post(&verify.href).header("Accept", "application/vnd.git-lfs+json");
                             for (key, value) in &verify.header { request = request.header(key, value); }
                             request.send_json(pointer).context("LFS 上传确认失败")?;
@@ -162,7 +164,7 @@ impl Lfs {
                     }
                 } else if self.copy_to(pointer, &mut std::io::sink()).is_err() {
                     let action = object.actions.get("download").context("LFS 服务器未提供下载地址")?;
-                    let agent = transport::http_agent(config, git_config, &action.href)?;
+                    let agent = agent_for(&action.href)?;
                     let mut request = agent.get(&action.href);
                     for (key, value) in &action.header { request = request.header(key, value); }
                     let mut response = request.call()?;

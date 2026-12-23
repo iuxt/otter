@@ -14,6 +14,7 @@ pub(super) enum GitView { Local, Remote, History }
 pub(crate) struct GitPanel {
     name: Entity<TextField>, email: Entity<TextField>, remote: Entity<TextField>, lfs: Entity<TextField>,
     ssh_key: Entity<TextField>, ssh_passphrase: Entity<TextField>, lfs_ca_info: Entity<TextField>,
+    lfs_client_cert: Entity<TextField>, lfs_client_key: Entity<TextField>,
     username: Entity<TextField>, token: Entity<TextField>, pub(super) message: Entity<TextField>,
     auto_pull_minutes: Option<u32>,
     pub(super) merge: Option<crate::git_panel::MergeReview>,
@@ -70,6 +71,8 @@ impl Workspace {
             ssh_key: field(tr("留空使用 SSH agent", "Leave blank to use SSH agent"), &config.ssh_key, false),
             ssh_passphrase: field(tr("私钥密码（仅本次会话）", "Key passphrase (this session only)"), &auth.ssh_passphrase, true),
             lfs_ca_info: field(tr("PEM CA 证书路径（可选）", "PEM CA certificate path (optional)"), &config.lfs_ca_info, false),
+            lfs_client_cert: field(tr("PEM 客户端证书路径", "PEM client certificate path"), &config.lfs_client_cert, false),
+            lfs_client_key: field(tr("留空使用证书同目录下的同名 .key 文件", "Leave blank to use the matching .key file beside the certificate"), &config.lfs_client_key, false),
             message: field(tr("提交说明", "Commit message"), &message, false),
             auto_pull_minutes: None,
             merge: None, status: None, settings_errors: error.into_iter().map(|error| ("repository", error)).collect(), _settings_subs: Vec::new(),
@@ -78,10 +81,12 @@ impl Workspace {
             files: crate::git_panel::GitFiles::new(None), file_scroll: ListState::new(0, ListAlignment::Top, px(0.)),
             preview_task: None, preview_lock: Default::default(),
         };
-        let config_fields: [(_, _, fn(&mut Config) -> &mut String); 6] = [
+        let config_fields: [(_, _, fn(&mut Config) -> &mut String); 8] = [
             ("name", &panel.name, |c| &mut c.name), ("email", &panel.email, |c| &mut c.email),
             ("remote", &panel.remote, |c| &mut c.remote), ("lfs", &panel.lfs, |c| &mut c.lfs_url),
             ("ssh", &panel.ssh_key, |c| &mut c.ssh_key), ("ca", &panel.lfs_ca_info, |c| &mut c.lfs_ca_info),
+            ("client-cert", &panel.lfs_client_cert, |c| &mut c.lfs_client_cert),
+            ("client-key", &panel.lfs_client_key, |c| &mut c.lfs_client_key),
         ];
         for (key, field, slot) in config_fields {
             panel._settings_subs.push(cx.subscribe(field, move |w, field, event, cx| {
@@ -174,6 +179,8 @@ impl Workspace {
         let config = Config { name: panel.name.read(cx).text.clone(), email: panel.email.read(cx).text.clone(), remote: panel.remote.read(cx).text.trim().to_string(),
             branch: String::new(), lfs_url: panel.lfs.read(cx).text.trim().to_string(),
             ssh_key: panel.ssh_key.read(cx).text.trim().to_string(), lfs_ca_info: panel.lfs_ca_info.read(cx).text.trim().to_string(),
+            lfs_client_cert: panel.lfs_client_cert.read(cx).text.trim().to_string(),
+            lfs_client_key: panel.lfs_client_key.read(cx).text.trim().to_string(),
             auto_pull_minutes: panel.auto_pull_minutes.unwrap_or(saved_minutes) };
         let auth = panel.auth(cx);
         let mut saved = None;
@@ -358,7 +365,8 @@ impl Workspace {
 
     pub(crate) fn render_git_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let enabled = self.store.with(|s| s.git_enabled());
-        let mut section = div().w_full().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.))
+        let fields = || div().w_full().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.));
+        let mut section = fields()
             .child(div().text_size(px(theme::ui_font_small())).line_height(px(19.)).text_color(Theme::text_caption()).child(if enabled {
                 tr("文章使用唯一文件名，标题与分类保存在 quiet.json，图片使用 Git LFS。", "Notes use unique filenames, metadata lives in quiet.json, and assets use Git LFS.")
             } else {
@@ -370,30 +378,51 @@ impl Workspace {
             let labels = vec![tr("已关闭", "Off"), tr("1 分钟", "1 minute"), tr("5 分钟", "5 minutes"),
                 tr("15 分钟", "15 minutes"), tr("30 分钟", "30 minutes"), tr("60 分钟", "60 minutes")];
             let selected = auto_pull::INTERVALS.iter().position(|&n| n == minutes).unwrap_or_default();
-            let field = |label: &'static str, entity: Entity<TextField>| div().w_full().flex().flex_col().gap(px(5.))
-                .child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(label))
-                .child(div().w_full().min_h(px(32.)).px(px(9.)).py(px(5.)).flex().items_center().border_1().border_color(Theme::line_border()).rounded(px(6.)).child(entity));
-            section = section
-                .child(div().flex().gap(px(12.)).child(field(tr("作者名称", "Author name"), panel.name.clone())).child(field(tr("邮箱", "Email"), panel.email.clone())))
-                .child(field(tr("远端仓库（HTTPS / SSH）", "Remote repository (HTTPS / SSH)"), panel.remote.clone()))
-                .child(field(tr("LFS 地址（可选）", "LFS endpoint (optional)"), panel.lfs.clone()))
-                .child(div().flex().gap(px(12.)).child(field(tr("用户名", "Username"), panel.username.clone())).child(field(tr("访问令牌（仅本次会话）", "Access token (this session only)"), panel.token.clone())))
-                .child(field(tr("SSH 私钥路径（可选）", "SSH private key path (optional)"), panel.ssh_key.clone()))
-                .child(field(tr("私钥密码（仅本次会话）", "Key passphrase (this session only)"), panel.ssh_passphrase.clone()))
-                .child(field(tr("LFS CA 证书（可选）", "LFS CA certificate (optional)"), panel.lfs_ca_info.clone()))
-                .when(!enabled, |d| d.child(div().flex().child(ui::primary_button("git-enable", tr("启用 Git", "Enable Git"))
-                    .on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Enable, window, cx))))))
-                .children(panel.settings_errors.values().map(|error| div().text_size(px(12.)).text_color(Theme::danger()).child(error.clone())));
             let control = self.select("git-auto-pull", labels, selected, move |w, i, cx| {
                 let minutes = auto_pull::INTERVALS[i];
                 if enabled { w.save_git_setting("auto-pull", Duration::ZERO, move |config| config.auto_pull_minutes = minutes, cx); }
                 else if let Some(panel) = &mut w.git { panel.auto_pull_minutes = Some(minutes); }
             }, cx);
+            let field = |label: &'static str, entity: Entity<TextField>| div().w_full().flex().flex_col().gap(px(5.))
+                .child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(label))
+                .child(div().w_full().min_h(px(32.)).px(px(9.)).py(px(5.)).flex().items_center().border_1().border_color(Theme::line_border()).rounded(px(6.)).child(entity));
+            let file_field = |id: &'static str, label: &'static str, entity: &Entity<TextField>| {
+                let target = entity.clone();
+                div().w_full().flex().items_end().gap(px(8.))
+                    .child(field(label, entity.clone()).flex_1().min_w_0())
+                    .child(crate::settings::button(id, tr("选择…", "Choose…")).mb(px(2.)).on_click(cx.listener(move |w, _, _, cx| {
+                        let target = target.clone();
+                        w.pick_settings_path(true, cx, move |_, path, cx| target.update(cx, |field, cx| {
+                            field.set_text(&path.to_string_lossy(), cx);
+                            cx.emit(TextFieldEvent::Changed);
+                        }));
+                    })))
+            };
+            section = section
+                .child(div().flex().gap(px(12.)).child(field(tr("作者名称", "Author name"), panel.name.clone())).child(field(tr("邮箱", "Email"), panel.email.clone())))
+                .child(field(tr("远端仓库（HTTPS / SSH）", "Remote repository (HTTPS / SSH)"), panel.remote.clone()))
+                .child(div().flex().gap(px(12.)).child(field(tr("用户名", "Username"), panel.username.clone())).child(field(tr("访问令牌（仅本次会话）", "Access token (this session only)"), panel.token.clone())))
+                .child(file_field("pick-ssh-key", tr("SSH 私钥路径（可选）", "SSH private key path (optional)"), &panel.ssh_key))
+                .child(field(tr("私钥密码（仅本次会话）", "Key passphrase (this session only)"), panel.ssh_passphrase.clone()))
+                .when(!enabled, |d| d.child(div().flex().child(ui::primary_button("git-enable", tr("启用 Git", "Enable Git"))
+                    .on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Enable, window, cx))))))
+                .children(panel.settings_errors.values().map(|error| div().text_size(px(12.)).text_color(Theme::danger()).child(error.clone())));
             let auto_pull = crate::settings::row(tr("自动拉取", "Automatic pull"),
                 Some(tr("应用运行时按间隔拉取远端变更。", "Pulls remote changes periodically while the app is running.").into()), control);
             let error = auto_error.map(|error| div().px(px(16.)).pb(px(10.)).text_size(px(12.)).text_color(Theme::danger())
                 .child(crate::localized_format!("自动拉取失败：{}", "Automatic pull failed: {}", crate::settings::diagnostic(&error))));
-            return crate::settings::group(None, vec![section.into_any_element(), div().child(auto_pull).children(error).into_any_element()]).into_any_element();
+            let lfs = fields()
+                .child(field(tr("LFS 地址（可选）", "LFS endpoint (optional)"), panel.lfs.clone()))
+                .child(file_field("pick-lfs-ca", tr("LFS CA 证书（可选）", "LFS CA certificate (optional)"), &panel.lfs_ca_info))
+                .child(div().text_size(px(theme::ui_font_small())).text_color(Theme::text_caption())
+                    .child(tr("用于验证服务器。使用公共证书时留空。", "Verifies the server. Leave blank for a publicly trusted certificate.")))
+                .child(file_field("pick-lfs-client", tr("LFS 客户端证书（可选）", "LFS client certificate (optional)"), &panel.lfs_client_cert))
+                .child(file_field("pick-lfs-client-key", tr("LFS 客户端私钥（可选）", "LFS client private key (optional)"), &panel.lfs_client_key))
+                .child(div().text_size(px(theme::ui_font_small())).text_color(Theme::text_caption())
+                    .child(tr("双向 TLS 需要 PEM 证书和配套的未加密 PEM 私钥。两个文件可以使用不同的名称和目录。", "Mutual TLS requires a PEM certificate and its unencrypted PEM key. File names and folders can differ.")));
+            return div().w_full().flex().flex_col().gap(px(24.))
+                .child(crate::settings::group(Some(tr("Git 仓库", "Git repository")), vec![section.into_any_element(), div().child(auto_pull).children(error).into_any_element()]))
+                .child(crate::settings::group(Some("Git LFS"), vec![lfs.into_any_element()])).into_any_element();
         } else {
             section = section.child(ui::secondary_button("git-settings", tr("配置 Git", "Configure Git")).on_click(cx.listener(|w, _, _, cx| { w.init_git_panel(cx); cx.notify(); })));
         }

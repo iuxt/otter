@@ -42,7 +42,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 
 `python3 tools/harness/git_sync.py` 打开临时文档库，验证本地 Git 和 LFS 规则自动初始化、Git 设置自动保存、提交和历史，核对 UUID 文件名、元数据、提交对象、令牌和只读预览。脚本离线运行，由应用处理 Git。
 
-`python3 tools/harness/git_ssh.py` 使用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、known_hosts 校验、LFS CA、上传确认及推送 / 克隆 / 拉取；需要 Python `paramiko`，系统 Git 仅作为测试服务端。
+`python3 tools/harness/git_ssh.py` 使用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、known_hosts 校验、LFS CA、双向 TLS、独立私钥路径、同名私钥回退和私钥不匹配、上传确认及推送 / 克隆 / 拉取；需要 Python `paramiko`，系统 Git 仅作为测试服务端。
 
 `python3 tools/harness/git_merge.py` 用系统 Git 在临时目录创建分叉的两个版本，验证应用内拉取、手动编辑、稍后处理、采用远程标题、双亲合并提交和远端保持不变。加上 `--draft` 验证有未提交修改时的冲突处理，确认拉取后分支指向远程版本，保留的本地修改仍未暂存。`--auto` 等待一分钟的定时器验证自动合并独立修改，`--auto --draft` 验证冲突提示和随后手动处理的流程。
 
@@ -79,7 +79,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 | `frame <名字> <命令>` | 执行命令后立即截取首帧，不等待事件循环重绘，用于检查瞬间闪烁 |
 | `mark <文字>` / `commit <文字>` | 输入法组合文字 / 提交 |
 | `clip html|text|image <文件>` / `clip clear` | 设置模拟剪贴板的内容（图片可追加多张，文字和 HTML 可并存），之后的 `key cmd-v` 粘贴它；`clear` 清空模拟内容 |
-| `pick <路径>[|<路径>…]` | 预先回答下一次打开 / 保存对话框，不弹出系统面板 |
+| `pick <路径>[|<路径>…]` | 预先回答下一次打开 / 保存对话框，不弹出系统面板。单独的 `pick` 在设置中模拟取消选择 |
 | `resize w h` | 调整窗口大小 |
 | `place x y` | 把窗口左上角放到主屏幕的 (x, y)，浮在其它窗口上（配合 `FDL_NOPARK` 拍桌面截图） |
 | `deskshot <名字> [边距]` | 连同窗口下面的内容截图，四周多留「边距」pt（默认 48）。窗口下面先用 `shared-mock/guides/backdrop.swift` 铺一张壁纸，见 `shared-mock/guides/shots.sh` |

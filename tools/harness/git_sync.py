@@ -28,7 +28,7 @@ body = "<title>Git regression</title>\n<p>Keep this body.</p>\n"
     "appearance": "light", "english": True, "quick_hotkey": False,
 }))
 script = work / "steps.txt"
-script.write_text("""resize 1200 900
+script.write_text("""resize 1200 1010
 wait 1700
 move 1150 950
 key cmd-,
@@ -38,32 +38,53 @@ wait 300
 shot library-settings
 click 120 223
 wait 300
-click 880 190
+click 880 216
 key cmd-a
 type ui@example.invalid
-click 880 396
+click 880 353
 type ui-secret-token
-click 600 259
+click 600 285
 type ssh://git@example.invalid:2222/notes.git
-click 600 328
+click 600 686
 type https://lfs.example.invalid/notes.git/info/lfs
-click 600 464
-type /tmp/quiet-ui-test-key
-click 600 533
+click 600 422
+type old-key
+pick /tmp/quiet-ui-test-key
+click 1010 422
+wait 150
+click 600 490
 type ui-secret-passphrase
-click 600 601
-type /tmp/quiet-ui-test-ca.crt
+pick /tmp/quiet-ui-test-ca.crt
+click 1010 755
+wait 150
+pick /tmp/quiet-ui-client 证书.crt
+click 1010 854
+wait 150
+pick
+click 1010 854
+wait 150
+click 600 923
+type old-private-key
+pick /tmp/other folder/device.pem
+click 1010 923
+wait 150
+pick
+click 1010 923
+wait 350
+move 1150 880
 shot masked-token
-click 1010 661
+click 1010 549
 wait 200
-click 960 733
+click 960 621
 wait 350
 shot configured
-click 560 190
+click 560 216
 key cmd-a
 mark Git UI
 commit Git UI Tester
 click 142 24
+wait 300
+resize 1200 900
 wait 300
 click 110 98
 wait 1500
@@ -119,6 +140,8 @@ assert saved["name"] == "Git UI Tester" and saved["email"] == "ui@example.invali
 assert saved["remote"] == "ssh://git@example.invalid:2222/notes.git", saved
 assert saved["lfs_url"] == "https://lfs.example.invalid/notes.git/info/lfs", saved
 assert saved["ssh_key"] == "/tmp/quiet-ui-test-key" and saved["lfs_ca_info"] == "/tmp/quiet-ui-test-ca.crt", saved
+assert saved["lfs_client_cert"] == "/tmp/quiet-ui-client 证书.crt" and "quiet-ui-client" not in config
+assert saved["lfs_client_key"] == "/tmp/other folder/device.pem" and "device.pem" not in config
 assert saved["auto_pull_minutes"] == 1, saved
 assert "ssh://git@example.invalid:2222/notes.git" in config
 assert "/tmp/quiet-ui-test-key" in config and "/tmp/quiet-ui-test-ca.crt" in config
@@ -127,4 +150,4 @@ contents = zlib.decompress((repo / "objects" / commit[:2] / commit[2:]).read_byt
 assert b"First UI commit" in contents and b"Git UI Tester <ui@example.invalid>" in contents
 for name in ("library-settings", "masked-token", "configured", "committed", "settings-after-commit", "article-menu", "git-history", "returned"):
     assert (run / f"{name}.png").is_file(), name
-print(f"Git UI: author, commit, SSH key/CA settings, secret privacy and readonly history verified; screenshots: {run}")
+print(f"Git UI: author, commit, SSH key and LFS certificate/key pickers, secret privacy and readonly history verified; screenshots: {run}")

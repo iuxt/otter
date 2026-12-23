@@ -19,7 +19,7 @@ Git 由 `git2` 和编入应用的 libgit2 实现；图片和附件由应用实�
 
 发现冲突时，本地文档和暂存区保持原样，当前窗口会提示一次，侧栏「Git 变更」显示橙点。点击「Git 变更」进入「远程」，再点击「拉取全部更新」处理冲突。若提示检查暂存内容，请先到「本地」查看。双方都有新提交、需要创建合并提交时，也会显示橙点，等待手动确认。其他拉取错误会在 Git 设置中显示。自动拉取使用填写的会话凭据。重启后可通过环境变量提供凭据，或重新填写。
 
-每个文档库的 `.quiet/git.json` 保存 Quiet.md 使用的 Git 作者、远端、LFS 地址、SSH 私钥路径、LFS CA 路径和自动拉取间隔。首次打开旧文档库时，应用从已有 Git 配置导入作者和远端等设置。设置保存时会同时更新 `.git/config` 中供系统 Git 和 Git LFS 使用的配置项。应用内的设置和同步操作以 `.quiet/git.json` 为准，当前分支仍从 Git 的 `HEAD` 读取。
+每个文档库的 `.quiet/git.json` 保存 Quiet.md 使用的 Git 作者、远端、LFS 地址、SSH 私钥路径、LFS CA、客户端证书和客户端私钥路径、自动拉取间隔。首次打开旧文档库时，应用从已有 Git 配置导入作者和远端等设置。设置保存时会同时更新 `.git/config` 中供系统 Git 和 Git LFS 使用的配置项。应用内的设置和同步操作以 `.quiet/git.json` 为准，当前分支仍从 Git 的 `HEAD` 读取。
 
 远端支持 HTTPS、SSH（`ssh://git@host:2222/team/notes.git` 或 `git@host:team/notes.git`）和独立本地仓库路径（也支持 `file://`）；回环地址的 HTTP 可用于本地服务。凭据由应用管理，提交始终由用户发起。可选 LFS 地址用于服务商单独部署的 LFS 端点。没有上传动作的 LFS 对象表示服务器已持有；提供 verify 动作时，上传后执行确认。
 
@@ -43,7 +43,7 @@ Git 由 `git2` 和编入应用的 libgit2 实现；图片和附件由应用实�
 4. 点击「确认并继续」。选择和手动编辑只保留在当前窗口，点击「稍后处理」可先离开，再回到「远程」继续。关闭窗口或取消合并会放弃这些选择，原提交不受影响。
 5. 在「确认合并」中可返回修改任意选择。点击「合并并提交」时再次检查远端、本地分支、工作区、文档层级和资源，成功后才更新本地文档和分支。若版本已变，请取消合并并重新拉取。新提交保留本地和远程两条历史，需另行点击「推送」才会更新远端。
 
-## SSH 私钥与 LFS CA
+## SSH 私钥与 Git LFS 证书
 
 设置中的「SSH 私钥路径」可填写自定义私钥（支持 `~/`），保存时也写入本机仓库的 `quiet.sshKey`。也可通过 `QUIET_MD_GIT_SSH_KEY` 提供路径，两处都为空时使用 SSH agent。加密私钥的密码在「私钥密码」中填写，或通过 `QUIET_MD_GIT_SSH_PASSPHRASE` 提供；密码与访问令牌一样只在内存中保留。SSH URL 中的用户名优先，未指定时使用 `git`。
 
@@ -51,7 +51,17 @@ Git 与 LFS 的 SSH 连接都会核对 `~/.ssh/known_hosts`，不自动接受未
 
 SSH 仓库的 LFS 默认通过 SSH 执行远端 `git-lfs-authenticate <仓库路径> upload|download`，再使用服务器返回的 HTTPS 地址与临时认证头进行 Batch 请求；SSH 端口不会当成 HTTPS 端口。服务器明确表示命令不存在时，回退到推导的 HTTPS LFS 地址，可填写访问令牌。设置显式 LFS 地址时，使用该地址与访问令牌认证。
 
-LFS 的自签证书使用 PEM CA 文件，保持证书链与主机名校验。设置中的「LFS CA 证书」用于 LFS 地址的主机和 HTTPS 端口。保存时，应用在 `.git/config` 中同时写入带尾部 `/` 和不带尾部 `/` 的 HTTP 小节。如果 Batch、上传、下载或 verify 地址使用其他主机或端口，应用仍会按该请求地址匹配 Git 配置中的 `http.sslCAInfo` / `http.<URL>.sslCAInfo`。
+「设置 → Git」分为「Git 仓库」和「Git LFS」两组。前者配置远端、Git 认证和自动拉取，后者配置 LFS 地址及两种用途不同的证书。SSH 私钥、LFS CA 证书、LFS 客户端证书和客户端私钥都可以手动填写路径，或点击「选择…」从系统对话框选取文件。选中后自动保存，取消时保留原值。
+
+**LFS CA 证书**用于验证服务器。LFS 服务使用公共 CA 签发的证书时留空。使用私有 CA 时，填写对应的 PEM 文件路径。填写后，应用只用文件中的 CA 校验该服务的证书链，仍会校验主机名。看到 `UnknownIssuer` 时，请核对当前网络下 LFS 服务实际返回的证书链与所填 CA 是否匹配。保存时，应用按配置或推导出的 LFS 地址，在 `.git/config` 中同时写入带尾部 `/` 和不带尾部 `/` 的 HTTP 小节。
+
+如果 SSH 认证返回了不同的 HTTPS 主机或端口，本次 Batch 请求和同源的上传、下载、verify 请求也会使用填写的 CA。应用不会把 SSH 返回的临时地址写入配置。其他主机或端口的请求仍按各自的 URL 匹配 Git 配置中的 `http.sslCAInfo` / `http.<URL>.sslCAInfo`。
+
+**LFS 客户端证书**用于向服务器证明客户端身份。服务要求双向 TLS（mTLS）时，在此填写 PEM 格式的客户端证书路径，例如 `~/certs/client.crt`。如果服务器使用公共证书，LFS CA 一栏留空。
+
+**LFS 客户端私钥**填写与客户端证书配套的未加密 PEM 私钥路径，例如 `~/keys/device.pem`。私钥与证书可以放在不同目录，文件名也可以不同。留空时，应用会在证书目录下查找同名的 `.key` 文件，例如 `~/certs/client.key`。指定的私钥无法读取或与证书不匹配时，应用会报错。
+
+客户端证书和私钥的路径仅保存在本机的 `.quiet/git.json` 中。应用只在配置或推导出的 LFS 主机上使用客户端证书，SSH 可指定该主机的 HTTPS 端口。上传、下载和 verify 请求的主机或端口与 Batch 地址不同时，不发送客户端证书。
 
 例如下面的本机配置可使用 SSH 2222 端口同步 Git，并让 LFS 信任该服务的 CA：
 
@@ -140,6 +150,6 @@ Git 版本化 `Images/`、`Files/` 和 `Drawings/` 中的资源；外链、任�
 
 ## 实现与验证
 
-文档引擎的 `manifest.rs`、`virtual_store.rs`、`git.rs`、`git/lfs.rs`、`git_store.rs` 不依赖 GPUI；应用层 `src/git.rs` 负责配置和后台任务，`history.rs` 复用原有历史抽屉。临时目录测试覆盖旧格式拒绝 / 重开 / 链接 / 回收站、提交历史、LFS 指针与校验、HTTP batch 上传下载确认、推送克隆拉取、分叉合并、过期选择拦截以及写入失败回滚，不使用真实文档库。`python3 tools/harness/git_ssh.py`（需要 Python `paramiko`）另用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、主机密钥拒绝、LFS CA、上传确认及推送 / 克隆 / 拉取。
+文档引擎的 `manifest.rs`、`virtual_store.rs`、`git.rs`、`git/lfs.rs`、`git_store.rs` 不依赖 GPUI；应用层 `src/git.rs` 负责配置和后台任务，`history.rs` 复用原有历史抽屉。临时目录测试覆盖旧格式拒绝 / 重开 / 链接 / 回收站、提交历史、LFS 指针与校验、HTTP batch 上传下载确认、推送克隆拉取、分叉合并、过期选择拦截以及写入失败回滚，不使用真实文档库。`python3 tools/harness/git_ssh.py`（需要 Python `paramiko`）另用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、主机密钥拒绝、LFS CA、双向 TLS、客户端证书与私钥不匹配、上传确认及推送 / 克隆 / 拉取。
 
 协议参考：[git2 文档](https://docs.rs/git2/0.21.0/git2/)、[Git LFS Batch API](https://github.com/git-lfs/git-lfs/blob/main/docs/api/batch.md)、[Basic Transfer API](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md)。

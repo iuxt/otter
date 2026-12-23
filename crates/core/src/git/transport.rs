@@ -143,20 +143,53 @@ fn ca_match(scope: &str, target: &url::Url) -> Option<(usize, usize, usize)> {
     Some((host.len() - host.matches('*').count(), path.len(), usize::from(!scope.username().is_empty())))
 }
 
-fn request_ca(config: &Config, git: &git2::Config, target: &str) -> Result<Option<PathBuf>> {
+fn request_ca(config: &Config, git: &git2::Config, batch: &url::Origin, target: &str) -> Result<Option<PathBuf>> {
     let origin = url::Url::parse(target)?.origin();
-    if lfs_origin(config).is_ok_and(|configured| configured == origin) {
-        return Ok((!config.lfs_ca_info.is_empty()).then(|| expand_home(&config.lfs_ca_info)));
+    let ca = (!config.lfs_ca_info.is_empty()).then_some(&config.lfs_ca_info);
+    // git-lfs-authenticate can supply a different HTTPS host or port for this transfer.
+    if (ca.is_some() && *batch == origin) || lfs_origin(config).is_ok_and(|configured| configured == origin) {
+        return Ok(ca.map(|path| expand_home(path)));
     }
     ca_info(git, target)
 }
 
-pub(super) fn http_agent(config: &Config, git: &git2::Config, target: &str) -> Result<ureq::Agent> {
+fn client_cert(config: &Config, batch: &url::Origin, target: &str) -> Result<Option<ureq::tls::ClientCert>> {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use ureq::tls::{ClientCert, PemItem, PrivateKey};
+    if config.lfs_client_cert.is_empty() {
+        ensure!(config.lfs_client_key.is_empty(), "已设置 LFS 客户端私钥，请同时设置 LFS 客户端证书");
+        return Ok(None)
+    }
+    let url = url::Url::parse(target)?;
+    // SSH can discover the HTTPS port. Never present the identity to a different host or a separate object store.
+    if url.origin() != *batch { return Ok(None) }
+    ensure!(url.scheme() == "https" && url.host() == url::Url::parse(&lfs_endpoint(config)?)?.host(),
+        "LFS 客户端证书只能用于配置的 HTTPS 主机");
+    let path = expand_home(&config.lfs_client_cert);
+    let pem = crate::store::read_bounded(&path, 4 << 20).with_context(|| format!("无法读取 LFS 客户端证书：{}", path.display()))?;
+    let mut chain = vec![];
+    for item in ureq::tls::parse_pem(&pem) {
+        if let PemItem::Certificate(cert) = item.context("无效的 LFS 客户端证书")? { chain.push(cert); }
+    }
+    ensure!(!chain.is_empty(), "LFS 客户端证书文件中没有 PEM 证书");
+    let path = if config.lfs_client_key.is_empty() { path.with_extension("key") } else { expand_home(&config.lfs_client_key) };
+    let pem = crate::store::read_bounded(&path, 1 << 20).with_context(|| format!("无法读取 LFS 客户端私钥：{}", path.display()))?;
+    let key = PrivateKey::from_pem(&pem).context("LFS 客户端私钥需要未加密的 PEM 文件")?;
+    // ureq expects a valid pair and panics during the handshake if they don't match.
+    let der = PrivateKeyDer::try_from(key.der()).map_err(anyhow::Error::msg)?;
+    let certs = chain.iter().map(|c| CertificateDer::from(c.der().to_vec())).collect();
+    rustls::sign::CertifiedKey::from_der(certs, der.clone_key(), &rustls::crypto::aws_lc_rs::default_provider())
+        .context("请检查 LFS 客户端证书和私钥是否有效且匹配")?;
+    Ok(Some(ClientCert::new_with_certs(&chain, key)))
+}
+
+pub(super) fn http_agent(config: &Config, git: &git2::Config, batch: &url::Origin, target: &str) -> Result<ureq::Agent> {
     super::http_url(target)?;
     // ureq's default ring provider cannot verify ECDSA-SHA512 certificate signatures.
     let mut tls = ureq::tls::TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(rustls::crypto::aws_lc_rs::default_provider().into());
-    if let Some(path) = request_ca(config, git, target)? {
+        .unversioned_rustls_crypto_provider(rustls::crypto::aws_lc_rs::default_provider().into())
+        .client_cert(client_cert(config, batch, target)?);
+    if let Some(path) = request_ca(config, git, batch, target)? {
         let pem = crate::store::read_bounded(&path, 4 << 20).with_context(|| format!("无法读取 LFS CA 证书：{}", path.display()))?;
         let mut certificates = vec![];
         for item in ureq::tls::parse_pem(&pem) {
@@ -193,6 +226,33 @@ mod tests {
     }
 
     #[test]
+    fn ssh_discovered_ca_is_scoped_to_the_batch_origin() {
+        let git = git2::Config::new().unwrap();
+        let config = Config { remote: "git@git.example.invalid:team/notes.git".into(), lfs_ca_info: "app.crt".into(), ..Config::default() };
+        let target = "https://lfs.example.invalid:8443/notes.git/info/lfs/objects/batch";
+        let batch = url::Url::parse(target).unwrap().origin();
+        let ca = |url| request_ca(&config, &git, &batch, url).unwrap();
+        assert_eq!(ca(target), Some(PathBuf::from("app.crt")));
+        assert_eq!(ca("https://lfs.example.invalid:8443/verify"), Some(PathBuf::from("app.crt")));
+        assert!(ca("https://lfs.example.invalid/object").is_none());
+        assert!(ca("https://storage.example.invalid:8443/object").is_none());
+    }
+
+    #[test]
+    fn lfs_client_identity_never_follows_cross_origin_actions() {
+        let config = Config { remote: "git@git.example.invalid:team/notes.git".into(), lfs_client_cert: "missing.crt".into(), ..Config::default() };
+        let batch = lfs_origin(&config).unwrap();
+        for url in ["https://storage.example.invalid/object", "https://git.example.invalid:8443/object"] {
+            assert!(client_cert(&config, &batch, url).unwrap().is_none());
+        }
+        for target in ["https://storage.example.invalid/objects/batch", "http://localhost/objects/batch"] {
+            let origin = url::Url::parse(target).unwrap().origin();
+            assert!(client_cert(&config, &origin, target).err().unwrap().to_string().contains("HTTPS"));
+        }
+        assert!(client_cert(&config, &batch, "https://git.example.invalid/verify").is_err());
+    }
+
+    #[test]
     fn ca_configuration_matches_each_url_and_uses_most_specific_scope() {
         let root = std::env::temp_dir().join(format!("quiet-ca-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap(); let path = root.join("config"); std::fs::write(&path, "").unwrap();
@@ -208,17 +268,18 @@ mod tests {
         }
         let target = "https://git.example.invalid/team/repo/info/lfs";
         let mut saved = Config { lfs_url: target.into(), lfs_ca_info: "app.crt".into(), ..Config::default() };
-        assert_eq!(request_ca(&saved, &config, target).unwrap(), Some(PathBuf::from("app.crt")));
-        assert_eq!(request_ca(&saved, &config, "https://git.example.invalid:8443/object").unwrap(), Some(PathBuf::from("port.crt")));
+        let batch = lfs_origin(&saved).unwrap();
+        assert_eq!(request_ca(&saved, &config, &batch, target).unwrap(), Some(PathBuf::from("app.crt")));
+        assert_eq!(request_ca(&saved, &config, &batch, "https://git.example.invalid:8443/object").unwrap(), Some(PathBuf::from("port.crt")));
         saved.lfs_ca_info.clear();
-        assert!(request_ca(&saved, &config, target).unwrap().is_none());
+        assert!(request_ca(&saved, &config, &batch, target).unwrap().is_none());
         config.remove("http.sslCAInfo").unwrap();
         assert!(ca_info(&config, "https://storage.example.invalid/object").unwrap().is_none());
         let missing = root.join("missing.crt"); config.set_str("http.sslCAInfo", missing.to_str().unwrap()).unwrap();
-        assert!(http_agent(&Config::default(), &config, "https://git.example.invalid/team/object").is_err());
+        assert!(http_agent(&Config::default(), &config, &batch, "https://git.example.invalid/team/object").is_err());
         std::fs::write(root.join("invalid.crt"), "not a PEM certificate").unwrap();
         config.set_str("http.https://git.example.invalid/team.sslCAInfo", root.join("invalid.crt").to_str().unwrap()).unwrap();
-        assert!(http_agent(&Config::default(), &config, "https://git.example.invalid/team/object").is_err());
+        assert!(http_agent(&Config::default(), &config, &batch, "https://git.example.invalid/team/object").is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -957,18 +957,26 @@ impl Workspace {
             .into_any_element()
     }
 
+    pub(crate) fn pick_settings_path(&mut self, files: bool, cx: &mut Context<Self>,
+        apply: impl FnOnce(&mut Self, PathBuf, &mut Context<Self>) + 'static) {
+        let picked = crate::devtools::take_pick();
+        let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files, directories: !files, multiple: false, prompt: Some(tr("选择", "Choose").into()), extensions: None }));
+        cx.spawn(async move |this, cx| {
+            let paths = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
+            let Some(path) = paths.and_then(|p| p.into_iter().next()) else { return };
+            let _ = this.update(cx, |w, cx| apply(w, path, cx));
+        }).detach();
+    }
+
     /// 更改…: a folder picked as the next library; `library_in` decides
     /// whether it is used as it is or gets a Quiet.md folder inside.
     fn pick_library(&mut self, cx: &mut Context<Self>) {
-        let picked = crate::devtools::take_pick();
-        let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("选择", "Choose").into()), extensions: None }));
-        cx.spawn(async move |this, cx| {
-            let paths = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
-            let Some(dir) = paths.and_then(|p| p.into_iter().next()) else { return };
+        self.pick_settings_path(false, cx, |w, dir, cx| {
             let root = crate::onboarding::library_in(dir);
             if root == crate::store::Store::root_dir() { return }
-            let _ = this.update(cx, |w, cx| { w.confirm = Some(crate::app::Confirm::SwitchLibrary(root)); cx.notify(); });
-        }).detach();
+            w.confirm = Some(crate::app::Confirm::SwitchLibrary(root));
+            cx.notify();
+        });
     }
 
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1487,6 +1495,14 @@ fn diagnostic_for(message: &str, english: bool) -> String {
     if !english { return message.to_string(); }
     const TEMPLATES: &[(&str, &str)] = &[
         ("无法初始化文档库 Git：{}", "Could not initialize Git for the library: {}"),
+        ("LFS 客户端证书只能用于配置的 HTTPS 主机", "The LFS client certificate can only be used with the configured HTTPS host."),
+        ("已设置 LFS 客户端私钥，请同时设置 LFS 客户端证书", "Set the LFS client certificate to go with the configured private key."),
+        ("无法读取 LFS 客户端证书：{}: {}", "Cannot read the LFS client certificate at {}: {}"),
+        ("无法读取 LFS 客户端私钥：{}: {}", "Cannot read the LFS client key at {}: {}"),
+        ("无效的 LFS 客户端证书: {}", "Invalid LFS client certificate: {}"),
+        ("LFS 客户端证书文件中没有 PEM 证书", "No PEM certificate found in the LFS client certificate file."),
+        ("LFS 客户端私钥需要未加密的 PEM 文件: {}", "The LFS client key must be an unencrypted PEM file: {}"),
+        ("请检查 LFS 客户端证书和私钥是否有效且匹配: {}", "Check that the LFS client certificate and private key are valid and match: {}"),
         ("缺少文档库清单 quiet.json", "The library is missing its quiet.json manifest."),
         ("不支持的文档库清单版本（当前为 {}，需要 {}）", "Unsupported library manifest version (found {}, expected {})."),
         ("quiet.json 清单无效", "The quiet.json manifest is invalid."),

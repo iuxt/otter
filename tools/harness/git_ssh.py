@@ -43,10 +43,25 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     (work / "ca.pem").write_bytes(ca.public_bytes(serialization.Encoding.PEM))
     (work / "server.pem").write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
     (work / "server.key").write_bytes(server_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    client_tls_key = ec.generate_private_key(ec.SECP256R1())
+    client = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Quiet client")]))
+              .issuer_name(ca_name).public_key(client_tls_key.public_key()).serial_number(x509.random_serial_number())
+              .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+              .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]), False).sign(ca_key, hashes.SHA512()))
+    (work / "client.crt").write_bytes(client.public_bytes(serialization.Encoding.PEM))
+    (work / "client.key").write_bytes(client_tls_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     objects = {}
     operations = []
 
     class Handler(BaseHTTPRequestHandler):
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            if self.path != "/tls-check" and self.connection.getpeercert(binary_form=True) != client.public_bytes(serialization.Encoding.DER):
+                self.send_error(403)
+                return False
+            return True
+
         def log_message(self, *_):
             pass
 
@@ -96,6 +111,8 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(work / "server.pem", work / "server.key")
+    context.load_verify_locations(work / "ca.pem")
+    context.verify_mode = ssl.CERT_OPTIONAL
     http.socket = context.wrap_socket(http.socket, server_side=True)
     endpoint = f"https://localhost:{http.server_port}/notes.git/info/lfs"
     threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -104,7 +121,8 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     listener.listen()
     ssh_port = listener.getsockname()[1]
     (work / "known_hosts").write_text(f"[localhost]:{ssh_port} {host_key.get_name()} {host_key.get_base64()}\n")
-    (work / ".gitconfig").write_text(f'[http "https://localhost:{http.server_port}"]\n sslCAInfo = {work / "ca.pem"}\n')
+    # Only Quiet.md knows the CA. SSH discovers the actual HTTPS port at transfer time.
+    (work / ".gitconfig").write_text("")
 
     class Server(paramiko.ServerInterface):
         def __init__(self):
@@ -188,7 +206,7 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
         subprocess.run(["cargo", "test", "--release", "--locked", "-p", "fdl_core", "ssh_push_clone_pull_with_self_signed_lfs", "--", "--ignored", "--nocapture"],
                        cwd=repo, env=env, check=True, timeout=180)
         assert "upload" in operations and "download" in operations and "verify" in operations, operations
-        print("SSH clone/push/pull/sync and LFS upload/verify/download with ECDSA-SHA512 TLS passed")
+        print("SSH clone/push/pull/sync and LFS upload/verify/download with mutual TLS passed")
     finally:
         listener.close()
         http.shutdown()
