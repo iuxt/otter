@@ -24,6 +24,16 @@ enum XmlRows<T> {
 
 struct DiffRows {
     rows: Rc<Vec<DiffRow>>, state: ListState, counts: (usize, usize), number_width: Pixels, eqnos: Rc<EquationNumbers>,
+    horizontal: Rc<LineScroll>,
+}
+
+#[derive(Default)]
+struct LineScroll {
+    width: Cell<Pixels>, handle: ScrollHandle, bar: Rc<crate::editor::Scrollbar>,
+}
+
+fn horizontal_bar(handle: &ScrollHandle, bar: &Rc<crate::editor::Scrollbar>) -> impl IntoElement {
+    crate::editor::table_scrollbar(handle.clone(), bar.clone()).absolute().left_0().right_0().bottom_0().h(px(12.))
 }
 
 struct DiffRow { kind: Kind, number: usize, content: DiffContent }
@@ -81,13 +91,21 @@ impl DiffRows {
         let extra_digits = max_number.max(1).ilog10().saturating_sub(3);
         let number_width = px(42. + 8. * extra_digits as f32);
         let state = ListState::new(rows.len(), ListAlignment::Top, px(100.));
-        Self { rows: Rc::new(rows), state, counts, number_width, eqnos: Rc::new(eqnos) }
+        Self { rows: Rc::new(rows), state, counts, number_width, eqnos: Rc::new(eqnos), horizontal: Default::default() }
     }
 
     fn render(&self) -> impl IntoElement {
         let rows = self.rows.clone(); let eqnos = self.eqnos.clone();
         let number_width = self.number_width;
-        scrolling_list(&self.state, list(self.state.clone(), move |i, _, _| rows[i].render(number_width, &eqnos)).size_full().pb(px(20.)))
+        let scroll = self.horizontal.clone();
+        let items = list(self.state.clone(), move |i, _, _| rows[i].render(number_width, &eqnos, &scroll)).h_full().pb(px(20.));
+        if self.rows.first().is_none_or(|row| matches!(row.content, DiffContent::Block(_))) {
+            return scrolling_list(&self.state, items.w_full())
+        }
+        let scroll = &self.horizontal;
+        let lines = div().id("git-diff-lines").size_full().overflow_x_scroll().track_scroll(&scroll.handle)
+            .child(items.min_w_full().w(scroll.width.get()));
+        scrolling_list(&self.state, lines).relative().child(horizontal_bar(&scroll.handle, &scroll.bar))
     }
 }
 
@@ -95,35 +113,58 @@ fn scrolling_list(state: &ListState, content: impl IntoElement) -> Div {
     let state = state.clone();
     // Refreshes can reset all measured heights while retaining a deep scroll
     // position. Capture the offset after layout and before GPUI handles the wheel.
-    let offset = Rc::new(Cell::new(px(0.)));
+    let offset = Rc::new(Cell::new((px(0.), ListOffset::default())));
     let (measured, scroll) = (offset.clone(), state.clone());
     div().flex_1().min_h_0().child(content)
-        .on_children_prepainted(move |_, _, _| measured.set(scroll.estimated_scroll_metrics().0))
+        .on_children_prepainted(move |_, _, _| measured.set((scroll.estimated_scroll_metrics().0, scroll.logical_scroll_top())))
         .on_scroll_wheel(move |event, window, cx| {
-            // Unmeasured rows have no exact height yet; large swipes and
-            // returning to the top after a resize still need to reach them.
-            let y = (offset.get() - event.delta.pixel_delta(px(20.)).y).max(px(0.));
-            offset.set(y); state.scroll_to_estimated_offset(y);
+            let delta = event.delta.pixel_delta(px(20.));
+            let (y, top) = offset.get();
+            // GPUI's list has already applied the vertical component of the swipe.
+            // Keep the exact top row while the horizontal scroller handles it.
+            if delta.x.abs() > delta.y.abs() {
+                state.scroll_to(top);
+            } else {
+                // Unmeasured rows have no exact height yet; large swipes and
+                // returning to the top after a resize still need to reach them.
+                let y = (y - delta.y).max(px(0.));
+                state.scroll_to_estimated_offset(y);
+                offset.set((y, state.logical_scroll_top()));
+            }
             cx.stop_propagation(); window.refresh();
         })
 }
 
 impl DiffRow {
-    fn render(&self, number_width: Pixels, eqnos: &EquationNumbers) -> AnyElement {
+    fn render(&self, number_width: Pixels, eqnos: &EquationNumbers, scroll: &Rc<LineScroll>) -> AnyElement {
         let (mark, bg, fg) = match self.kind {
             Kind::Added => ("+", Theme::diff_added_bg(), Theme::diff_added()),
             Kind::Removed => ("−", Theme::diff_removed_bg(), Theme::danger()),
             Kind::Same => ("", transparent_black(), Theme::text()),
         };
+        let gutter = div().flex_none().flex().text_size(px(12.)).line_height(px(25.)).font_family(theme::MONO_FONT)
+            .child(number(self.number, number_width)).child(div().w(px(22.)).text_color(fg).child(mark));
+        let row = div().w_full().flex().items_start().bg(bg);
         match &self.content {
-            DiffContent::Block(block) => div().w_full().flex().items_start().py(px(8.)).bg(bg)
-                .child(div().flex_none().flex().text_size(px(12.)).line_height(px(25.)).font_family(theme::MONO_FONT)
-                    .child(number(self.number, number_width)).child(div().w(px(22.)).text_color(fg).child(mark)))
+            DiffContent::Block(block) => row.py(px(8.)).child(gutter)
                 .child(div().flex_1().min_w_0().pr(px(18.)).overflow_hidden().child(block::formatted_block(block, eqnos))).into_any_element(),
-            DiffContent::Text(text) => div().w_full().flex().items_start().min_h(px(25.)).bg(bg).text_size(px(12.)).line_height(px(25.)).font_family(theme::MONO_FONT)
-                .child(number(self.number, number_width))
-                .child(div().w(px(22.)).flex_none().text_color(fg).child(mark))
-                .child(div().flex_1().min_w_0().pr(px(18.)).whitespace_normal().text_color(Theme::text()).child(text.clone())).into_any_element(),
+            DiffContent::Text(text) => {
+                let scroll = scroll.clone();
+                let x = scroll.handle.offset().x;
+                // Keep the gutter fixed. Grow the shared scroll range as the virtual
+                // list measures lines, without shaping the entire file up front.
+                row.min_h(px(25.)).text_size(px(12.)).line_height(px(25.)).font_family(theme::MONO_FONT)
+                    .child(gutter.relative().left(-x))
+                    .child(div().relative().left(-x).flex_1().min_w_0().overflow_hidden().flex()
+                        .child(div().relative().left(x).flex_none().pr(px(18.)).whitespace_nowrap().text_color(Theme::text()).child(text.clone()))
+                        .on_children_prepainted(move |bounds, window, _| {
+                            let width = number_width + px(22.) + bounds[0].size.width;
+                            if width > scroll.width.get() {
+                                scroll.width.set(width);
+                                window.on_next_frame(|window, _| window.refresh());
+                            }
+                        })).into_any_element()
+            }
         }
     }
 }

@@ -20,6 +20,19 @@ const CODE_HEADER: f32 = 36.;
 const CODE_GUTTER: f32 = 40.;
 const CODE_GAP: f32 = 16.;
 
+#[derive(IntoElement)]
+struct WideBlock { id: crate::model::BlockId, body: Div }
+
+impl RenderOnce for WideBlock {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state(("diff-scroll", self.id.0), cx, |_, _| (ScrollHandle::new(), Default::default()));
+        let (handle, bar) = state.read(cx);
+        div().relative().w_full()
+            .child(div().id(("diff-block", self.id.0)).w_full().flex().overflow_x_scroll().track_scroll(handle).child(self.body.flex_none()))
+            .child(super::horizontal_bar(handle, bar))
+    }
+}
+
 fn typography(kind: &BlockKind) -> crate::editor_theme::BlockMetrics {
     match kind {
         BlockKind::Heading { level, .. } => crate::editor_theme::heading_metrics(*level),
@@ -149,10 +162,12 @@ fn render_block(b: &crate::model::Block, inherited: Hsla, quote: bool, list: (bo
                 }).collect::<Vec<_>>();
                 body = body.child(div().flex().items_start()
                     .child(div().w(px(CODE_GUTTER)).mr(px(CODE_GAP)).flex_none().text_right().text_color(Theme::text_caption()).child((i + 1).to_string()))
-                    .child(div().min_w_0().flex_1().when(!*wrap, |d| d.whitespace_nowrap()).child(if line.is_empty() { StyledText::new(" ") } else { StyledText::new(line.to_string()).with_runs(runs) })));
+                    .child(div().map(|d| if *wrap { d.min_w_0().flex_1() } else { d.flex_none().whitespace_nowrap() })
+                        .child(if line.is_empty() { StyledText::new(" ") } else { StyledText::new(line.to_string()).with_runs(runs) })));
                 off = end + 1;
             }
-            return node.child(div().id(("diff-code", b.id.0)).w_full().overflow_x_scroll().child(body)).into_any_element();
+            if *wrap { return node.child(body).into_any_element() }
+            return node.child(WideBlock { id: b.id, body }).into_any_element();
         }
         BlockKind::Table(table) => {
             let widths = &table.col_widths;
@@ -170,7 +185,7 @@ fn render_block(b: &crate::model::Block, inherited: Hsla, quote: bool, list: (bo
                 }
                 table_el = table_el.child(col);
             }
-            return node.child(div().id(("diff-table", b.id.0)).w_full().overflow_x_scroll().child(table_el)).into_any_element();
+            return node.child(WideBlock { id: b.id, body: table_el }).into_any_element();
         }
         BlockKind::File(f) => return node.p(px(12.)).rounded(px(RADIUS)).border_1().border_color(Theme::line_border()).bg(Theme::code_bg()).flex_row().items_center().gap(px(12.))
             .child(icon("file-text", 30., Theme::icon())).child(div().flex_1().min_w_0().text_size(px(15.)).font_weight(FontWeight::MEDIUM).child(f.name.clone())).into_any_element(),

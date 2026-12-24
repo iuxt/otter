@@ -24,6 +24,7 @@ mod overlays;
 mod numbering;
 mod reading;
 mod scrollbar;
+pub(crate) use scrollbar::{Scrollbar, table_scrollbar};
 pub mod reminder;
 mod render;
 pub(crate) use render::equation_numbers;

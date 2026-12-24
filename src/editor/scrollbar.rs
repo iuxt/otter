@@ -121,7 +121,7 @@ impl Editor {
 
 /// A wide table's scrollbar: the page thumb turned sideways, along the top
 /// of its box (`HIT_W` tall), for the scroller that `handle` tracks.
-pub(super) fn table_scrollbar(handle: ScrollHandle, sb: std::rc::Rc<Scrollbar>) -> Canvas<Option<(Pixels, Pixels, Hitbox)>> {
+pub(crate) fn table_scrollbar(handle: ScrollHandle, sb: std::rc::Rc<Scrollbar>) -> Canvas<Option<(Pixels, Pixels, Hitbox)>> {
     let sb2 = sb.clone();
     let list = handle.clone();
     canvas(
