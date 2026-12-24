@@ -1107,7 +1107,7 @@ impl Platform for MacPlatform {
         let state = self.0.lock();
         let pasteboard = state.pasteboard;
 
-        // quiet.md: screenshot tools can supply both an image and a text
+        // Otter: screenshot tools can supply both an image and a text
         // fallback. Keep both so the receiving view can choose the format.
         let mut entries = Vec::new();
         unsafe {
@@ -1705,7 +1705,7 @@ mod tests {
         );
     }
 
-    // quiet.md: use a private pasteboard, never the user's clipboard.
+    // Otter: use a private pasteboard, never the user's clipboard.
     #[test]
     fn test_clipboard_image_with_text_fallback() {
         let platform = build_platform();

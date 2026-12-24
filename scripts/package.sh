@@ -1,23 +1,23 @@
 #!/bin/zsh
-# Build, sign, notarize and package Quiet.md as a .dmg for distribution.
+# Build, sign, notarize and package Otter as a .dmg for distribution.
 #
 #   scripts/package.sh [version]
 #
 # Needs a "Developer ID Application" certificate in the keychain and a
 # notarytool keychain profile. Create the profile once:
 #
-#   xcrun notarytool store-credentials quiet-md \
+#   xcrun notarytool store-credentials otter \
 #     --apple-id <你的 Apple ID> --team-id <Team ID> --password <App 专用密码>
 #
 # Environment:
 #   CODESIGN_ID    证书名，默认自动取钥匙串里的第一个 "Developer ID Application"
-#   NOTARY_PROFILE notarytool 的 profile 名，默认 quiet-md
-#   BUNDLE_ID      bundle identifier，默认 app.quietmd.mac（发布前改成你自己的反向域名）
+#   NOTARY_PROFILE notarytool 的 profile 名，默认 otter
+#   BUNDLE_ID      bundle identifier，默认 com.iuxt.otter（发布前改成你自己的反向域名）
 set -e
 cd "$(dirname "$0")/.."
 version=${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
-bundle_id=${BUNDLE_ID:-app.quietmd.mac}
-profile=${NOTARY_PROFILE:-quiet-md}
+bundle_id=${BUNDLE_ID:-com.iuxt.otter}
+profile=${NOTARY_PROFILE:-otter}
 sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)}
 [ -n "$sign_id" ] || {
   echo "package.sh: 钥匙串里没有 Developer ID Application 证书。" >&2
@@ -26,8 +26,8 @@ sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*
 }
 
 out=dist
-app="$out/quiet.md.app"
-dmg="$out/quiet.md-$version.dmg"
+app="$out/Otter.app"
+dmg="$out/Otter-$version.dmg"
 
 echo "== 编译 $version"
 cargo build --profile dist --locked
@@ -37,22 +37,22 @@ rm -rf "$out"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R assets/licenses "$app/Contents/Resources/"
-cp target/dist/quiet_md "$app/Contents/MacOS/quiet_md"
+cp target/dist/otter "$app/Contents/MacOS/otter"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleName</key><string>Quiet.md</string>
-  <key>CFBundleDisplayName</key><string>Quiet.md</string>
+  <key>CFBundleName</key><string>Otter</string>
+  <key>CFBundleDisplayName</key><string>Otter</string>
   <key>CFBundleIdentifier</key><string>$bundle_id</string>
-  <key>CFBundleExecutable</key><string>quiet_md</string>
+  <key>CFBundleExecutable</key><string>otter</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
-  <key>NSDocumentsFolderUsageDescription</key><string>Quiet.md 把文档库放在「文稿」里的 Quiet.md 文件夹。</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Otter 把文档库放在「文稿」里的 Otter 文件夹。</string>
 </dict></plist>
 PLIST
 scripts/macos-icon.sh "$app"
@@ -66,7 +66,7 @@ rm -rf "$out/dmg-root"
 mkdir -p "$out/dmg-root"
 cp -R "$app" "$out/dmg-root/"
 ln -s /Applications "$out/dmg-root/Applications"
-hdiutil create -quiet -volname "Quiet.md" -srcfolder "$out/dmg-root" -ov -format UDZO "$dmg"
+hdiutil create -quiet -volname "Otter" -srcfolder "$out/dmg-root" -ov -format UDZO "$dmg"
 rm -rf "$out/dmg-root"
 codesign --force --timestamp --sign "$sign_id" "$dmg"
 

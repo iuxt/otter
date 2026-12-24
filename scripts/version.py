@@ -19,7 +19,7 @@ def version_files(root):
         ("Cargo.toml", [MANIFEST]),
         ("crates/core/Cargo.toml", [MANIFEST]),
         ("Cargo.lock", [rf'(?m)^name = "{package}"\r?\nversion = "([^"\r\n]+)"'
-                        for package in ("quiet_md", "fdl_core")]),
+                        for package in ("otter", "fdl_core")]),
     ]:
         path = root / name
         contents = path.read_bytes().decode("utf-8")

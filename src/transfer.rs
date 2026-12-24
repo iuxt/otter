@@ -360,7 +360,7 @@ impl Workspace {
                 crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs, library_root: &root })
             }).await;
             let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-            let ok = if let Ok(dir) = tempfile::Builder::new().prefix(".quiet-pdf-").tempdir_in(parent) {
+            let ok = if let Ok(dir) = tempfile::Builder::new().prefix(".otter-pdf-").tempdir_in(parent) {
                 let pending = dir.path().join("document.pdf");
                 let res = printing::run(html, name, Job::Pdf(pending.clone()), view, cx).await;
                 matches!(res, Ok(true)) && pending.metadata().is_ok_and(|m| m.is_file() && m.len() > 0)
@@ -763,7 +763,7 @@ impl Workspace {
     pub(crate) fn check_export_safety(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::model::*;
         let root = crate::store::Store::root_dir();
-        assert!(std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("QUIET_MD_HOME").is_some());
+        assert!(std::env::var_os("FDL_SCRIPT").is_some() && std::env::var_os("OTTER_HOME").is_some());
         std::fs::create_dir_all(root.join("Files")).unwrap();
         std::fs::write(root.join("Files/report.pdf"), b"attachment-content").unwrap();
         let outside = root.parent().unwrap().join("outside-private.txt");
@@ -835,7 +835,7 @@ mod tests {
     #[test]
     fn drawing_exports_render_from_source_and_write_png_only_as_markdown_output() {
         use super::{Block, Document, RichText, write_markdown_export};
-        let tmp = std::env::temp_dir().join(format!("quiet-drawing-export-{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("otter-drawing-export-{}", uuid::Uuid::new_v4()));
         let root = tmp.join("library");
         let scene = br##"{"type":"excalidraw","version":2,"elements":[],"appState":{"viewBackgroundColor":"#1a2b3c"}}"##;
         let drawing = crate::store::Store::save_drawing(&root, &uuid::Uuid::new_v4().to_string(), scene, 240, 240).unwrap();
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn imports_markdown_file() {
-        let dir = std::env::temp_dir().join(format!("fdl-import-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("otter-import-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("周报.md");
         std::fs::write(&path, "\u{feff}# 周报\n\n第一段\n\n- a\n- b\n\n![图](https://e.com/a.png)\n\n## 小结\n").unwrap();

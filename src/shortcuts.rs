@@ -184,7 +184,7 @@ fn info(name: &str) -> Option<(usize, &'static str, &'static str)> {
         "CloseTab" => (0, "关闭标签页", "Close tab"),
         "NextTab" => (0, "下一个标签页", "Next tab"),
         "PreviousTab" => (0, "上一个标签页", "Previous tab"),
-        "HideApp" => (0, "隐藏 Quiet.md", "Hide Quiet.md"),
+        "HideApp" => (0, "隐藏 Otter", "Hide Otter"),
         "Minimize" => (0, "最小化窗口", "Minimize window"),
         "ToggleFullScreen" => (0, "进入 / 退出全屏", "Enter / exit full screen"),
         "OpenSettings" => (0, "打开设置", "Open Settings"),

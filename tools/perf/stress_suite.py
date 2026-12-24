@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Synthetic UI/resource stress suite (macOS, release devtools, Pillow).
 
-python3 tools/perf/stress_suite.py /tmp/quiet-stress [--cases idle,million]
-Each case runs sequentially, with its own disposable Quiet.md library.
+python3 tools/perf/stress_suite.py /tmp/otter-stress [--cases idle,million]
+Each case runs sequentially, with its own disposable Otter library.
 No system clipboard, focus activation, network or real notes are used.
 """
 import argparse
@@ -29,19 +29,19 @@ def edit_note(title, mixed=False):
 
 
 def library(root, docs):
-    (root / ".quiet").mkdir(parents=True)
+    (root / ".otter").mkdir(parents=True)
     (root / "Notes").mkdir()
-    (root / ".quiet/preferences.json").write_text(json.dumps({
+    (root / ".otter/preferences.json").write_text(json.dumps({
         "english": True, "appearance": "light", "theme": "craft", "quick_hotkey": False,
     }))
     notes = []
     for i, (title, body, ext) in enumerate(docs):
-        key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"quiet-stress-{i}-{title}"))
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"otter-stress-{i}-{title}"))
         text = f"<title>{escape(title)}</title>\n{body}\n" if ext == "xml" else f"# {title}\n\n{body}\n"
         (root / f"Notes/{key}.{ext}").write_text(text)
         notes.append({"id": key, "title": title, "filename": f"{key}.{ext}", "parentId": None,
                       "options": {"root_order": i, "created": 1794900000, "modified": 1794900000}})
-    (root / "quiet.json").write_text(json.dumps({"version": 5, "notes": notes, "trash": []}))
+    (root / "otter.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
 
 
 def main():
@@ -54,7 +54,7 @@ def main():
     if (root / "results.json").exists():
         parser.error("results.json already exists; choose a fresh output directory")
     seed = root / "million-seed"
-    if not (seed / "quiet.json").is_file():
+    if not (seed / "otter.json").is_file():
         subprocess.run([sys.executable, str(HERE / "gen_library.py"), str(seed)], check=True)
     million = max((seed / "Notes").glob("*.xml"), key=lambda p: p.stat().st_size).read_text()
     million = re.sub(r"^<title>.*?</title>\s*", "", million)

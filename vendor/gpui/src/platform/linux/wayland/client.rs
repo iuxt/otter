@@ -540,7 +540,7 @@ impl WaylandClient {
                                 client.common.appearance = appearance;
                                 client.windows.values().cloned().collect::<Vec<_>>()
                             };
-                            // quiet.md: Appearance callbacks can query the platform and update menus.
+                            // Otter: Appearance callbacks can query the platform and update menus.
                             // Release the client borrow before invoking application code.
                             for mut window in windows {
                                 window.set_appearance(appearance);
@@ -1844,7 +1844,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
     }
 }
 
-// quiet.md: Wayland reports scale relative to gesture start. Dispatch incremental scale.
+// Otter: Wayland reports scale relative to gesture start. Dispatch incremental scale.
 impl Dispatch<zwp_pointer_gesture_pinch_v1::ZwpPointerGesturePinchV1, ()> for WaylandClientStatePtr {
     fn event(
         this: &mut Self,

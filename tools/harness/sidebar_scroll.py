@@ -10,13 +10,13 @@ import uuid
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-sidebar-scroll-"))
+work = Path(tempfile.mkdtemp(prefix="otter-sidebar-scroll-"))
 for pinned in (False, True):
     case = work / ("pinned" if pinned else "plain")
     source = case / "source"
-    (source / ".quiet").mkdir(parents=True)
+    (source / ".otter").mkdir(parents=True)
     (source / "Notes").mkdir()
-    (source / ".quiet/preferences.json").write_text(json.dumps({
+    (source / ".otter/preferences.json").write_text(json.dumps({
         "appearance": "light", "english": True, "quick_hotkey": False,
     }))
     notes = []
@@ -26,7 +26,7 @@ for pinned in (False, True):
         (source / f"Notes/{key}.xml").write_text(f"<title>{title}</title>\n<p>Body</p>\n")
         notes.append({"id": key, "title": title, "filename": f"{key}.xml", "parentId": None,
                       "options": {"root_order": i, "pinned": pinned and i < 2}})
-    (source / "quiet.json").write_text(json.dumps({"version": 5, "notes": notes, "trash": []}))
+    (source / "otter.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
     # Small steps repeatedly cross row boundaries; large steps exercise stale bounds.
     deltas = [8] * 12 + [180, -180] + [-8] * 12
     steps = ["resize 1200 700", "wait 1600", "click 100 67", "move 1100 650", "wait 300", "shot initial"]

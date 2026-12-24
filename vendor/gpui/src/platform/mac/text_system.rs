@@ -63,7 +63,7 @@ struct MacTextSystemState {
     system_source: SystemSource,
     fonts: Vec<FontKitFont>,
     font_selections: HashMap<Font, FontId>,
-    /// quiet.md: several faces can share a PostScript name with different
+    /// Otter: several faces can share a PostScript name with different
     /// glyph tables (CoreText's fallback copy of PingFang SC vs. the family
     /// in PingFang.ttc), so keep them all and tell them apart by glyph count.
     font_ids_by_postscript_name: HashMap<String, SmallVec<[FontId; 2]>>,
@@ -71,7 +71,7 @@ struct MacTextSystemState {
     postscript_names_by_font_id: HashMap<FontId, String>,
     /// UTF-16 indices of ZWNJS
     zwnjs_scratch_space: Vec<usize>,
-    /// quiet.md: synthetic italics. Twins of upright faces that
+    /// Otter: synthetic italics. Twins of upright faces that
     /// draw sheared, for italic text in a family without an italic face
     /// (PingFang), as browsers do.
     oblique: collections::HashSet<FontId>,
@@ -254,7 +254,7 @@ impl MacTextSystemState {
                 // but we need to be able to load it for rendering Windows icons in
                 // the Storybook (on macOS).
                 let is_segoe_fluent_icons = font.full_name() == "Segoe Fluent Icons";
-                // quiet.md: KaTeX's symbol faces (Size1-4, AMS,
+                // Otter: KaTeX's symbol faces (Size1-4, AMS,
                 // Caligraphic, Script) have no lowercase letters.
                 let is_katex = font.full_name().starts_with("KaTeX_");
 
@@ -373,7 +373,7 @@ impl MacTextSystemState {
     }
 
     fn raster_bounds(&self, params: &RenderGlyphParams) -> Result<Bounds<DevicePixels>> {
-        // quiet.md: measure with the same sized CTFont that
+        // Otter: measure with the same sized CTFont that
         // rasterize_glyph draws with. font-kit scales bounds taken at its
         // base size, but the system font switches optical size (SF Text →
         // SF Display) with the point size, so large title glyphs came out
@@ -466,7 +466,7 @@ impl MacTextSystemState {
             cx.set_gray_fill_color(0.0, 1.0);
             cx.set_allows_antialiasing(true);
             cx.set_should_antialias(true);
-            // quiet.md: font smoothing (stem darkening) on, as native
+            // Otter: font smoothing (stem darkening) on, as native
             // AppKit / Catalyst text draws it.
             cx.set_allows_font_smoothing(true);
             cx.set_should_smooth_fonts(true);
@@ -790,7 +790,7 @@ mod lenient_font_attributes {
     }
 }
 
-/// quiet.md: CoreText's fallback copy of PingFang SC shares its PostScript
+/// Otter: CoreText's fallback copy of PingFang SC shares its PostScript
 /// name with the PingFang SC family but not its glyph table. Shapes `text` in
 /// the system font (PingFang SC fallback) before and after loading that
 /// family, and checks every glyph against the face it is drawn with.

@@ -110,7 +110,7 @@ impl LibraryRepo {
         if changed {
             let files = tree_files(&self.repo, &tree)?;
             validate_tree(&self.repo, &files).context(if staged {
-                "暂存区中的文档库不完整，请同时暂存相关的 quiet.json 和正文"
+                "暂存区中的文档库不完整，请同时暂存相关的 otter.json 和正文"
             } else { "工作区中的文档库不完整，无法提交" })?;
             self.validate_commit_assets(&files, before.as_ref())?;
         }

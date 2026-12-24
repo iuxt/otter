@@ -27,13 +27,13 @@ use super::{drawing_scene::{self, DrawingScene, MAX_COORD, MAX_ELEMENTS, MAX_POI
 use crate::{input::{TextField, TextFieldEvent}, model::{BlockId, BlockKind, Drawing}, settings::tr, store::{self, Store}, theme::{self, Theme}, ui};
 use fdl_core::git::Pointer;
 use gpui::{prelude::FluentBuilder, *};
-use quiet_excalidraw::core::{self as scene, arrowhead::Arrowhead, bounds::element_bounds, element::{Element, TextElement}, factory::{self, ElementOptions}, geometry::Point as World, scene::Scene, types::{FillStyle, FontFamily, Roundness, RoundnessType, StrokeStyle, TextAlign as DrawingAlign, VerticalAlign}};
-use quiet_excalidraw::render::shape::{Drawable, Op, Rgba as Ink, render_element, stroke_clip_regions};
+use otter_excalidraw::core::{self as scene, arrowhead::Arrowhead, bounds::element_bounds, element::{Element, TextElement}, factory::{self, ElementOptions}, geometry::Point as World, scene::Scene, types::{FillStyle, FontFamily, Roundness, RoundnessType, StrokeStyle, TextAlign as DrawingAlign, VerticalAlign}};
+use otter_excalidraw::render::shape::{Drawable, Op, Rgba as Ink, render_element, stroke_clip_regions};
 actions!(drawing, [SaveDrawing, UndoDrawing, RedoDrawing, CopyDrawing, CutDrawing, PasteDrawing, SelectDrawing, DuplicateDrawing,
     GroupDrawing, UngroupDrawing, MoveDrawingBack, MoveDrawingForward, EditDrawingPoints, LinkDrawing, LockDrawing, CopyDrawingStyle, PasteDrawingStyle, FindDrawing, OpenDrawing, ExportDrawing, CopyDrawingPng, PasteDrawingText, DrawingPalette]);
 
 pub(crate) fn load_fonts(cx: &App) {
-    let fonts = quiet_excalidraw::fonts::BUNDLED.iter().map(|(_, data)| std::borrow::Cow::Borrowed(*data)).collect();
+    let fonts = otter_excalidraw::fonts::BUNDLED.iter().map(|(_, data)| std::borrow::Cow::Borrowed(*data)).collect();
     if let Err(e) = cx.text_system().add_fonts(fonts) { log::warn!("load drawing fonts: {e:#}"); }
 }
 
@@ -1756,7 +1756,7 @@ impl SelectionFrame {
 }
 
 fn linear_path(e: &Element) -> Vec<World> {
-    render_element(e).first().map_or_else(Vec::new, |path| quiet_excalidraw::render::shape::ops_to_polygon(&path.ops))
+    render_element(e).first().map_or_else(Vec::new, |path| otter_excalidraw::render::shape::ops_to_polygon(&path.ops))
 }
 
 fn selection_frame(doc: &Scene, selection: &[usize]) -> Option<SelectionFrame> {
@@ -1883,7 +1883,7 @@ fn load_drawing_image(path: &std::path::Path) -> anyhow::Result<(scene::scene::B
 
 fn drawable_ink(c: Ink, opacity: f64, dark: bool) -> Hsla {
     let c = if dark {
-        let (r, g, b) = quiet_excalidraw::render::export::dark_mode_color((c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8);
+        let (r, g, b) = otter_excalidraw::render::export::dark_mode_color((c.r * 255.).round() as u8, (c.g * 255.).round() as u8, (c.b * 255.).round() as u8);
         Ink::new(f64::from(r) / 255., f64::from(g) / 255., f64::from(b) / 255., c.a)
     } else { c };
     hsla_from_ink(c, opacity)
@@ -2218,7 +2218,7 @@ pub(crate) fn han_font(family: FontFamily, window: &Window) -> Option<&'static s
 
 fn drawing_line(text: &str, family: FontFamily, size: Pixels, color: Hsla, window: &Window) -> ShapedLine {
     let run = |len, name| TextRun { len, font: font(name), color, background_color: None, underline: None, strikethrough: None };
-    let runs = quiet_excalidraw::fonts::han_runs(text).map(|(part, han)| {
+    let runs = otter_excalidraw::fonts::han_runs(text).map(|(part, han)| {
         let name = if han { han_font(family, window).unwrap_or(family.name()) } else { family.name() };
         run(part.len(), name)
     }).collect::<Vec<_>>();

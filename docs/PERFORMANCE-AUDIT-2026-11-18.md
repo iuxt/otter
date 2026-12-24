@@ -7,7 +7,7 @@
 ## 环境和口径
 
 - Apple M1 Pro，10 核，16 GB；macOS 27.2.1。
-- Quiet.md 0.3.6，基础提交 `553fdb2`，release + devtools，1280 × 800 pt，Craft 浅色。
+- Otter 0.3.6，基础提交 `553fdb2`，release + devtools，1280 × 800 pt，Craft 浅色。
 - 全部使用生成的数据和独立临时文档库；正文、本机状态、解析缓存及日志均隔离。没有访问真实笔记，没有使用系统剪贴板、激活窗口或远程服务。
 - 14 类场景，另做 6 次专项对照；每个进程顺序运行。记录约 100ms 一次的 `proc_pid_rusage`，并观察文件替换和内容哈希。
 - CPU 100% 表示一个逻辑核心。CPU 的 Mach ticks 使用 `mach_timebase_info` 换算，内存以物理 footprint 为主，MiB = 2²⁰ 字节。峰值若有内核记录则采用进程存活期峰值，详见原始数据。
@@ -70,7 +70,7 @@
 | 内核记账的磁盘写入 | **220.80 MiB** |
 | 正文保存 | 7 次，每次仅约 2.4 KiB |
 | 本机解析缓存 | **7 次整文件替换，每份约 24.96 MiB** |
-| `quiet.json` | 每份约 **3.38 MiB**，保存同时替换 `.bak` |
+| `otter.json` | 每份约 **3.38 MiB**，保存同时替换 `.bak` |
 
 写入次数不是逐键保存：2 秒连续输入保存上限在工作。问题是每次保存的范围过大：
 
@@ -120,18 +120,18 @@
 ```sh
 cargo build --release --locked --features devtools
 # Python 环境需安装 Pillow；每次使用新的输出目录。
-python3 tools/perf/stress_suite.py /tmp/quiet-stress-new
-python3 tools/perf/stress_suite.py /tmp/quiet-stress-selected --cases windows,search-hits,library-10000
+python3 tools/perf/stress_suite.py /tmp/otter-stress-new
+python3 tools/perf/stress_suite.py /tmp/otter-stress-selected --cases windows,search-hits,library-10000
 ```
 
 完整指标说明见 [tools/perf/README.md](../tools/perf/README.md)，单份脚本用 [resource_probe.py](../tools/perf/resource_probe.py) 回放。用 `--no-blink` 做光标对照，`--watch-cache` 记录解析缓存替换；`phase` / `idle` / `churn-windows` 仅存在于 devtools 构建。
 
-本次原始产物保留在 `/private/tmp/quiet-md-stress-20261118/`：
+本次原始产物保留在 `/private/tmp/otter-stress-20261118/`：
 
 - `full/results.json`：最初 12 类场景，各场景含实际执行的 `script.txt`、进程原始采样、帧日志和源文档库；`code/run/` 另含忙栈和超时栈。
 - `extra/results.json`：窗口生命周期和大量搜索命中对照。
 - `library-followup/`：真实主页滚动、60 字符编辑、缓存逐次替换记录及内存类别。
 - `disk-followup/`、`table-blink/`、`table-no-blink/`、`photo-home-followup/`、`memory-release/`：专项对照。
-- `/tmp/quiet-md-stress-final-check.log`：最终全量检查日志。
+- `/tmp/otter-stress-final-check.log`：最终全量检查日志。
 
 这是一轮本机、有限时长的压力测试，不能证明长期绝无泄漏；没有覆盖 Windows / Linux、远程 Git 网络性能、云盘同步、跨夜运行和所有主题组合。README 的 M5 Pro 历史数字与本次硬件、版本和脚本不同，不能直接当作回归对比。

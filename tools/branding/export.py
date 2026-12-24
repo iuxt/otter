@@ -24,7 +24,7 @@ def compose():
     rgb = spec["fill-specializations"][0]["value"]["solid"].split(":")[1].split(",")[:3]
     paper = "#" + "".join(f"{round(float(x) * 255):02X}" for x in rgb)
     svg = ET.fromstring(f'''<svg xmlns="{NS}" width="1024" height="1024" viewBox="0 0 1024 1024">
-      <title>Quiet.md</title>
+      <title>Otter</title>
       <desc>A sea otter with small round ears, a dark nose and two large cream cheeks.</desc>
       <defs>
         <clipPath id="tile"><rect width="1024" height="1024" rx="222"/></clipPath>

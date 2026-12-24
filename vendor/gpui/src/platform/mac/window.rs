@@ -165,7 +165,7 @@ unsafe fn build_classes() {
                     sel!(scrollWheel:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
                 );
-                // quiet.md: forward AppKit trackpad pinch events.
+                // Otter: forward AppKit trackpad pinch events.
                 decl.add_method(
                     sel!(magnifyWithEvent:),
                     handle_view_event as extern "C" fn(&Object, Sel, id),
@@ -250,7 +250,7 @@ unsafe fn build_classes() {
                     accepts_first_mouse as extern "C" fn(&Object, Sel, id) -> BOOL,
                 );
 
-                // quiet.md: AppKit would otherwise drag (and zoom on a
+                // Otter: AppKit would otherwise drag (and zoom on a
                 // double click) from the transparent title bar strip itself,
                 // over the app's buttons too. The app marks its own drag
                 // areas and calls start_window_move / titlebar_double_click.
@@ -1514,7 +1514,7 @@ impl PlatformWindow for MacWindow {
             .detach()
     }
 
-    // quiet.md: a window drag from the mouse-down being handled.
+    // Otter: a window drag from the mouse-down being handled.
     // Deferred like titlebar_double_click, so AppKit's drag doesn't run inside
     // GPUI's event dispatch; skipped if the button is up by then.
     fn start_window_move(&self) {
@@ -2445,7 +2445,7 @@ extern "C" fn dragging_exited(this: &Object, _: Sel, _: id) {
     window_state.lock().external_files_dragged = false;
 }
 
-// quiet.md: external drags have no event-local modifier flags in NSDraggingInfo.
+// Otter: external drags have no event-local modifier flags in NSDraggingInfo.
 fn current_modifiers() -> Modifiers {
     let flags: NSEventModifierFlags = unsafe { msg_send![class!(NSEvent), modifierFlags] };
     Modifiers {

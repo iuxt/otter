@@ -1,4 +1,4 @@
-<h1 align="center">Quiet.md</h1>
+<h1 align="center">Otter</h1>
 
 <p align="center">
   <b>Una app de notas local, rápida y tranquila.</b><br>
@@ -35,17 +35,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="100%" alt="La pantalla de inicio de Quiet.md, con el árbol de documentos a la izquierda y la lista de documentos a la derecha.">
+  <img src="docs/images/home.png" width="100%" alt="La pantalla de inicio de Otter, con el árbol de documentos a la izquierda y la lista de documentos a la derecha.">
 </p>
 
 > [!NOTE]
 > Si encuentras un error o tienes una idea, [abre un issue](https://github.com/iuxt/quiet-md/issues), o mejor aún, envía un pull request.
 
-## Por qué Quiet.md
+## Por qué Otter
 
 **⚡ Rápida, con la rapidez de lo nativo.** Toda la interfaz se dibuja en la GPU con Rust y [GPUI](https://www.gpui.rs/). Sin WebView ni Electron. En un documento de un millón de caracteres, escribir, borrar y desplazarse se mantienen por debajo de 6 ms por fotograma en el P95.
 
-**🔒 Local primero. Tus archivos son tuyos.** Sin cuenta, sin nube y, por defecto, nada sale a la red. Tu biblioteca es una carpeta normal en tu ordenador: `quiet.json` gestiona la jerarquía de los documentos y sus títulos, mientras que el contenido se guarda en rutas fijas `Notes/<UUID>.xml`. Mover o renombrar una entrada solo cambia los metadatos. Gestiónala con Git, iCloud o la herramienta de sincronización que prefieras; si algún día dejas de usar Quiet.md, tus archivos siguen ahí.
+**🔒 Local primero. Tus archivos son tuyos.** Sin cuenta, sin nube y, por defecto, nada sale a la red. Tu biblioteca es una carpeta normal en tu ordenador: `otter.json` gestiona la jerarquía de los documentos y sus títulos, mientras que el contenido se guarda en rutas fijas `Notes/<UUID>.xml`. Mover o renombrar una entrada solo cambia los metadatos. Gestiónala con Git, iCloud o la herramienta de sincronización que prefieras; si algún día dejas de usar Otter, tus archivos siguen ahí.
 
 **📝 Un editor de texto enriquecido completo que habla DocxXML de Feishu (Lark).** Las notas se guardan en el formato DocxXML de los documentos de Feishu (Lark), así que copiar y pegar, importar y exportar conservan la estructura. Títulos, tareas, tablas, columnas, destacados, código, ecuaciones, imágenes y adjuntos: están todos los bloques que buscas al escribir documentos.
 
@@ -61,16 +61,18 @@
 
 | Plataforma | Paquete | Requisitos |
 |---|---|---|
-| **macOS** (Apple Silicon) | [quiet-md-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 o posterior |
-| **Windows** (x64) | [quiet-md-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 versión 1809 o posterior |
-| **Linux** (x86_64, experimental) | [quiet-md-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 o posterior (Ubuntu 22.04 o más reciente) |
-| **macOS** (Intel) | [quiet-md-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 o posterior |
+| **macOS** (Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 o posterior |
+| **Windows** (x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 versión 1809 o posterior |
+| **Linux** (x86_64, experimental) | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 o posterior (Ubuntu 22.04 o más reciente) |
+| **macOS** (Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 o posterior |
 
-- **macOS**: descomprime el archivo y arrastra `quiet.md.app` a Aplicaciones. La aplicación usa firma ad-hoc y no está notarizada por Apple.
+- **macOS**: descomprime el archivo y arrastra `Otter.app` a Aplicaciones. La aplicación usa firma ad-hoc y no está notarizada por Apple.
 - **Windows**: ejecuta el instalador. Por defecto se instala solo para el usuario actual, y desinstalarla nunca borra tus notas. Si aparece SmartScreen en el primer arranque, haz clic en **Más información → Ejecutar de todas formas**.
-- **Linux** (experimental): `chmod +x quiet-md-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. Instala las nuevas versiones manualmente. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](CONTRIBUTING.md#linux-experimental).
+- **Linux** (experimental): `chmod +x otter-*.AppImage` y ejecútala; sin FUSE, añade `--appimage-extract-and-run`. Instala las nuevas versiones manualmente. Por ahora solo se ha probado a mano en Omarchy con Wayland; consulta las [notas para Linux](CONTRIBUTING.md#linux-experimental).
 
-Las descargas actuales son **versiones estables** de [iuxt/quiet-md Releases](https://github.com/iuxt/quiet-md/releases). macOS usa firma ad-hoc sin notarización; el instalador de Windows no está firmado. Descarga e instala manualmente. Cada paquete incluye una suma SHA-256. Consulta la [guía de publicación](docs/RELEASES.md).
+Las descargas actuales son **versiones estables** de [Otter Releases](https://github.com/iuxt/quiet-md/releases). macOS usa firma ad-hoc sin notarización; el instalador de Windows no está firmado. Descarga e instala manualmente. Cada paquete incluye una suma SHA-256. Consulta la [guía de publicación](docs/RELEASES.md).
+
+> Otter crea las bibliotecas nuevas en `~/Documents/Otter` de forma predeterminada. Solo abre bibliotecas en [formato de versión 6](docs/FORMAT.md). Las anteriores conservan su ubicación y requieren una migración aparte.
 
 En el primer arranque eliges el idioma, dónde guardar la biblioteca y el atajo de notas rápidas. También puedes elegir una carpeta e importar sus notas Markdown como documentos DocxXML.
 
@@ -104,11 +106,9 @@ Una pantalla de 120 Hz da 8.3 ms a cada fotograma. Incluso en el P95 de un docum
 - **Atajos**: pulsa `⌘ /` (`Ctrl+/` en Windows) para verlos todos. Todos se pueden reasignar. En Windows, Ctrl sustituye a ⌘ y Alt a ⌥. La app muestra las teclas de tu sistema.
 - **Temas**: cuatro estilos integrados (Craft, Feishu, Notion y Obsidian), cada uno con su variante oscura, o escribe el tuyo en CSS; consulta [docs/THEMES.md](docs/THEMES.md).
 
-## Colaboradores
+## Mantenimiento
 
-Gracias a todas las personas que han ayudado a construir Quiet.md. Los issues y pull requests son bienvenidos: cómo compilar, probar y las convenciones de código están en [CONTRIBUTING.md](CONTRIBUTING.md).
-
-[![Colaboradores](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
+[iuxt](https://github.com/iuxt)
 
 ## Novedades recientes
 
@@ -119,7 +119,7 @@ Gracias a todas las personas que han ayudado a construir Quiet.md. Los issues y 
 - **0.1.8** (9 nov): edita archivos Markdown locales en su sitio, importa carpetas conservando los `.md` y organiza las notas en carpetas anidadas arrastrando, con deshacer. Menos memoria para imágenes y vistas previas, cambio de tamaño de tablas más estable y menús pulidos. El primer arranque elige un idioma del sistema compatible. Paquete AppImage experimental para Linux.
 - **0.1.7** (6 nov): guardado en varias ventanas, recuperación de conflictos y escritura en disco más seguros; acceso a archivos restringido al exportar; las exportaciones a Markdown conservan los adjuntos en línea. Corregido el borrado de texto al escribir chino con Weasel en Windows.
 - **0.1.6** (6 nov): cambio de ventana y escritura más fluidos, tablas más anchas, guardado periódico mientras escribes sin parar y Option+Espacio para notas rápidas desde cualquier lugar en macOS. Windows añade pegar imágenes, exportar a PDF e imprimir, y corrige el borrado por palabras.
-- **0.1.5** (5 nov): la app pasa a llamarse Quiet.md; tu biblioteca y tus notas siguen donde estaban.
+- **0.1.5** (5 nov):
   - Gestiona varios documentos a la vez desde **Inicio**: duplícalos, muévelos o elimínalos juntos.
   - Vacía la papelera de una vez; las flechas recorren los iconos del menú de inserción; eliminar todos los documentos ya no crea uno vacío.
   - Windows: los atajos y la guía integrada indican Ctrl / Alt, y si el arranque falla se explica el motivo y se deja un registro.
@@ -138,4 +138,4 @@ El código se publica bajo la licencia [MIT](LICENSE). El código, las fuentes y
 Lo siguiente no está cubierto por la licencia MIT y debe sustituirse en los forks:
 
 - Los 67 iconos de Nucleo en `assets/icons/` están bajo una licencia comercial de Nucleo. No los extraigas ni los redistribuyas por separado.
-- El nombre “Quiet.md” y el icono de la app.
+- El nombre “Otter” y el icono de la app.

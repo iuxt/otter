@@ -2,8 +2,8 @@
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::Engine as _;
 use crate::{model::Drawing, store};
-use quiet_excalidraw::core::{bounds::{Bounds, element_bounds}, element::Element, geometry::Point, scene::{BinaryFileData, Scene}};
-use quiet_excalidraw::render::export;
+use otter_excalidraw::core::{bounds::{Bounds, element_bounds}, element::Element, geometry::Point, scene::{BinaryFileData, Scene}};
+use otter_excalidraw::render::export;
 use serde_json::{Map, Value, json};
 use std::{collections::{HashMap, HashSet}, io::Cursor, path::Path};
 
@@ -128,7 +128,7 @@ fn migrate_element(fields: &mut Map<String, Value>) {
         let font = fields.get("font").and_then(Value::as_str).and_then(|s| s.split_once(' ')).map(|(px, name)| (px.trim_end_matches("px").parse::<f64>().unwrap_or(20.), name.to_owned()));
         let (size, family) = font.unwrap_or((20., "Excalifont".into()));
         fields.entry("fontSize").or_insert(json!(size));
-        let family = serde_json::from_value::<quiet_excalidraw::types::FontFamily>(json!(family)).unwrap_or(quiet_excalidraw::types::FontFamily::Excalifont);
+        let family = serde_json::from_value::<otter_excalidraw::types::FontFamily>(json!(family)).unwrap_or(otter_excalidraw::types::FontFamily::Excalifont);
         fields.entry("fontFamily").or_insert(json!(family.code()));
         fields.entry("textAlign").or_insert(json!("left"));
         fields.entry("verticalAlign").or_insert(json!("top"));
@@ -269,7 +269,7 @@ impl DrawingScene {
             doc.library_item.insert("elements".into(), value["elements"].clone());
             Ok(Value::Object(doc.library_item))
         }).collect::<Result<Vec<_>>>()?;
-        let bytes = serde_json::to_vec(&json!({"type":"excalidrawlib", "version":2, "source":"https://quiet.md", "libraryItems":items, "files":files}))?;
+        let bytes = serde_json::to_vec(&json!({"type":"excalidrawlib", "version":2, "source":"https://github.com/iuxt/quiet-md", "libraryItems":items, "files":files}))?;
         ensure!(bytes.len() as u64 <= MAX_SOURCE, "drawing library is too large"); Ok(bytes)
     }
 
@@ -436,7 +436,7 @@ impl DrawingScene {
         let mut root = self.template.clone();
         root.insert("type".into(), json!("excalidraw"));
         root.entry("version").or_insert_with(|| json!(2));
-        root.entry("source").or_insert_with(|| json!("https://quiet.md"));
+        root.entry("source").or_insert_with(|| json!("https://github.com/iuxt/quiet-md"));
         let state = root.entry("appState").or_insert_with(|| json!({}));
         if !state.is_object() { *state = json!({}); }
         state["viewBackgroundColor"] = json!(self.background);
@@ -500,7 +500,7 @@ impl DrawingScene {
             _ => None,
         }).collect();
         let mut css = String::new();
-        for &(family, data) in quiet_excalidraw::fonts::BUNDLED {
+        for &(family, data) in otter_excalidraw::fonts::BUNDLED {
             if fonts.contains(&family) {
                 let _ = write!(css, "@font-face{{font-family:'{}';src:url(data:font/ttf;base64,{}) format('truetype')}}", family.name(),
                     base64::engine::general_purpose::STANDARD.encode(data));
@@ -552,7 +552,7 @@ fn obsidian_source(text: &str) -> Result<Vec<u8>> {
     ensure!(crate::markdown::is_obsidian_drawing(text), "expected an Obsidian drawing");
     let drawing = text.rsplit_once("\n## Drawing").or_else(|| text.rsplit_once("\n# Drawing"));
     let mut lines = drawing.map_or(text, |(_, section)| section).lines();
-    // Older Quiet.md imports saved compressed-json as a plain code fence.
+    // Older Otter imports saved compressed-json as a plain code fence.
     let kind = lines.find_map(|line| {
         let info = line.trim().strip_prefix("```")?;
         (matches!(info, "json" | "compressed-json") || drawing.is_some() && info.is_empty()).then_some(info)
@@ -729,7 +729,7 @@ pub(super) fn bounds(scene: &Scene) -> Option<Bounds> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quiet_excalidraw::core::{arrowhead::Arrowhead, factory::{ElementOptions, new_arrow}, transform::translate_element};
+    use otter_excalidraw::core::{arrowhead::Arrowhead, factory::{ElementOptions, new_arrow}, transform::translate_element};
 
     #[test]
     fn official_legacy_exports_and_library_reopen() {
@@ -748,7 +748,7 @@ mod tests {
 
     #[test]
     fn long_text_deleted_elements_and_unused_files_round_trip() {
-        use quiet_excalidraw::core::factory::new_text;
+        use otter_excalidraw::core::factory::new_text;
         let mut original = DrawingScene::new();
         let text = "长文字".repeat(1050);
         original.scene.elements.push(new_text(0., 0., &text, 16., &ElementOptions::default()));
@@ -776,7 +776,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let mut doc = DrawingScene::new();
-        doc.scene.elements.push(quiet_excalidraw::factory::new_rectangle(0., 0., 120., 40., &ElementOptions::default()));
+        doc.scene.elements.push(otter_excalidraw::factory::new_rectangle(0., 0., 120., 40., &ElementOptions::default()));
         std::fs::write(root.join("board.excalidraw"), doc.json().unwrap()).unwrap();
         image::RgbaImage::new(2, 3).save(root.join("old.png")).unwrap();
         let render = |prefer_source| preview_pixels(root, "board.excalidraw", "old.png", 128, prefer_source).unwrap();
@@ -791,7 +791,7 @@ mod tests {
     #[test]
     fn png_export_and_preview_have_separate_edge_limits() {
         let mut doc = DrawingScene::new();
-        doc.scene.elements.push(quiet_excalidraw::factory::new_rectangle(0., 0., 2100., 20., &ElementOptions::default()));
+        doc.scene.elements.push(otter_excalidraw::factory::new_rectangle(0., 0., 2100., 20., &ElementOptions::default()));
         assert_eq!(doc.preview_dimensions().unwrap().0, 2048);
         let preview = doc.export_thumbnail(ExportOptions::default()).unwrap();
         assert_eq!(preview.sizes[0].0, 2120);
@@ -805,7 +805,7 @@ mod tests {
     #[test]
     fn png_svg_and_library_keep_editable_unicode_source() {
         let mut doc = DrawingScene::new();
-        doc.scene.elements.push(quiet_excalidraw::core::factory::new_text(10., 20., "中文 🚀 <&>", 20., &ElementOptions::default()));
+        doc.scene.elements.push(otter_excalidraw::core::factory::new_text(10., 20., "中文 🚀 <&>", 20., &ElementOptions::default()));
         let original: Value = serde_json::from_slice(&doc.json().unwrap()).unwrap();
         for bytes in [doc.editable_png().unwrap(), doc.editable_svg().unwrap().into_bytes()] {
             let reopened = DrawingScene::load_exported(&bytes).unwrap();
@@ -821,7 +821,7 @@ mod tests {
     #[test]
     fn export_options_control_transparency_scale_theme_and_source() {
         let mut doc = DrawingScene::new();
-        doc.scene.elements.push(quiet_excalidraw::core::factory::new_rectangle(0., 0., 100., 50., &ElementOptions::default()));
+        doc.scene.elements.push(otter_excalidraw::core::factory::new_rectangle(0., 0., 100., 50., &ElementOptions::default()));
         let options = ExportOptions { background: false, dark: true, scale: 1., ..ExportOptions::default() };
         let bytes = doc.export_png(options).unwrap(); let png = image::load_from_memory(&bytes).unwrap().into_rgba8();
         assert_eq!(png.dimensions(), (120, 70)); assert_eq!(png.get_pixel(0, 0)[3], 0);
@@ -836,7 +836,7 @@ mod tests {
 
     #[test]
     fn transformed_image_pixels_and_selection_assets_match_the_source() {
-        use quiet_excalidraw::core::{factory::new_image, element::ImageCrop};
+        use otter_excalidraw::core::{factory::new_image, element::ImageCrop};
         let pixels = image::RgbaImage::from_fn(4, 2, |x, _| if x < 2 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 0, 255, 255]) });
         let mut png = Cursor::new(Vec::new()); pixels.write_to(&mut png, image::ImageFormat::Png).unwrap();
         let mut doc = DrawingScene::new();
@@ -862,7 +862,7 @@ mod tests {
 
     #[test]
     fn embedded_svg_images_render_on_canvas_and_in_export() {
-        use quiet_excalidraw::factory::new_image;
+        use otter_excalidraw::factory::new_image;
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="80" height="40"><rect width="80" height="40" fill="#ff0000"/></svg>"##;
         let id = "vector";
         let data = format!("data:image/svg+xml;base64,{}", base64::engine::general_purpose::STANDARD.encode(svg));
@@ -879,12 +879,12 @@ mod tests {
 
     #[test]
     fn frame_export_clips_children_without_changing_their_geometry() {
-        use quiet_excalidraw::core::factory::{new_frame, new_rectangle};
+        use otter_excalidraw::core::factory::{new_frame, new_rectangle};
         let mut doc = DrawingScene::new(); let options = ElementOptions::default();
         let frame = new_frame(0., 0., 100., 100., None, &options);
         let mut child = new_rectangle(50., 50., 100., 100., &options);
         child.base_mut().frame_id = Some(frame.id().to_string());
-        child.base_mut().background_color = "#ff0000".into(); child.base_mut().fill_style = quiet_excalidraw::core::types::FillStyle::Solid;
+        child.base_mut().background_color = "#ff0000".into(); child.base_mut().fill_style = otter_excalidraw::core::types::FillStyle::Solid;
         doc.scene.elements = vec![frame, child];
         let raster = image::load_from_memory(&doc.png().unwrap()).unwrap().into_rgba8();
         assert_eq!(raster.get_pixel(160, 160).0, [255, 0, 0, 255]);
@@ -896,13 +896,13 @@ mod tests {
 
     #[test]
     fn selected_frame_export_uses_its_exact_region_and_preserves_editable_scene() {
-        use quiet_excalidraw::core::factory::{new_frame, new_rectangle};
+        use otter_excalidraw::core::factory::{new_frame, new_rectangle};
         let mut doc = DrawingScene::new(); let style = ElementOptions { roughness: 0., ..Default::default() };
         let frame = new_frame(0., 0., 100., 80., Some("Frame title".into()), &style);
         let mut child = new_rectangle(50., 30., 100., 100., &style);
         child.base_mut().frame_id = Some(frame.id().to_string());
         child.base_mut().background_color = "#ff0000".into();
-        child.base_mut().fill_style = quiet_excalidraw::core::types::FillStyle::Solid;
+        child.base_mut().fill_style = otter_excalidraw::core::types::FillStyle::Solid;
         doc.export_region = Some(element_bounds(&frame)); doc.scene.elements = vec![frame, child];
         let settings = ExportOptions { embed: true, scale: 1., ..ExportOptions::default() };
         let png = doc.export_png(settings).unwrap();
@@ -927,7 +927,7 @@ mod tests {
 
     #[test]
     fn mixed_text_exports_han_in_the_selected_style() {
-        use quiet_excalidraw::core::{factory::new_text, types::FontFamily};
+        use otter_excalidraw::core::{factory::new_text, types::FontFamily};
         let mut doc = DrawingScene::new();
         doc.scene.elements.push(new_text(0., 0., "A&画\u{e0100}图！B", 24., &ElementOptions::default()));
         for family in [FontFamily::Excalifont, FontFamily::Nunito, FontFamily::ComicShanns, FontFamily::Lilita] {
@@ -941,7 +941,7 @@ mod tests {
 
     #[test]
     fn connector_label_clips_the_same_continuous_curve_in_export() {
-        use quiet_excalidraw::core::{binding::{label_path, sync_container_text},
+        use otter_excalidraw::core::{binding::{label_path, sync_container_text},
             element::{BoundElement, BoundElementType}, factory::new_text, types::{Roundness, RoundnessType, StrokeStyle}};
         let mut doc = DrawingScene::new();
         let style = ElementOptions { roughness: 0., stroke_width: 4., ..Default::default() };
@@ -971,7 +971,7 @@ mod tests {
         let b = doc.scene.elements[1].base();
         let center = Point::new(b.x + b.width / 2., b.y + b.height / 2.);
         let path = label_path(&doc.scene.elements[0]).unwrap();
-        assert!(path.windows(2).any(|p| quiet_excalidraw::core::collision::distance_to_segment(center, p[0], p[1]) < 1e-6));
+        assert!(path.windows(2).any(|p| otter_excalidraw::core::collision::distance_to_segment(center, p[0], p[1]) < 1e-6));
         let clipped_pixels = image::load_from_memory(&doc.export_png(settings).unwrap()).unwrap().into_rgba8();
         let hole = Bounds::new(b.x, b.y, b.x + b.width, b.y + b.height);
         let mut cleared = 0;
@@ -994,11 +994,11 @@ mod tests {
 
     #[test]
     fn bound_text_style_survives_layout_and_export() {
-        use quiet_excalidraw::core::{binding::sync_container_text, factory::{new_rectangle, new_text}, types::{FontFamily, TextAlign, VerticalAlign}};
+        use otter_excalidraw::core::{binding::sync_container_text, factory::{new_rectangle, new_text}, types::{FontFamily, TextAlign, VerticalAlign}};
         let mut doc = DrawingScene::new();
         let style = ElementOptions::default();
         let rect = new_rectangle(10., 20., 180., 130., &style);
-        let mut label = new_text(0., 0., "Quiet.md", 12., &style);
+        let mut label = new_text(0., 0., "Otter", 12., &style);
         let Element::Text(t) = &mut label else { unreachable!() };
         t.container_id = Some(rect.id().into());
         t.font_family = FontFamily::ComicShanns;
@@ -1053,7 +1053,7 @@ mod tests {
         reopened.background = "#fffce8".into();
         let file = BinaryFileData::new("image-1", "image/png", format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png)));
         reopened.files.insert(file.id.clone(), file.clone());
-        reopened.scene.elements.push(quiet_excalidraw::factory::new_image(0., 0., f64::from(w), f64::from(h), Some(file.id.clone()), &ElementOptions::default()));
+        reopened.scene.elements.push(otter_excalidraw::factory::new_image(0., 0., f64::from(w), f64::from(h), Some(file.id.clone()), &ElementOptions::default()));
         let stored = DrawingScene::load(&reopened.json().unwrap()).unwrap();
         assert_eq!(stored.background, reopened.background);
         assert_eq!(stored.files.get(&file.id), Some(&file));

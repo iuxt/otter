@@ -23,7 +23,7 @@ impl Store {
         let reading = || format!("无法载入文档库清单 {}", path.display());
         let bytes = std::fs::read(&path).with_context(reading)?;
         let mut cache = self.manifest_cache.borrow_mut();
-        // Other instances and external editors can change quiet.json. Compare the
+        // Other instances and external editors can change otter.json. Compare the
         // current bytes under the write lock before reusing a validated manifest.
         let manifest = if let Some(cached) = cache.as_ref().filter(|cached| cached.bytes == bytes) {
             cached.manifest.clone()
@@ -107,7 +107,7 @@ impl Store {
     }
 
     fn adopt_virtual_notes(&mut self) -> Result<()> {
-        let journal = crate::git::safe_path(&self.root, ".quiet/adoption.json")?;
+        let journal = crate::git::safe_path(&self.root, ".otter/adoption.json")?;
         if journal.exists() {
             let pending: Adoption = serde_json::from_slice(&std::fs::read(&journal)?)?;
             let source = crate::git::safe_path(&self.root, &pending.source)?;
@@ -205,13 +205,13 @@ mod tests {
     use super::*;
     #[test]
     fn interrupted_adoption_restores_original_xml_title() {
-        let root = std::env::temp_dir().join(format!("quiet-adoption-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-adoption-{}", uuid::Uuid::new_v4()));
         let mut store = Store::open_at(root.clone()).unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let source = "Notes/Original title.xml".to_string();
         let destination = format!("Notes/{id}.xml");
         std::fs::write(root.join(&source), "<title>Original title</title><p>Some text</p>").unwrap();
-        let journal = root.join(".quiet/adoption.json");
+        let journal = root.join(".otter/adoption.json");
         std::fs::create_dir_all(journal.parent().unwrap()).unwrap();
         write_atomic(&journal, &serde_json::to_vec(&Adoption { source: source.clone(), destination: destination.clone(), id }).unwrap()).unwrap();
         std::fs::rename(root.join(&source), root.join(&destination)).unwrap();
@@ -224,7 +224,7 @@ mod tests {
     }
     #[test]
     fn failed_adoption_manifest_write_keeps_xml_title() {
-        let root = std::env::temp_dir().join(format!("quiet-adoption-failure-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-adoption-failure-{}", uuid::Uuid::new_v4()));
         let mut store = Store::open_at(root.clone()).unwrap();
         std::fs::write(root.join("Notes/Original title.xml"), "<title>Original title</title><p>Some text</p>").unwrap();
         let manifest = root.join(FILE); let saved = root.join("saved-manifest.json");
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn failed_manifest_publish_preserves_bodies_and_trash_state() {
         for restoring in [false, true] {
-            let root = std::env::temp_dir().join(format!("quiet-trash-metadata-{}", uuid::Uuid::new_v4()));
+            let root = std::env::temp_dir().join(format!("otter-trash-metadata-{}", uuid::Uuid::new_v4()));
             let mut store = Store::open_at(root.clone()).unwrap(); let id = store.create_from(&Document::default()).unwrap();
             let path = store.path(&id); let body = std::fs::read(&path).unwrap(); let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
             if restoring { store.delete(&id).unwrap(); }

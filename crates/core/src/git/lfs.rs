@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn basic_http_upload_verify_download_and_authentication() {
-        let root = std::env::temp_dir().join(format!("quiet-lfs-http-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-lfs-http-{}", uuid::Uuid::new_v4()));
         let upload = Lfs::new(&root.join("sender"));
         let pointer = upload.store(b"versioned picture").unwrap();
         let server = TcpListener::bind("127.0.0.1:0").unwrap();

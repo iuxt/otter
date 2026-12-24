@@ -861,7 +861,7 @@ pub fn build_runs(
                 strikethrough: None,
             };
             if let Some(family) = spec.han_font {
-                runs.extend(quiet_excalidraw::fonts::han_runs(&text.text[a..b]).map(|(part, han)| {
+                runs.extend(otter_excalidraw::fonts::han_runs(&text.text[a..b]).map(|(part, han)| {
                     let mut part_run = run.clone();
                     part_run.len = part.len();
                     if han { part_run.font.family = family.into(); }
@@ -1691,7 +1691,7 @@ mod wrap_tests {
     #[test]
     fn hangul_wraps_by_word_and_chinese_by_character() {
         assert_eq!(breaks("한국어 문서를 편집합니다"), [4, 8], "only where a word starts");
-        assert_eq!(breaks("Quiet.md를 써요"), [10], "a particle stays on its word");
+        assert_eq!(breaks("Otter를 써요"), [7], "a particle stays on its word");
         assert_eq!(breaks("ㅋㅋㅋ 좋아요"), [4]);
         assert_eq!(breaks("你好世界"), [1, 2, 3]);
         assert_eq!(breaks("中文。한국어"), [1, 3], "Chinese still breaks, but not before closing punctuation");

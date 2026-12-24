@@ -23,7 +23,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 repo = Path(__file__).resolve().parents[2]
-with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
+with tempfile.TemporaryDirectory(prefix="otter-ssh-lfs-") as directory:
     work = Path(directory)
     host_key = paramiko.RSAKey.generate(2048)
     client_key = paramiko.RSAKey.generate(2048)
@@ -31,7 +31,7 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     ca_key = ec.generate_private_key(ec.SECP521R1())
     server_key = ec.generate_private_key(ec.SECP256R1())
     now = datetime.datetime.now(datetime.timezone.utc)
-    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Quiet test CA")])
+    ca_name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Otter test CA")])
     ca = (x509.CertificateBuilder().subject_name(ca_name).issuer_name(ca_name).public_key(ca_key.public_key())
           .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
           .not_valid_after(now + datetime.timedelta(days=1)).add_extension(x509.BasicConstraints(ca=True, path_length=None), True)
@@ -44,7 +44,7 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     (work / "server.pem").write_bytes(leaf.public_bytes(serialization.Encoding.PEM))
     (work / "server.key").write_bytes(server_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     client_tls_key = ec.generate_private_key(ec.SECP256R1())
-    client = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Quiet client")]))
+    client = (x509.CertificateBuilder().subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Otter client")]))
               .issuer_name(ca_name).public_key(client_tls_key.public_key()).serial_number(x509.random_serial_number())
               .not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
               .add_extension(x509.ExtendedKeyUsage([x509.oid.ExtendedKeyUsageOID.CLIENT_AUTH]), False).sign(ca_key, hashes.SHA512()))
@@ -121,7 +121,7 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
     listener.listen()
     ssh_port = listener.getsockname()[1]
     (work / "known_hosts").write_text(f"[localhost]:{ssh_port} {host_key.get_name()} {host_key.get_base64()}\n")
-    # Only Quiet.md knows the CA. SSH discovers the actual HTTPS port at transfer time.
+    # Only Otter knows the CA. SSH discovers the actual HTTPS port at transfer time.
     (work / ".gitconfig").write_text("")
 
     class Server(paramiko.ServerInterface):
@@ -199,9 +199,9 @@ with tempfile.TemporaryDirectory(prefix="quiet-ssh-lfs-") as directory:
             threading.Thread(target=connection, args=(sock,), daemon=True).start()
 
     threading.Thread(target=accept, daemon=True).start()
-    env = dict(os.environ, QUIET_MD_TEST_REMOTE=f"ssh://git@localhost:{ssh_port}/notes.git", QUIET_MD_TEST_CA=str(work / "ca.pem"),
-               QUIET_MD_TEST_KEY=str(work / "identity"), QUIET_MD_TEST_BARE=str(work / "bare.git"), QUIET_MD_TEST_TLS=endpoint,
-               QUIET_MD_GIT_KNOWN_HOSTS=str(work / "known_hosts"), QUIET_MD_TEST_CONFIG_DIR=str(work))
+    env = dict(os.environ, OTTER_TEST_REMOTE=f"ssh://git@localhost:{ssh_port}/notes.git", OTTER_TEST_CA=str(work / "ca.pem"),
+               OTTER_TEST_KEY=str(work / "identity"), OTTER_TEST_BARE=str(work / "bare.git"), OTTER_TEST_TLS=endpoint,
+               OTTER_GIT_KNOWN_HOSTS=str(work / "known_hosts"), OTTER_TEST_CONFIG_DIR=str(work))
     try:
         subprocess.run(["cargo", "test", "--release", "--locked", "-p", "fdl_core", "ssh_push_clone_pull_with_self_signed_lfs", "--", "--ignored", "--nocapture"],
                        cwd=repo, env=env, check=True, timeout=180)

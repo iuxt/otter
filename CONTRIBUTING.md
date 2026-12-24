@@ -8,11 +8,11 @@ macOS needs the Xcode Command Line Tools; Windows needs the Visual Studio 2022 C
 
 ```sh
 cargo build --release --locked
-./target/release/quiet_md                          # uses ~/Documents/Quiet.md
-QUIET_MD_HOME=/tmp/lib ./target/release/quiet_md   # uses another library
+./target/release/otter                          # uses ~/Documents/Otter
+OTTER_HOME=/tmp/lib ./target/release/otter   # uses another library
 ```
 
-While developing, point `QUIET_MD_HOME` at a scratch directory; don't test against your real library.
+While developing, point `OTTER_HOME` at a scratch directory; don't test against your real library.
 
 The repository is a Cargo workspace: `crates/core` is the document engine (`fdl_core`), which does not depend on GPUI, and the root crate is the app. GPUI, taffy and xattr are locally patched copies in `vendor/`; the changes are listed in [vendor/PATCHES.md](vendor/PATCHES.md). `target/debug` can grow past 10 GB; if you only build release, `cargo clean --profile dev` clears it.
 
@@ -45,22 +45,22 @@ Most of these, AGENTS.md included, are written in Chinese for now.
 
 Before a release, `scripts/check.sh` must pass. Branch pushes and pull requests do not start builds; pushing a version tag automatically runs the Release workflow, which checks every platform before publishing. The CI workflow remains available for manual validation builds. The default Release workflow publishes free test prereleases: ad-hoc signed, unnotarized macOS ZIPs, an unsigned Windows installer and a Linux AppImage, each with SHA-256. No platform signing credentials are required. Download and install these builds manually. See [the release guide](docs/RELEASES.md). The Windows CI build does not replace installing, uninstalling and editing on a real machine.
 
-Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-quiet-md-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `quiet-md-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
+Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-otter-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `otter-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
 
 The declared macOS minimum is 13, not yet verified on real hardware. Intel packages can be cross-compiled on Apple Silicon; real Intel hardware validation is still needed.
 
 ### macOS
 
-For a local build installed in `/Applications/quiet.md.app`, run `scripts/build.sh`. It packages the native architecture, requests a normal quit of the installed app, waits up to 60 seconds for it to exit, replaces it and launches the new version. A cancelled or timed-out quit stops installation. Writing to `/Applications` requires permission for that directory.
+For a local build installed in `/Applications/Otter.app`, run `scripts/build.sh`. It packages the native architecture, requests a normal quit of the installed app, waits up to 60 seconds for it to exit, replaces it and launches the new version. A cancelled or timed-out quit stops installation. Writing to `/Applications` requires permission for that directory.
 
-Local builds default to `SIGNING_IDENTITY=local`: the first build creates a self-signed certificate and private key in a dedicated keychain under `~/Library/Application Support/quiet-md/local-signing`, then reuses them on subsequent builds. The directory and its keychain password are private to your user; no system trust settings are changed. Keep this directory to preserve the app's identity across rebuilds. macOS may ask for Documents access once when switching from an older ad-hoc build, but rebuilding with the same certificate keeps the same designated requirement. Ad-hoc signatures bind permissions to one binary hash, which changes when the app is rebuilt; see [Apple's code requirements note](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). `QUIET_MD_SIGNING_DIR` can select a separate signing directory for tests. Local packages are not notarized and retain the `-unsigned.zip` suffix; distribute them only as explicitly labeled test prereleases. Set `SIGNING_IDENTITY` and `NOTARY_PROFILE` to use the signed release flow below, or explicitly use `SIGNING_IDENTITY=-` for ad-hoc CI validation.
+Local builds default to `SIGNING_IDENTITY=local`: the first build creates a self-signed certificate and private key in a dedicated keychain under `~/Library/Application Support/Otter/local-signing`, then reuses them on subsequent builds. The directory and its keychain password are private to your user; no system trust settings are changed. Keep this directory to preserve the app's identity across rebuilds. macOS may ask for Documents access once when switching from an older ad-hoc build, but rebuilding with the same certificate keeps the same designated requirement. Ad-hoc signatures bind permissions to one binary hash, which changes when the app is rebuilt; see [Apple's code requirements note](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). `OTTER_SIGNING_DIR` can select a separate signing directory for tests. Local packages are not notarized and retain the `-unsigned.zip` suffix; distribute them only as explicitly labeled test prereleases. Set `SIGNING_IDENTITY` and `NOTARY_PROFILE` to use the signed release flow below, or explicitly use `SIGNING_IDENTITY=-` for ad-hoc CI validation.
 
 `scripts/release.sh` builds for the local architecture, generates the app icon, signs with a Developer ID Application certificate, submits for Apple notarization, staples the ticket and runs a Gatekeeper check, then writes a ZIP and its SHA-256. It does not upload to GitHub or launch the app.
 
 Install the signing certificate, with its private key, in the login keychain and set up a notarytool keychain profile, then run:
 
 ```sh
-SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="quiet-md" scripts/release.sh
+SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="otter" scripts/release.sh
 ```
 
 The script stops if signing or notarization fails; whatever is left in the failed run's directory must not be shipped.
@@ -69,7 +69,7 @@ To build both architectures sequentially on one Apple Silicon Mac, install the I
 
 ```sh
 rustup target add x86_64-apple-darwin
-export SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="quiet-md"
+export SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="otter"
 scripts/release.sh
 MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
 ```
@@ -93,7 +93,7 @@ Uses Inno Setup 7. In a Visual Studio x64 Developer PowerShell:
 
 Signing uses `signtool.exe` from the Windows SDK; `-SignTool` sets its path. The timestamp URL should be the certificate authority's RFC 3161 service (Certum in the example). The script signs the app, the installer and the uninstaller separately, checks the publisher, the trusted signature and the timestamp, and stops on any failure. The final installer and its SHA-256 go to `dist/windows/signed/` or `dist/windows/unsigned/`; the intermediate directories are not for release.
 
-The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Quiet.md` inside the system Documents folder.
+The installer lets you choose the location and an optional desktop shortcut, and by default installs for the current user only. Uninstalling keeps your documents. On Windows, documents live in `Otter` inside the system Documents folder.
 
 On every platform, never commit credentials, private keys or certificate files.
 
@@ -117,8 +117,8 @@ Each bump command prints the new version. Major and minor bumps reset the lower 
 
 ### Linux (experimental)
 
-Install Rust through rustup, then run `scripts/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `scripts/preview-linux.sh` for an isolated temporary library, or set `QUIET_MD_HOME` to reuse a test library. `scripts/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
+Install Rust through rustup, then run `scripts/linux-deps.sh` on Ubuntu/Debian or Arch-based systems. Run `scripts/preview-linux.sh` for an isolated temporary library, or set `OTTER_HOME` to reuse a test library. `scripts/package-linux.sh` produces a tarball and SHA-256 in `dist/linux`; it includes a desktop entry and a 512×512 icon generated with ImageMagick. The binary is dynamically linked; build on the oldest distribution you intend to support and check `runtime-libraries.txt` on the target system.
 
 The Linux build and full checks run on Ubuntu 22.04. `scripts/package-appimage.sh` also produces an x86_64 AppImage in `dist/linux`, using a pinned, SHA-256-verified linuxdeploy. It bundles shared dependencies and checks the payload against a glibc 2.35 baseline; graphics drivers remain system-provided. SHA-256 and dependency reports are generated alongside it. AppImage can be run after `chmod +x`; if FUSE is unavailable, use `--appimage-extract-and-run`. Install new versions manually for all package formats. Interactive testing has been done on Omarchy 4.5 with Wayland, floating windows and 250% scaling, including Chinese title input. GNOME Wayland, X11 and systems without Noto fonts still need interactive verification; this is not a claim of support for every desktop distribution. Software Vulkan (`vulkan-swrast` on Arch) is useful in VMs or when no hardware Vulkan driver is available. Global quick-note shortcuts are not supported on Linux yet.
 
-Linux support started in [PR #7](https://github.com/s1dashu/quiet-md/pull/7) by [VJ-2303](https://github.com/VJ-2303); maintainer follow-ups add desktop integration and runtime fixes.
+Linux support includes desktop integration and runtime fixes.

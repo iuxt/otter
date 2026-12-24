@@ -1,5 +1,5 @@
 //! Per-document version history. A snapshot is the previous on-disk text of
-//! a document, kept verbatim under `.quiet/history/<id>/`. The directory is its own
+//! a document, kept verbatim under `.otter/history/<id>/`. The directory is its own
 //! index: no global manifest to merge, back up or corrupt. Older builds do
 //! not read this directory, so the layout needs no FORMAT bump.
 
@@ -32,7 +32,7 @@ pub struct Version {
 /// Longest label kept; longer input is cut rather than refused.
 pub const MAX_LABEL: usize = 40;
 
-// `root` is the library's `.quiet/`; the 回收站's snapshots sit beside, not
+// `root` is the library's `.otter/`; the 回收站's snapshots sit beside, not
 // inside, `trash/`, whose entries are trashed documents.
 fn history_root(root: &Path) -> PathBuf { root.join("history") }
 fn trash_root(root: &Path) -> PathBuf { root.join("history-trash") }
@@ -231,7 +231,7 @@ mod tests {
     use super::*;
 
     fn lib() -> PathBuf {
-        let d = std::env::temp_dir().join(format!("quiet-versions-{}", uuid::Uuid::new_v4()));
+        let d = std::env::temp_dir().join(format!("otter-versions-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

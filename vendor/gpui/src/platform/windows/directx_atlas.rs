@@ -44,7 +44,7 @@ impl DirectXAtlas {
         }))
     }
 
-    // quiet.md: None for a texture that no longer exists (dropped by device lost)
+    // Otter: None for a texture that no longer exists (dropped by device lost)
     // instead of panicking on the index.
     pub(crate) fn get_texture_view(
         &self,

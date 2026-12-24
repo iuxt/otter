@@ -11,7 +11,7 @@ Each src/*.xml is one document (file name order = reading order). Placeholders:
   {{button:Action|url|text|color}}  inline button (OpenLink / DuplicatePage)
 Each referenced asset is copied to its document's UUID directory.
 
-The output is a Quiet.md library with virtual folder identities in quiet.json,
+The output is an Otter library with virtual folder identities in otter.json,
 fixed Notes/<UUID>.xml bodies and relative document links.
 """
 import datetime as dt, json, re, shutil, sys, time, uuid
@@ -142,6 +142,6 @@ for k, parent, _ in order:
     options = {key: value for key, value in meta.items() if key not in ("id", "created", "modified")}
     notes.append({"id": ids[k], "title": titles[k], "filename": f"{ids[k]}.xml", "parentId": ids[parent] if parent else None,
                   "createdAt": stamp(meta["created"]), "updatedAt": stamp(meta["modified"]), "options": options})
-manifest = {"version": 5, "notes": sorted(notes, key=lambda n: n["id"]), "trash": []}
-(out / "quiet.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
+manifest = {"version": 6, "notes": sorted(notes, key=lambda n: n["id"]), "trash": []}
+(out / "otter.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
 print(out)

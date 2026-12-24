@@ -79,8 +79,8 @@ jobs:
         with:
           name: macos-validation-packages
           path: |
-            dist-release/quiet-md-*-macos-*-unsigned.zip
-            dist-release/quiet-md-*-macos-*-unsigned.zip.sha256
+            dist-release/otter-*-macos-*-unsigned.zip
+            dist-release/otter-*-macos-*-unsigned.zip.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -138,8 +138,8 @@ jobs:
         with:
           name: windows-x64-package
           path: |
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe
-            dist/windows/unsigned/quiet-md-*-windows-x64-setup.exe.sha256
+            dist/windows/unsigned/otter-*-windows-x64-setup.exe
+            dist/windows/unsigned/otter-*-windows-x64-setup.exe.sha256
           if-no-files-found: error
           retention-days: 14
 

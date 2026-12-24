@@ -1,4 +1,4 @@
-//! 设置: preferences (`.quiet/preferences.json` in the library) and the
+//! 设置: preferences (`.otter/preferences.json` in the library) and the
 //! settings view — a category list in the sidebar, one page per category,
 //! each page a column of grouped rows. Only what a
 //! user really needs to change lives here.
@@ -399,7 +399,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
     let chip = |s: &'static str| div().px(sc(st.num("code.pad")).max(px(2.))).rounded(sc(st.num("code.radius"))).bg(st.color("code.bg").unwrap_or_else(|| st.token("code_chip")))
         .border_1().border_color(st.color("code.border").unwrap_or_else(|| st.token("code_chip_border"))).font_family(mono.clone()).text_color(st.color("code.color").unwrap_or(text)).child(s);
     let para = p(div().flex().flex_wrap().items_center())
-        .child(tr("Quiet.md 是一款", "Quiet.md is a "))
+        .child(tr("Otter 是一款", "Otter is a "))
         .child(div().font_weight(FontWeight(st.num("strong.weight"))).text_color(st.color("strong.color").unwrap_or(text)).child(tr("安静的本地笔记应用", "quiet, local notes app")))
         .child(tr("，", ", "))
         .child(tr("文档就是电脑上的文件。", "your notes are files. "))
@@ -424,7 +424,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .child(p(div()).child(label).when(done, |d| d.text_color(st.color("done.color").unwrap_or_else(|| st.token("todo_done"))).when(st.flag("done.strike"), |d| d.line_through())));
     let quote = div().flex().gap(sc((st.num("quote.indent") - st.num("quote.bar")).max(4.)))
         .child(div().flex_none().w(sc(st.num("quote.bar")).max(px(1.))).rounded(px(1.)).bg(st.color("quote.bar-color").unwrap_or_else(|| st.token("quote_bar"))))
-        .child(p(div()).text_color(st.color("quote.color").unwrap_or(text)).when(st.flag("quote.italic"), |d| d.italic()).child(tr("每一篇指南都是用 Quiet.md 写成的，放心修改。", "Every guide is written in Quiet.md. Edit them freely.")));
+        .child(p(div()).text_color(st.color("quote.color").unwrap_or(text)).when(st.flag("quote.italic"), |d| d.italic()).child(tr("每一篇指南都是用 Otter 写成的，放心修改。", "Every guide is written in Otter. Edit them freely.")));
     let callout = div().px(sc(st.num("callout.pad-x"))).py(sc(st.num("callout.pad-y"))).rounded(sc(st.num("callout.radius")))
         .bg(st.named("callout", "light-yellow").unwrap_or_else(|| st.token("code_chip")))
         .when(st.num("callout.border") > 0., |d| d.border(sc(st.num("callout.border")).max(px(1.))).border_color(st.named("border", "yellow").unwrap_or_else(|| st.token("code_chip_border"))))
@@ -457,7 +457,7 @@ fn sample_page(t: &themes::Theme, s: f32) -> Div {
         .border_1().border_color(st.color("pre.border").unwrap_or_else(|| st.token("code_border")))
         .font_family(mono.clone()).text_size(sc(st.num("pre.size"))).line_height(sc(st.num("pre.line"))).text_color(st.color("pre.color").unwrap_or_else(|| st.token("code_text")))
         .child(code_line("1", vec![tok("# ", syn("comment")), tok(tr("备份文档库", "back up your documents"), syn("comment"))]))
-        .child(code_line("2", vec![tok("cd ", syn("function")), tok("~/Documents ", text), tok("&& ", syn("keyword")), tok("tar ", syn("function")), tok("-czf ", syn("attr")), tok("\"Quiet.tar.gz\" ", syn("string")), tok("Quiet.md", text)]))
+        .child(code_line("2", vec![tok("cd ", syn("function")), tok("~/Documents ", text), tok("&& ", syn("keyword")), tok("tar ", syn("function")), tok("-czf ", syn("attr")), tok("\"Otter.tar.gz\" ", syn("string")), tok("Otter", text)]))
         .child(code_line("3", vec![tok("echo ", syn("function")), tok("\"done\"", syn("string"))]));
     // One column, like a page: a centred text column (the theme's width, scaled,
     // up to 760 so a wide frame isn't mostly margin) whose bottom fades into
@@ -945,8 +945,8 @@ impl Workspace {
             .child(group(None, vec![
                 row(tr("文档库文件夹", "Documents folder"), Some(location.into()), div().flex_none().flex().gap(px(8.))
                     .child(button("reveal-library", reveal).on_click(|_, _, cx| cx.reveal_path(&crate::store::Store::root_dir())))
-                    // A test run's library (`QUIET_MD_HOME`) is fixed: a restart would lose it.
-                    .when(std::env::var_os("QUIET_MD_HOME").is_none(), |d| d.child(button("change-library", tr("更改…", "Change…")).on_click(cx.listener(|w, _, _, cx| w.pick_library(cx)))))).into_any_element(),
+                    // A test run's library (`OTTER_HOME`) is fixed: a restart would lose it.
+                    .when(std::env::var_os("OTTER_HOME").is_none(), |d| d.child(button("change-library", tr("更改…", "Change…")).on_click(cx.listener(|w, _, _, cx| w.pick_library(cx)))))).into_any_element(),
                 row(tr("版本历史", "Version history"),
                     desc(tr("每篇文档保留的历史版本数（1–30 份）", "Snapshots kept for each document (1–30)")),
                     div().flex_none().flex().items_center().gap(px(12.))
@@ -969,7 +969,7 @@ impl Workspace {
     }
 
     /// 更改…: a folder picked as the next library; `library_in` decides
-    /// whether it is used as it is or gets a Quiet.md folder inside.
+    /// whether it is used as it is or gets an Otter folder inside.
     fn pick_library(&mut self, cx: &mut Context<Self>) {
         self.pick_settings_path(false, cx, |w, dir, cx| {
             let root = crate::onboarding::library_in(dir);
@@ -982,7 +982,7 @@ impl Workspace {
     fn about_page(&self, cx: &mut Context<Self>) -> AnyElement {
         div().w_full().flex().flex_col().gap(px(28.)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
-            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Quiet.md"))
+            .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Otter"))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), env!("CARGO_PKG_VERSION"))))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(if cfg!(target_os = "macos") { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your Mac.") }
                 else { tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Local-first notes: no account, your documents are files on your computer.") })))
@@ -1271,7 +1271,7 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
         "不再提示" => "Do not ask again",
         "放弃修改" => "Discard changes",
         "保存并返回" => "Save and return",
-        "Quiet.md · 快速笔记" => "Quiet.md · Quick note",
+        "Otter · 快速笔记" => "Otter · Quick note",
         "没有匹配结果，换个关键词试试吧" => "No results. Try another search term.",
         "本文被以下文档所引用" => "Referenced by these documents",
         "隐藏引用列表" => "Hide references",
@@ -1463,7 +1463,7 @@ pub(crate) fn localize(text: &str, english: bool) -> &str {
         "刚刚" => "just now",
         "文档不存在" => "Document not found",
         "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本" => "Another instance modified this document. The file was not overwritten. Save a copy or reload the version on disk.",
-        "这个文档库由更新版本的 Quiet.md 创建，部分内容可能无法正确显示，请升级后再编辑" => "These documents were created by a newer version of Quiet.md. Update the app before editing them.",
+        "这个文档库由更新版本的 Otter 创建，部分内容可能无法正确显示，请升级后再编辑" => "These documents were created by a newer version of Otter. Update the app before editing them.",
         _ => text,
     }
 }
@@ -1503,9 +1503,9 @@ fn diagnostic_for(message: &str, english: bool) -> String {
         ("LFS 客户端证书文件中没有 PEM 证书", "No PEM certificate found in the LFS client certificate file."),
         ("LFS 客户端私钥需要未加密的 PEM 文件: {}", "The LFS client key must be an unencrypted PEM file: {}"),
         ("请检查 LFS 客户端证书和私钥是否有效且匹配: {}", "Check that the LFS client certificate and private key are valid and match: {}"),
-        ("缺少文档库清单 quiet.json", "The library is missing its quiet.json manifest."),
+        ("缺少文档库清单 otter.json", "The library is missing its otter.json manifest."),
         ("不支持的文档库清单版本（当前为 {}，需要 {}）", "Unsupported library manifest version (found {}, expected {})."),
-        ("quiet.json 清单无效", "The quiet.json manifest is invalid."),
+        ("otter.json 清单无效", "The otter.json manifest is invalid."),
         ("远端文档库格式不兼容", "The remote library uses an unsupported format."),
         ("同步冲突：{} ({}) 的父文档已被移除", "Sync conflict: the parent of {} ({}) was removed."),
         ("同步冲突：{}", "Sync conflict: {}"),
@@ -1602,10 +1602,10 @@ mod localization_tests {
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
-        let source = "无法载入文档库清单 /tmp/我的笔记/quiet.json";
+        let source = "无法载入文档库清单 /tmp/我的笔记/otter.json";
         assert_eq!(diagnostic_for(source, false), source);
-        assert_eq!(diagnostic_for(source, true), "Could not load the library manifest /tmp/我的笔记/quiet.json");
-        assert_eq!(diagnostic_for("不支持的文档库清单版本（当前为 4，需要 5）", true), "Unsupported library manifest version (found 4, expected 5).");
+        assert_eq!(diagnostic_for(source, true), "Could not load the library manifest /tmp/我的笔记/otter.json");
+        assert_eq!(diagnostic_for("不支持的文档库清单版本（当前为 5，需要 6）", true), "Unsupported library manifest version (found 5, expected 6).");
         assert_eq!(diagnostic_for("unknown OS error", true), "unknown OS error");
     }
 

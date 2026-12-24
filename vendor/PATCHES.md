@@ -1,6 +1,6 @@
 # vendor 补丁
 
-`vendor/gpui`、`vendor/taffy`、`vendor/xattr` 和 `vendor/block` 均取自 crates.io，并打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。补丁处都带 `quiet.md:` 注释；完整列表以下表和 diff 为准。
+`vendor/gpui`、`vendor/taffy`、`vendor/xattr` 和 `vendor/block` 均取自 crates.io，并打了本地补丁。项目通过 `Cargo.toml` 的 `[patch.crates-io]` 使用这些目录。补丁处都带 `Otter:` 注释；完整列表以下表和 diff 为准。
 
 和上游对比：
 
@@ -89,7 +89,7 @@ diff -ru $R/block-0.1.6/src vendor/block/src
 
 ## gpui-excalidraw 0.1.9
 
-`vendor/gpui-excalidraw` 取自 [LittleGuest/gpui-excalidraw](https://github.com/LittleGuest/gpui-excalidraw/tree/2641e1b9c00b51e5e8329094a7d88cd1223ed630)。只保留场景、几何、手绘路径和 SVG/PNG 渲染所需的 Rust 模块。用本地 `quiet_excalidraw` crate 暴露这部分代码，界面、字体与图标由 Quiet.md 提供。
+`vendor/gpui-excalidraw` 取自 [LittleGuest/gpui-excalidraw](https://github.com/LittleGuest/gpui-excalidraw/tree/2641e1b9c00b51e5e8329094a7d88cd1223ed630)。只保留场景、几何、手绘路径和 SVG/PNG 渲染所需的 Rust 模块。用本地 `otter_excalidraw` crate 暴露这部分代码，界面、字体与图标由 Otter 提供。导出 SVG 时，画框和标签的裁剪路径 ID 分别使用 `otter-frame-` 和 `otter-label-` 前缀。
 
 - 默认箭头按 Excalidraw 的开放式双翼绘制，短线按末段长度缩小并加宽夹角。导出预览共用一次 SVG 解析，按实际栅格化规则计算三个 PNG 倍率的尺寸。
 - 画板字体为汉字匹配手写、标准、等宽或展示用系统字体。画布与 SVG/PNG 共用字体候选及字形分段规则，混排时保留原西文字体。

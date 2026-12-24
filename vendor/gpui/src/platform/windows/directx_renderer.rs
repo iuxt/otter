@@ -45,7 +45,7 @@ pub(crate) struct DirectXRenderer {
     pipelines: DirectXRenderPipelines,
     direct_composition: Option<DirectComposition>,
     font_info: &'static FontInfo,
-    // quiet.md: true while `devices` / `resources` have been dropped by device-lost
+    // Otter: true while `devices` / `resources` have been dropped by device-lost
     // handling and not yet recreated; nothing may touch them then. `retry_devices`
     // holds the new devices when recovery gave up, so a later draw tries again.
     released: bool,
@@ -66,12 +66,12 @@ pub(crate) struct DirectXRendererDevices {
 struct DirectXResources {
     // Direct3D rendering objects
     swap_chain: IDXGISwapChain1,
-    // quiet.md: None after a failed ResizeBuffers (was ManuallyDrop and got
+    // Otter: None after a failed ResizeBuffers (was ManuallyDrop and got
     // released a second time when the resources were dropped).
     render_target: Option<ID3D11Texture2D>,
     render_target_view: [Option<ID3D11RenderTargetView>; 1],
 
-    // quiet.md: the path textures (window-sized, MSAA 4x) are only made while
+    // Otter: the path textures (window-sized, MSAA 4x) are only made while
     // frames draw paths and dropped a second after.
     path_textures: Option<PathTextures>,
     path_last_used: Option<std::time::Instant>,
@@ -237,12 +237,12 @@ impl DirectXRenderer {
                 );
             },
         );
-        // quiet.md: keep the devices so the next draw tries again instead of
+        // Otter: keep the devices so the next draw tries again instead of
         // leaving the window blank for good.
         self.retry_devices = (!recovered).then(|| directx_devices.clone());
     }
 
-    // quiet.md: Ok when frames can be drawn. Retries a recovery that gave up, and
+    // Otter: Ok when frames can be drawn. Retries a recovery that gave up, and
     // remakes the render target after a ResizeBuffers that failed while the device
     // was going away (the device-lost message comes later, from the vsync thread).
     fn ensure_drawable(&mut self) -> Result<()> {
@@ -269,10 +269,10 @@ impl DirectXRenderer {
     }
 
     fn handle_device_lost_impl(&mut self, directx_devices: &DirectXDevices) -> Result<()> {
-        // quiet.md: remembered from `new`; `direct_composition` is already taken when
+        // Otter: remembered from `new`; `direct_composition` is already taken when
         // a failed attempt is retried.
         let disable_direct_composition = self.disable_direct_composition;
-        // quiet.md: the old objects are dropped once; a retry after a failed attempt
+        // Otter: the old objects are dropped once; a retry after a failed attempt
         // finds them gone (they used to be dropped again, a double release).
         if !self.released { unsafe {
             #[cfg(debug_assertions)]
@@ -294,7 +294,7 @@ impl DirectXRenderer {
             ManuallyDrop::drop(&mut self.devices);
         } }
         self.released = true;
-        // quiet.md: the window may have changed size while the device was gone
+        // Otter: the window may have changed size while the device was gone
         // (resize skips a released renderer), so size the new swap chain to it.
         let (width, height) = client_size(self.hwnd).unwrap_or((self.resources.width, self.resources.height));
 
@@ -371,7 +371,7 @@ impl DirectXRenderer {
     }
 
     pub(crate) fn resize(&mut self, new_size: Size<DevicePixels>) -> Result<()> {
-        // quiet.md: recovery sizes the new swap chain from the window itself.
+        // Otter: recovery sizes the new swap chain from the window itself.
         if self.released { return Ok(()); }
         let width = new_size.width.0.max(1) as u32;
         let height = new_size.height.0.max(1) as u32;
@@ -385,7 +385,7 @@ impl DirectXRenderer {
         unsafe { self.devices.device_context.OMSetRenderTargets(None, None) };
         self.resources.render_target = None;
         self.resources.render_target_view = [None];
-        // quiet.md: the path textures are window-sized too; drop them now so a failed
+        // Otter: the path textures are window-sized too; drop them now so a failed
         // resize doesn't leave them at the old size.
         self.resources.path_textures = None;
 
@@ -455,7 +455,7 @@ impl DirectXRenderer {
         )
     }
 
-    /// quiet.md: makes the path textures on the first frame with paths, drops
+    /// Otter: makes the path textures on the first frame with paths, drops
     /// them once no frame has drawn any for a second.
     fn prepare_path_textures(&mut self, scene: &Scene) -> Result<()> {
         let now = std::time::Instant::now();
@@ -603,7 +603,7 @@ impl DirectXRenderer {
         texture_id: AtlasTextureId,
         sprites: &[MonochromeSprite],
     ) -> Result<()> {
-        // quiet.md: a scene painted before device lost can name atlas textures that
+        // Otter: a scene painted before device lost can name atlas textures that
         // are gone now; skip them, the next full frame uploads again.
         let Some(texture_view) = self.atlas.get_texture_view(texture_id) else { return Ok(()) };
         if sprites.is_empty() {
@@ -629,7 +629,7 @@ impl DirectXRenderer {
         texture_id: AtlasTextureId,
         sprites: &[PolychromeSprite],
     ) -> Result<()> {
-        // quiet.md: a scene painted before device lost can name atlas textures that
+        // Otter: a scene painted before device lost can name atlas textures that
         // are gone now; skip them, the next full frame uploads again.
         let Some(texture_view) = self.atlas.get_texture_view(texture_id) else { return Ok(()) };
         if sprites.is_empty() {
@@ -1060,7 +1060,7 @@ impl Drop for DirectXRenderer {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         if !self.released { report_live_objects(&self.devices.device).ok(); }
-        // quiet.md: a renderer still waiting for device-lost recovery has already
+        // Otter: a renderer still waiting for device-lost recovery has already
         // dropped these.
         if self.released { return; }
         unsafe {
@@ -1077,7 +1077,7 @@ impl Drop for DirectXResources {
     }
 }
 
-// quiet.md: the window's client area in device pixels, for sizing a swap chain
+// Otter: the window's client area in device pixels, for sizing a swap chain
 // recreated after device lost.
 fn client_size(hwnd: HWND) -> Option<(u32, u32)> {
     let mut rect = windows::Win32::Foundation::RECT::default();
@@ -1591,7 +1591,7 @@ pub(crate) mod shader_resources {
             );
 
             let ret = D3DCompileFromFile(
-                // quiet.md: wide path, a checkout under a non-ASCII folder works too.
+                // Otter: wide path, a checkout under a non-ASCII folder works too.
                 &HSTRING::from(shader_path.as_os_str()),
                 None,
                 include_handler,

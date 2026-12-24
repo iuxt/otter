@@ -2436,7 +2436,7 @@ impl Interactivity {
                             delta_y = delta.x;
                         }
                     }
-                    // quiet.md: a container that scrolls on one axis only takes
+                    // Otter: a container that scrolls on one axis only takes
                     // gestures that lean its way. Otherwise a mouse wheel over a
                     // wide table turned into sideways scrolling, and a trackpad
                     // swipe's small sideways drift slid the table while the page

@@ -4,7 +4,7 @@ use crate::{model::{Document, RichText}, store::Store};
 struct Library(PathBuf);
 impl Library {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("quiet-git-test-{}", uuid::Uuid::new_v4()));
+        let path = std::env::temp_dir().join(format!("otter-git-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap(); Self(path)
     }
     fn store(&self) -> Store { Store::open_at(self.0.clone()).unwrap() }
@@ -30,7 +30,7 @@ fn opening_a_library_initializes_local_git_and_its_rules() {
     for path in ["Images/test.png", "Files/dir/file.bin", "Drawings/test.excalidraw"] {
         assert_eq!(repo.repo.get_attr(Path::new(path), "filter", git2::AttrCheckFlags::empty()).unwrap(), Some("lfs"));
     }
-    for path in ["private.txt", ".quiet/format.json", ".quiet/.lock", ".quiet/history/old.xml", ".quiet/trash/old.xml", ".quiet/remote-images/cache.part"] {
+    for path in ["private.txt", ".otter/format.json", ".otter/.lock", ".otter/history/old.xml", ".otter/trash/old.xml", ".otter/remote-images/cache.part"] {
         assert!(repo.repo.status_should_ignore(Path::new(path)).unwrap(), "{path}");
     }
     for path in [MANIFEST, "Notes/current.xml", "Images/current.png"] {
@@ -580,7 +580,7 @@ fn commits_use_lfs_pointers_and_history_tracks_ids_across_moves() {
     let range = repo.history_page(&first, 0, 20, || true).unwrap().entries[0].range;
     std::fs::write(lib.0.join("Images/picture.png"), b"working copy").unwrap();
     let RevisionFile::Image(cached) = repo.revision_file(range, "Images/picture.png", || true).unwrap() else { panic!() };
-    assert!(cached.starts_with(repo.root.join(".quiet/git-preview")));
+    assert!(cached.starts_with(repo.root.join(".otter/git-preview")));
     assert_eq!(std::fs::read(cached).unwrap(), b"picture bytes");
     assert_eq!(std::fs::read(lib.0.join("Images/picture.png")).unwrap(), b"working copy");
     let folder = store.create_from_in(&doc("Moved"), None).unwrap(); store.set_parent(&id, Some(&folder)).unwrap();
@@ -752,14 +752,14 @@ fn local_push_clone_pull_and_divergence_keep_documents_and_resources_safe() {
     let server = Library::new(); Repository::init_bare(&server.0).unwrap();
     let first = Library::new(); let mut a = first.store(); a.enable_git().unwrap();
     let id = a.create_from(&doc("Original")).unwrap();
-    std::fs::create_dir_all(first.0.join(".quiet/remote-images")).unwrap();
+    std::fs::create_dir_all(first.0.join(".otter/remote-images")).unwrap();
     std::fs::create_dir_all(first.0.join("Images")).unwrap();
     std::fs::create_dir_all(first.0.join("Files")).unwrap();
-    std::fs::create_dir_all(first.0.join(".quiet/thumbs")).unwrap();
+    std::fs::create_dir_all(first.0.join(".otter/thumbs")).unwrap();
     std::fs::write(first.0.join("Images/test.png"), b"original image").unwrap();
-    std::fs::write(first.0.join(".quiet/remote-images/fetch.part"), b"partial download").unwrap();
+    std::fs::write(first.0.join(".otter/remote-images/fetch.part"), b"partial download").unwrap();
     std::fs::write(first.0.join("Files/report.pdf"), b"attachment").unwrap();
-    std::fs::write(first.0.join(".quiet/thumbs/local.png"), b"thumbnail").unwrap();
+    std::fs::write(first.0.join(".otter/thumbs/local.png"), b"thumbnail").unwrap();
     let drawing = Store::save_drawing(&first.0, &id, b"drawing source", 400, 200).unwrap();
     assert!(drawing.source.starts_with("Drawings/"));
     configure(&first.git(), &server.0); first.git().commit("initial").unwrap(); first.git().push(&Auth::default()).unwrap();
@@ -770,8 +770,8 @@ fn local_push_clone_pull_and_divergence_keep_documents_and_resources_safe() {
     assert_eq!(std::fs::read(second.0.join("Images/test.png")).unwrap(), b"original image");
     assert_eq!(std::fs::read(second.0.join("Files/report.pdf")).unwrap(), b"attachment");
     assert_eq!(std::fs::read(second.0.join(&drawing.source)).unwrap(), b"drawing source");
-    assert!(!second.0.join(".quiet/remote-images/fetch.part").exists());
-    assert!(!second.0.join(".quiet/thumbs").exists());
+    assert!(!second.0.join(".otter/remote-images/fetch.part").exists());
+    assert!(!second.0.join(".otter/thumbs").exists());
     assert!(second.git().status().unwrap().changes.is_empty());
     let attachment = second.0.join("Files/report.pdf");
     std::fs::File::options().write(true).open(&attachment).unwrap()
@@ -1028,13 +1028,13 @@ fn discarding_manifest_moves_snapshots_and_labels_in_both_directions() {
         assert_eq!(s.version_document(&id, &name).unwrap().title.text, "Active");
     };
     store.delete(&id).unwrap();
-    store.git_discard("quiet.json").unwrap();
+    store.git_discard("otter.json").unwrap();
     assert!(store.load(&id).is_ok());
     check(&store);
     store.delete(&id).unwrap();
     repo.commit("trash").unwrap();
     store.restore(&id).unwrap();
-    store.git_discard("quiet.json").unwrap();
+    store.git_discard("otter.json").unwrap();
     assert_eq!(store.list_trash().len(), 1);
     check(&store);
 }
@@ -1055,7 +1055,7 @@ fn reopening_after_an_external_manifest_checkout_recovers_snapshots_and_labels()
             s.restore(&id).unwrap();
         } else { s.delete(&id).unwrap(); }
         drop(s);
-        repo.discard("quiet.json").unwrap();
+        repo.discard("otter.json").unwrap();
         s = lib.store();
         assert_eq!(!s.list_trash().is_empty(), trashed);
         assert_eq!(s.versions(&id).len(), 1);
@@ -1086,14 +1086,14 @@ fn historical_images_and_titles_are_independent_of_current_files() {
     let diff = repo.range_preview_while(range, &format!("Notes/{id}.xml"), || true).unwrap().formatted.unwrap();
     for (doc, expected) in [(diff.old, "old picture"), (diff.new, "current picture")] {
         let src = &doc.asset_sources()[0];
-        assert!(src.starts_with(".quiet/git-preview/"));
+        assert!(src.starts_with(".otter/git-preview/"));
         assert_eq!(std::fs::read(lib.0.join(src)).unwrap(), expected.as_bytes());
     }
     let version = store.git_versions(&id).unwrap().into_iter().find(|v| v.name.ends_with(&commit)).unwrap();
     let preview = store.version_document(&id, &version.name).unwrap();
     assert_eq!(preview.title.text, "Old title");
     let source = &preview.asset_sources()[0];
-    assert!(source.starts_with(".quiet/git-preview/"));
+    assert!(source.starts_with(".otter/git-preview/"));
     assert_eq!(std::fs::read(lib.0.join(source)).unwrap(), b"old picture");
     assert_eq!(std::fs::read(lib.0.join("Images/image.png")).unwrap(), b"current picture");
     let restored = store.restore_version(&id, &version.name).unwrap();
@@ -1148,7 +1148,7 @@ fn drawing_history_reads_assets_without_materializing_previews() {
     let BlockKind::Drawing(new_draw) = &historical.blocks[0].kind else { panic!("expected a drawing") };
     assert!(new_draw.preview.is_empty());
     assert_eq!(crate::store::read_drawing_asset(&lib.0, &new_draw.source, 1024).unwrap(), b"second drawing");
-    assert!(!lib.0.join(".quiet/git-preview").exists());
+    assert!(!lib.0.join(".otter/git-preview").exists());
     let final_source = b"third drawing";
     let latest = Store::update_drawing(&lib.0, &id, &drawing.source, &Pointer::of(b"second drawing"), final_source, 200, 400).unwrap();
     assert_eq!(latest, next);
@@ -1186,7 +1186,7 @@ fn historical_images_with_windows_paths_use_committed_assets() {
         let version = store.git_versions(&id).unwrap().into_iter().find(|v| v.name.ends_with(&commit)).unwrap();
         let preview = store.version_document(&id, &version.name).unwrap();
         let source = &preview.asset_sources()[0];
-        assert!(source.starts_with(".quiet/git-preview/"), "{source}");
+        assert!(source.starts_with(".otter/git-preview/"), "{source}");
         assert_eq!(std::fs::read(lib.0.join(source)).unwrap(), b"old picture");
         let restored = store.restore_version(&id, &version.name).unwrap();
         let source = &restored.asset_sources()[0];
@@ -1217,14 +1217,14 @@ fn failed_fast_forward_restores_files_head_and_index() {
 
 #[test]
 fn embedded_operations_run_with_an_empty_path() {
-    if std::env::var_os("QUIET_GIT_TEST_NO_COMMANDS").is_some() {
+    if std::env::var_os("OTTER_GIT_TEST_NO_COMMANDS").is_some() {
         local_push_clone_pull_and_divergence_keep_documents_and_resources_safe();
         return;
     }
     let bin = Library::new();
     let result = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "git::tests::embedded_operations_run_with_an_empty_path", "--nocapture"])
-        .env("PATH", &bin.0).env("QUIET_GIT_TEST_NO_COMMANDS", "1").output().unwrap();
+        .env("PATH", &bin.0).env("OTTER_GIT_TEST_NO_COMMANDS", "1").output().unwrap();
     assert!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
 }
 
@@ -1427,7 +1427,7 @@ fn change_previews_follow_drawing_versions_through_permanent_deletion() {
     assert!(new.is_none());
     assert_eq!(read(&old.unwrap()), b"edited");
     assert_eq!(drawings(), [(Kind::Removed, b"edited".to_vec())]);
-    assert!(!lib.0.join(&board).exists() && !lib.0.join(".quiet/git-preview").exists());
+    assert!(!lib.0.join(&board).exists() && !lib.0.join(".otter/git-preview").exists());
 }
 
 #[test]
@@ -1517,11 +1517,11 @@ fn legacy_git_settings_are_imported_once_and_saved_with_the_mirror() {
     let ca_slash = "http.https://lfs.example.invalid:8443/.sslCAInfo";
     repo.repo.remote("origin", remote).unwrap();
     let mut local = repo.repo.config().unwrap().open_level(git2::ConfigLevel::Local).unwrap();
-    for (key, value) in [("user.name", "Original"), ("user.email", "notes@example.invalid"), ("quiet.sshKey", "~/.ssh/notes"),
+    for (key, value) in [("user.name", "Original"), ("user.email", "notes@example.invalid"), ("otter.sshKey", "~/.ssh/notes"),
         ("lfs.url", endpoint), (ca, "/tmp/notes-ca.crt"), ("filter.lfs.process", "git-lfs filter-process")] {
         local.set_str(key, value).unwrap();
     }
-    let settings = lib.0.join(".quiet/git.json");
+    let settings = lib.0.join(".otter/git.json");
     assert!(!settings.exists());
     let store = Store::open_library_at(lib.0.clone()).unwrap();
     assert!(store.warnings.is_empty());
@@ -1536,7 +1536,7 @@ fn legacy_git_settings_are_imported_once_and_saved_with_the_mirror() {
     assert_eq!(std::fs::read(&settings).unwrap(), original);
     assert_eq!(repo.status().unwrap().remote, remote);
     store.create_from(&doc("A note")).unwrap();
-    store.git_commit("From Quiet.md").unwrap().unwrap();
+    store.git_commit("From Otter").unwrap().unwrap();
     assert_eq!(repo.repo.head().unwrap().peel_to_commit().unwrap().author().name().unwrap(), "Original");
 
     saved.name = " Updated ".into();
@@ -1559,12 +1559,12 @@ fn ssh_and_ca_configuration_round_trip_without_saving_secrets() {
     let repo = lib.git();
     let path = repo.repo.path().join("config");
     let mut config = Config { remote: "ssh://git@git.example.invalid:2222/iuxt/notebook.git".into(),
-        name: "Test".into(), email: "test@example.invalid".into(), ssh_key: "~/.ssh/notes_key".into(), lfs_ca_info: "/tmp/quiet-test-ca.crt".into(), ..Default::default() };
+        name: "Test".into(), email: "test@example.invalid".into(), ssh_key: "~/.ssh/notes_key".into(), lfs_ca_info: "/tmp/otter-test-ca.crt".into(), ..Default::default() };
     repo.configure(&config).unwrap();
     let bare = "http.https://git.example.invalid.sslCAInfo";
     let slash = "http.https://git.example.invalid/.sslCAInfo";
-    let bare_section = "[http \"https://git.example.invalid\"]\n\tsslCAInfo = /tmp/quiet-test-ca.crt\n";
-    let slash_section = "[http \"https://git.example.invalid/\"]\n\tsslCAInfo = /tmp/quiet-test-ca.crt\n";
+    let bare_section = "[http \"https://git.example.invalid\"]\n\tsslCAInfo = /tmp/otter-test-ca.crt\n";
+    let slash_section = "[http \"https://git.example.invalid/\"]\n\tsslCAInfo = /tmp/otter-test-ca.crt\n";
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains(bare_section) && text.contains(slash_section));
 
@@ -1589,12 +1589,12 @@ fn ssh_and_ca_configuration_round_trip_without_saving_secrets() {
 #[ignore = "local SSH + TLS fixture: python3 tools/harness/git_ssh.py"]
 fn ssh_push_clone_pull_with_self_signed_lfs() {
     // This ignored fixture runs alone in its own test process; redirect libgit2's global config to the temporary server directory.
-    let config_dir = std::env::var("QUIET_MD_TEST_CONFIG_DIR").unwrap();
+    let config_dir = std::env::var("OTTER_TEST_CONFIG_DIR").unwrap();
     unsafe { git2::opts::set_search_path(git2::ConfigLevel::Global, config_dir).unwrap(); }
-    let remote = std::env::var("QUIET_MD_TEST_REMOTE").unwrap();
-    let ca = std::env::var("QUIET_MD_TEST_CA").unwrap();
-    let key = std::env::var("QUIET_MD_TEST_KEY").unwrap();
-    let server = std::env::var("QUIET_MD_TEST_BARE").unwrap();
+    let remote = std::env::var("OTTER_TEST_REMOTE").unwrap();
+    let ca = std::env::var("OTTER_TEST_CA").unwrap();
+    let key = std::env::var("OTTER_TEST_KEY").unwrap();
+    let server = std::env::var("OTTER_TEST_BARE").unwrap();
     let bare = Repository::init_bare(server).unwrap();
     let mut config = Config { name: "SSH Test".into(), email: "ssh@example.invalid".into(), remote, ssh_key: key, lfs_ca_info: ca, ..Default::default() };
     let auth = Auth { ssh_passphrase: "test-key-password".into(), ..Default::default() };
@@ -1603,7 +1603,7 @@ fn ssh_push_clone_pull_with_self_signed_lfs() {
     std::fs::create_dir_all(source.0.join("Images")).unwrap();
     std::fs::write(source.0.join("Images/photo.png"), b"first picture").unwrap();
     let repo = source.git(); repo.configure(&config).unwrap(); repo.commit("first").unwrap();
-    let known_path = PathBuf::from(std::env::var("QUIET_MD_GIT_KNOWN_HOSTS").unwrap());
+    let known_path = PathBuf::from(std::env::var("OTTER_GIT_KNOWN_HOSTS").unwrap());
     let known = std::fs::read(&known_path).unwrap(); std::fs::write(&known_path, "").unwrap();
     assert!(repo.push(&auth).is_err());
     let rejected = Library::new(); assert!(LibraryRepo::clone_configured(&config, &rejected.0, &auth).is_err());
@@ -1612,7 +1612,7 @@ fn ssh_push_clone_pull_with_self_signed_lfs() {
     repo.configure(&bad).unwrap(); assert!(repo.push(&auth).is_err());
     repo.configure(&config).unwrap();
     assert!(repo.push(&Auth { ssh_passphrase: "wrong-passphrase".into(), ..Default::default() }).is_err());
-    let endpoint = std::env::var("QUIET_MD_TEST_TLS").unwrap();
+    let endpoint = std::env::var("OTTER_TEST_TLS").unwrap();
     let mut tls_config = git2::Config::open(&source.0.join(".git/test-tls-config")).unwrap();
     let tls_check = url::Url::parse(&endpoint).unwrap().join("/tls-check").unwrap();
     let check_tls = |config: &git2::Config, url: &url::Url| transport::http_agent(&Config::default(), config, &tls_check.origin(), url.as_str()).unwrap().get(url.as_str()).call();
@@ -1690,13 +1690,13 @@ fn trash_is_committed_synced_and_restored_with_original_bytes_and_folders() {
     let mut b = second.store();
     a.delete(&folder).unwrap();
     let repo = first.git();
-    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "quiet.json");
+    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "otter.json");
     let commit = repo.commit("move to trash").unwrap().unwrap(); repo.push(&Auth::default()).unwrap();
     let tree = repo.repo.find_commit(Oid::from_str(&commit).unwrap()).unwrap().tree().unwrap();
     for (id, ext, bytes) in &bodies {
         let path = format!("Notes/{id}.{ext}");
         assert_eq!(repo.repo.find_blob(tree.get_path(Path::new(&path)).unwrap().id()).unwrap().content(), bytes);
-        assert!(tree.get_path(Path::new(&format!(".quiet/trash/{id}.{ext}"))).is_err());
+        assert!(tree.get_path(Path::new(&format!(".otter/trash/{id}.{ext}"))).is_err());
     }
     assert!(b.git_pull(&Auth::default()).unwrap()); assert!(b.list().is_empty()); assert_eq!(b.list_trash()[0].id, folder);
     assert_eq!(b.load_trash(&xml).unwrap().title.text, "XML");
@@ -1734,7 +1734,7 @@ fn clone_and_pull_refuse_unsupported_manifests_and_history_skips_them() {
     let current = parent.tree().unwrap();
     let mut manifest = Manifest::parse(&original).unwrap();
     let author = Signature::now("Test", "test@example.invalid").unwrap();
-    for version in [1, 2, 3, crate::manifest::VERSION + 1] {
+    for version in (1..crate::manifest::VERSION).chain([crate::manifest::VERSION + 1]) {
         manifest.version = version;
         let metadata = bare.blob(&serde_json::to_vec(&manifest).unwrap()).unwrap();
         let mut root = bare.treebuilder(Some(&current)).unwrap();
@@ -1758,7 +1758,7 @@ fn clone_and_pull_refuse_unsupported_manifests_and_history_skips_them() {
 }
 
 #[test]
-fn a_current_worktree_can_commit_on_top_of_v4_git_history() {
+fn a_current_worktree_can_commit_on_top_of_older_git_history() {
     let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
     let id = store.create_from(&doc("Current format")).unwrap();
     let server = Library::new(); Repository::init_bare(&server.0).unwrap();
@@ -1767,12 +1767,12 @@ fn a_current_worktree_can_commit_on_top_of_v4_git_history() {
     let head = repo.repo.head().unwrap().peel_to_commit().unwrap();
     let tree = head.tree().unwrap();
     let mut manifest = Manifest::parse(&std::fs::read(lib.0.join(MANIFEST)).unwrap()).unwrap();
-    manifest.version = 4;
+    manifest.version = crate::manifest::VERSION - 1;
     let mut builder = repo.repo.treebuilder(Some(&tree)).unwrap();
     builder.insert(MANIFEST, repo.repo.blob(&serde_json::to_vec_pretty(&manifest).unwrap()).unwrap(), 0o100644).unwrap();
     let previous = repo.repo.find_tree(builder.write().unwrap()).unwrap();
     let author = Signature::now("Test", "test@example.invalid").unwrap();
-    let old = repo.repo.commit(Some("HEAD"), &author, &author, "v4", &previous, &[&head]).unwrap();
+    let old = repo.repo.commit(Some("HEAD"), &author, &author, "previous format", &previous, &[&head]).unwrap();
     let mut index = repo.repo.index().unwrap(); index.read_tree(&previous).unwrap(); index.write().unwrap();
 
     let commit = store.git_commit("publish current worktree").unwrap().unwrap();

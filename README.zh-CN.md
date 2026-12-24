@@ -1,4 +1,4 @@
-<h1 align="center">Quiet.md</h1>
+<h1 align="center">Otter</h1>
 
 <p align="center">
   <b>一个又快又安静的本地笔记应用。</b><br>
@@ -35,17 +35,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="100%" alt="Quiet.md 的主页：左侧是文档树，右侧列出文档。">
+  <img src="docs/images/home.png" width="100%" alt="Otter 的主页：左侧是文档树，右侧列出文档。">
 </p>
 
 > [!NOTE]
 > 遇到 bug 或有想法，欢迎[提 issue](https://github.com/iuxt/quiet-md/issues)，更欢迎直接提 PR，一起把它打磨好。
 
-## 为什么是 Quiet.md
+## 为什么是 Otter
 
 **⚡ 快，原生的那种快。** 整个界面由 Rust 和 [GPUI](https://www.gpui.rs/) 直接用 GPU 绘制，没有 WebView、没有 Electron。百万字文档实测中，输入、删除和滚动的帧处理 P95 均低于 6 ms。
 
-**🔒 本地优先，文件归你。** 没有账号，没有云端，默认不联网。文档库就是电脑上的一个普通文件夹：`quiet.json` 管理文档层级和显示标题，正文固定存放在 `Notes/<UUID>.xml`。图片、文件附件和画板源文件分别存放在库根目录的 `Images/`、`Files/` 和 `Drawings/`。移动、重命名只修改元数据。用 Git、iCloud、坚果云或任何同步工具管理都可以，哪天不用了，文件也还在。
+**🔒 本地优先，文件归你。** 没有账号，没有云端，默认不联网。文档库就是电脑上的一个普通文件夹：`otter.json` 管理文档层级和显示标题，正文固定存放在 `Notes/<UUID>.xml`。图片、文件附件和画板源文件分别存放在库根目录的 `Images/`、`Files/` 和 `Drawings/`。移动、重命名只修改元数据。用 Git、iCloud、坚果云或任何同步工具管理都可以，哪天不用了，文件也还在。
 
 **📝 兼容飞书 DocxXML，完整的富文本编辑器。** 笔记直接以飞书文档的 DocxXML 格式保存，从飞书复制粘贴、导入导出都能保留结构。标题、待办、表格、分栏、高亮块、代码、公式、图片和附件，写文档常用的块都有。
 
@@ -61,16 +61,18 @@
 
 | 平台 | 安装包 | 系统要求 |
 |---|---|---|
-| **macOS**（Apple Silicon） | [quiet-md-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
-| **Windows**（x64） | [quiet-md-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 1809 及以上 |
-| **Linux**（x86_64，实验性） | [quiet-md-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
-| **macOS**（Intel） | [quiet-md-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
+| **macOS**（Apple Silicon） | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
+| **Windows**（x64） | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 1809 及以上 |
+| **Linux**（x86_64，实验性） | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
+| **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
 
-- **macOS**：解压后把 `quiet.md.app` 拖进「应用程序」。安装包采用 ad-hoc 签名，未经 Apple 公证。
+- **macOS**：解压后把 `Otter.app` 拖进「应用程序」。安装包采用 ad-hoc 签名，未经 Apple 公证。
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
-- **Linux**（实验性）：`chmod +x quiet-md-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动下载安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
+- **Linux**（实验性）：`chmod +x otter-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动下载安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 
-当前提供 [iuxt/quiet-md Releases](https://github.com/iuxt/quiet-md/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
+当前提供 [Otter Releases](https://github.com/iuxt/quiet-md/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
+
+> Otter 默认在 `~/Documents/Otter` 创建新文档库，只支持[第 6 版文档库格式](docs/FORMAT.md)。旧库保留在原处，需单独迁移。
 
 首次启动时可以选择界面语言、文档库位置和随手记快捷键，也可以手动选择文件夹，将其中的 Markdown 笔记导入为 DocxXML 文档。
 
@@ -98,7 +100,7 @@
 
 ## 功能
 
-- **Git 备份**：打开尚无仓库的文档库时，Quiet.md 会初始化本地 Git。可在「设置 › Git」中配置提交作者和远端，手动提交和同步，在版本历史中查看提交。图片、附件和画板使用内置 Git LFS。详见 [Git 指南](docs/GIT.md)。
+- **Git 备份**：打开尚无仓库的文档库时，Otter 会初始化本地 Git。可在「设置 › Git」中配置提交作者和远端，手动提交和同步，在版本历史中查看提交。图片、附件和画板使用内置 Git LFS。详见 [Git 指南](docs/GIT.md)。
 
 - **编辑**：标题、有序 / 无序列表、待办、引用、代码块（语法高亮）、LaTeX 公式、表格（可合并单元格）、高亮块、分栏、图片、附件、封面。支持 `#`、`-`、`[]`、`>` 等 Markdown 快捷输入和 `/` 斜杠菜单。
 - 在 DocxXML 笔记中用 `/画板` 插入**画板**。可以绘制图形、箭头、手绘笔迹和文字，也可导入 `.excalidraw`。保存后正文显示预览，单击选中画板，双击继续编辑。画板里的「导出」可以取回可编辑的 `.excalidraw` 文件。
@@ -108,11 +110,9 @@
 - **快捷键**：按 `⌘ /`（Windows 上是 `Ctrl+/`）查看全部快捷键，每一个都能改。快捷键在 Windows 上用 Ctrl 代替 ⌘、Alt 代替 ⌥，应用会按当前系统显示快捷键。
 - **主题**：内置 Craft、飞书、Notion、Obsidian 四套风格，也可以用 CSS 自己写，见 [docs/THEMES.md](docs/THEMES.md)。
 
-## 贡献者
+## 维护者
 
-感谢每一位参与 Quiet.md 的人。欢迎提 issue 和 PR，构建、测试和代码约定见 [CONTRIBUTING.md](CONTRIBUTING.md)。
-
-[![Contributors](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
+[iuxt](https://github.com/iuxt)
 
 ## 近期更新
 
@@ -123,7 +123,7 @@
 - **0.1.8**（11 月 9 日）：支持本机 Markdown 原地编辑、保留 `.md` 的文件夹导入、多级文件夹与拖动/撤销；优化图片和预览内存占用，修复表格调宽跳页，统一菜单样式；首次启动选择系统支持的语言，新增实验性 Linux AppImage 打包。
 - **0.1.7**（11 月 6 日）：加固多窗口保存、冲突恢复和写盘；限制导出读取文件的范围；Markdown 导出保留行内附件；修复 Windows 小狼毫输入法误删文字。
 - **0.1.6**（11 月 6 日）：切回窗口和点击空白后可继续输入，宽表格利用页边空间，持续输入时定期保存；macOS 全局快速笔记改为 ⌥ Space。Windows 支持粘贴图片、导出 PDF 和打印，并修复按词删除。
-- **0.1.5**（11 月 5 日）：应用更名为 Quiet.md，文档库位置和已有内容不变。
+- **0.1.5**（11 月 5 日）：
   - 首页新增批量管理：一次选中多篇文档，创建副本、移动或删除。
   - 回收站可以一键清空；插入菜单的图标可以用方向键移动；删除全部文档后不再自动新建空文档。
   - Windows：快捷键和内置指南显示为 Ctrl / Alt；启动失败时会弹出提示并记录日志。
@@ -142,4 +142,4 @@
 以下内容不在 MIT 范围内，fork 时请替换：
 
 - `assets/icons/` 里的 67 个 Nucleo 图标使用 Nucleo 商业授权，请勿单独提取再分发；
-- 「Quiet.md」这个名字和应用图标。
+- 「Otter」这个名字和应用图标。

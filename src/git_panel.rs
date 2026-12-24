@@ -173,7 +173,7 @@ fn labels(changes: &[Change]) -> impl Iterator<Item = (&Change, String, String)>
             IMAGE => tr("图片", "Image"),
             FILES => tr("附件", "Attachment"),
             NOTES => "DocxXML",
-            "quiet.json" => tr("文档库清单", "Library manifest"),
+            "otter.json" => tr("文档库清单", "Library manifest"),
             ".gitattributes" => tr("Git 属性", "Git attributes"),
             ".gitignore" => tr("Git 忽略规则", "Git ignore rules"),
             _ => tr("文件", "File"),
@@ -410,7 +410,7 @@ impl Workspace {
         };
         let stage_path = path.clone(); let unstage_path = path.clone(); let discard_path = path.clone();
         let can_discard = change.unstaged && !fdl_core::git::is_internal_path(&path) && (change.kind != 'A'
-            || !matches!(path.as_str(), "quiet.json" | ".gitattributes" | ".gitignore"));
+            || !matches!(path.as_str(), "otter.json" | ".gitattributes" | ".gitignore"));
         div().id(("git-file", i)).w_full().min_h(px(58.)).px(px(10.)).py(px(9.)).flex().items_center().gap(px(9.))
             .rounded(px(7.)).cursor_pointer().when(selected, |d| d.bg(Theme::block_selected()))
             .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))
@@ -676,8 +676,8 @@ mod tests {
 
     #[test]
     fn deleted_resources_have_distinct_labels_without_filenames() {
-        let changes = ["Drawings/id/a.excalidraw", "Drawings/id/b.excalidraw", "Notes/id.xml", "quiet.json"]
-            .into_iter().map(|path| Change { path: path.into(), document: (path != "quiet.json").then(|| {
+        let changes = ["Drawings/id/a.excalidraw", "Drawings/id/b.excalidraw", "Notes/id.xml", "otter.json"]
+            .into_iter().map(|path| Change { path: path.into(), document: (path != "otter.json").then(|| {
                 ChangeDocument { id: "id".into(), title: "Sketches".into(), parents: vec![] }.into()
             }),
                 kind: 'D', staged: true, unstaged: false, auto_restore: false }).collect();

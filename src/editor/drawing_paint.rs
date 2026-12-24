@@ -1,6 +1,6 @@
 //! Committed drawing data in paint order, with sparse overrides during a gesture.
 use super::*;
-use quiet_excalidraw::render::shape::linear_label_hole;
+use otter_excalidraw::render::shape::linear_label_hole;
 
 #[derive(Clone, Copy)]
 pub(super) struct Geometry {
@@ -90,7 +90,7 @@ fn label_hole(e: &Element, doc: &Scene, indices: &HashMap<String, usize>) -> Opt
 mod tests {
     use super::{DrawingPaint, ElementPaint, ElementOptions, Scene, World, Rc, factory, scene, Arrowhead, element_bounds, element_center};
     use scene::element::{BoundElement, BoundElementType};
-    use quiet_excalidraw::render::shape::render_element_with_lookup;
+    use otter_excalidraw::render::shape::render_element_with_lookup;
 
     #[test]
     fn drawing_paint_clips_the_stroke_of_a_child_just_inside_its_frame() {

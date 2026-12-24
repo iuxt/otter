@@ -238,7 +238,7 @@ impl ListState {
         self
     }
 
-    /// quiet.md: Measure small result sets exactly, and restore visible-only
+    /// Otter: Measure small result sets exactly, and restore visible-only
     /// measurement when the same list receives a large result set.
     pub fn set_measure_all(&self, measure: bool) {
         self.0.borrow_mut().measuring_behavior = if measure { ListMeasuringBehavior::Measure(false) } else { ListMeasuringBehavior::Visible };
@@ -480,7 +480,7 @@ impl ListState {
         self.0.borrow().last_layout_bounds.unwrap_or_default()
     }
 
-    /// quiet.md: (scroll offset, content height, viewport height)
+    /// Otter: (scroll offset, content height, viewport height)
     /// for a scrollbar. Only items that have been on screen are measured,
     /// so every other one counts at the average measured height.
     pub fn estimated_scroll_metrics(&self) -> (Pixels, Pixels, Pixels) {
@@ -498,7 +498,7 @@ impl ListState {
         (offset, content, bounds.size.height)
     }
 
-    /// quiet.md: scroll so the estimated `offset` (see
+    /// Otter: scroll so the estimated `offset` (see
     /// `estimated_scroll_metrics`) is at the top of the viewport.
     pub fn scroll_to_estimated_offset(&self, offset: Pixels) {
         let top = {

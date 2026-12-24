@@ -120,7 +120,7 @@ pub struct WrappedLine {
 }
 
 impl WrappedLine {
-    /// quiet.md: a paragraph that wraps and opens with a right-to-left
+    /// Otter: a paragraph that wraps and opens with a right-to-left
     /// script sits against the right edge, as those scripts read. Only the
     /// default (left) alignment changes; single rows and the editor's
     /// `paint_rows` keep theirs.
@@ -265,7 +265,7 @@ fn paint_line(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {
-    // quiet.md: Include the aligned glyph positions in scene ordering, including text
+    // Otter: Include the aligned glyph positions in scene ordering, including text
     // wider than its alignment box. Otherwise later popovers can paint below it.
     let line_bounds = Bounds::new(
         point(aligned_origin_x(origin, align_width.unwrap_or(layout.width), px(0.), &align, layout, None).min(origin.x), origin.y + row_tops.first().copied().unwrap_or_default()),
@@ -277,7 +277,7 @@ fn paint_line(
             },
         ),
     );
-    // quiet.md: Explicit row tops are relative to the whole block. Offscreen
+    // Otter: Explicit row tops are relative to the whole block. Offscreen
     // hard lines must not insert layers spanning from the block's first row.
     if !line_bounds.dilate(layout.font_size).intersects(&window.content_mask().bounds) { return Ok(()) }
     window.paint_layer(line_bounds, |window| {
@@ -513,7 +513,7 @@ fn paint_line_background(
     window: &mut Window,
     cx: &mut App,
 ) -> Result<()> {
-    // quiet.md: Background decorations use the same aligned layer as the glyphs.
+    // Otter: Background decorations use the same aligned layer as the glyphs.
     let line_bounds = Bounds::new(
         point(aligned_origin_x(origin, align_width.unwrap_or(layout.width), px(0.), &align, layout, None).min(origin.x), origin.y + row_tops.first().copied().unwrap_or_default()),
         size(
@@ -524,7 +524,7 @@ fn paint_line_background(
             },
         ),
     );
-    // quiet.md: Explicit row tops are relative to the whole block. Offscreen
+    // Otter: Explicit row tops are relative to the whole block. Offscreen
     // hard lines must not insert layers spanning from the block's first row.
     if !line_bounds.dilate(layout.font_size).intersects(&window.content_mask().bounds) { return Ok(()) }
     window.paint_layer(line_bounds, |window| {

@@ -20,10 +20,10 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO = "iuxt/quiet-md"
 BASE = f"https://github.com/{REPO}/releases"
 PLATFORMS = {
-    "macos-arm64": "quiet-md-{version}-macos-arm64-unsigned.zip",
-    "macos-x86_64": "quiet-md-{version}-macos-x86_64-unsigned.zip",
-    "windows-x64": "quiet-md-{version}-windows-x64-setup.exe",
-    "linux-x86_64": "quiet-md-{version}-x86_64.AppImage",
+    "macos-arm64": "otter-{version}-macos-arm64-unsigned.zip",
+    "macos-x86_64": "otter-{version}-macos-x86_64-unsigned.zip",
+    "windows-x64": "otter-{version}-windows-x64-setup.exe",
+    "linux-x86_64": "otter-{version}-x86_64.AppImage",
 }
 INSTALL_NOTICE = """**安装说明 / Installation**
 
@@ -178,7 +178,7 @@ def resume_assets(state, tag, output, assets, expected, release):
         if uploaded.keys() != expected.keys():
             raise ValueError(f"Draft asset differs from this build: {different[0]}. Retry with the original packages.")
         # A complete draft can be promoted from a new build. Retain its original assets.
-        with tempfile.TemporaryDirectory(prefix="quiet-draft-check-") as temp:
+        with tempfile.TemporaryDirectory(prefix="otter-draft-check-") as temp:
             downloaded = Path(temp)
             run("gh", "release", "download", tag, "--repo", REPO, "--dir", downloaded)
             original = asset_fingerprints(downloaded.iterdir())

@@ -3,14 +3,14 @@
 of everyday team documents plus a 1,000,000-character knowledge-base
 compilation that the benchmark opens, types into and scrolls.
 
-    python3 tools/perf/gen_library.py /tmp/quiet-perf/library
+    python3 tools/perf/gen_library.py /tmp/otter-perf/library
 
 All content is synthetic. Deterministic (fixed seed)."""
 import datetime as dt, json, os, random, sys, time
 from xml.sax.saxutils import escape as esc
 
 R = random.Random(20261023)
-out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/fdl-promo/lib"
+out = sys.argv[1] if len(sys.argv) > 1 else "/tmp/otter-promo/lib"
 os.makedirs(f"{out}/Notes", exist_ok=True)
 os.makedirs(f"{out}/Images", exist_ok=True)
 
@@ -186,6 +186,6 @@ for i, (title, body) in enumerate(docs):
         f.write(f"<title>{esc(title)}</title>\n{body}\n")
     t = t0 - i * 5400
     notes.append({"id": did, "title": title, "filename": f"{did}.xml", "createdAt": stamp(t - 86400 * 3), "updatedAt": stamp(t)})
-with open(f"{out}/quiet.json", "w") as f:
-    json.dump({"version": 5, "notes": notes, "trash": []}, f, indent=2)
+with open(f"{out}/otter.json", "w") as f:
+    json.dump({"version": 6, "notes": notes, "trash": []}, f, indent=2)
 print(f"{len(docs)} docs; big doc {n:,} chars in {ch} chapters")

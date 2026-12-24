@@ -818,7 +818,7 @@ vertex PathSpriteVertexOutput path_sprite_vertex(
   float4 device_position =
       to_device_position(unit_vertex, sprite.bounds, viewport_size);
 
-  // quiet.md: the batch was rasterized at the texture's origin; texture_rect.xy
+  // Otter: the batch was rasterized at the texture's origin; texture_rect.xy
   // is where that origin sits on screen.
   return PathSpriteVertexOutput{
     device_position,
@@ -830,7 +830,7 @@ fragment float4 path_sprite_fragment(
   PathSpriteVertexOutput input [[stage_in]],
   texture2d<float> intermediate_texture [[texture(SpriteInputIndex_AtlasTexture)]]
 ) {
-  // quiet.md: one texel per pixel, so read it directly.
+  // Otter: one texel per pixel, so read it directly.
   return intermediate_texture.read(uint2(input.position.xy - input.texture_origin));
 }
 

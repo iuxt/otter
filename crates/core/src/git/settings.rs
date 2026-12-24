@@ -1,6 +1,6 @@
 use super::*;
 
-const SETTINGS: &str = ".quiet/git.json";
+const SETTINGS: &str = ".otter/git.json";
 
 impl LibraryRepo {
     pub fn settings_at(root: &Path) -> Result<Config> {
@@ -36,7 +36,7 @@ impl LibraryRepo {
         let mut config = Config {
             name: git.get_string("user.name").unwrap_or_default(), email: git.get_string("user.email").unwrap_or_default(),
             remote: self.repo.find_remote("origin").ok().and_then(|r| r.url().ok().map(str::to_string)).unwrap_or_default(),
-            lfs_url: git.get_string("lfs.url").unwrap_or_default(), ssh_key: git.get_string("quiet.sshKey").unwrap_or_default(),
+            lfs_url: git.get_string("lfs.url").unwrap_or_default(), ssh_key: git.get_string("otter.sshKey").unwrap_or_default(),
             ..Config::default()
         };
         if let Ok(endpoint) = transport::lfs_endpoint(&config) {
@@ -63,18 +63,18 @@ impl LibraryRepo {
     fn write_settings(&self, config: &Config) -> Result<()> {
         validate_settings(config)?;
         let path = safe_path(&self.root, SETTINGS)?;
-        ensure!(!path.is_dir(), "无法保存 Quiet.md Git 设置");
+        ensure!(!path.is_dir(), "无法保存 Otter Git 设置");
         let config = Config { name: config.name.trim().into(), email: config.email.trim().into(), ..config.clone() };
         // Only publish the staged app settings after Git's copy was written successfully.
         crate::store::write_atomic_after(&path, &serde_json::to_vec_pretty(&config)?, || self.write_git_config(&config))
-            .context("无法保存 Quiet.md Git 设置")
+            .context("无法保存 Otter Git 设置")
     }
 
     fn write_git_config(&self, config: &Config) -> Result<()> {
         let mut local = self.repo.config()?.open_level(git2::ConfigLevel::Local)?;
         local.set_str("user.name", &config.name)?;
         local.set_str("user.email", &config.email)?;
-        optional_key(&mut local, "quiet.sshKey", &config.ssh_key)?;
+        optional_key(&mut local, "otter.sshKey", &config.ssh_key)?;
         optional_key(&mut local, "lfs.url", &config.lfs_url)?;
         if let Ok(origin) = transport::lfs_origin(config) {
             let origin = origin.ascii_serialization();
@@ -99,9 +99,9 @@ impl LibraryRepo {
 
 fn read_settings(path: &Path) -> Result<Option<Config>> {
     match std::fs::read(path) {
-        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).context("无法读取 Quiet.md Git 设置")?)),
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).context("无法读取 Otter Git 设置")?)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).context("无法读取 Quiet.md Git 设置"),
+        Err(e) => Err(e).context("无法读取 Otter Git 设置"),
     }
 }
 

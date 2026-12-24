@@ -21,7 +21,7 @@ SPEC.loader.exec_module(release)
 
 class ReleaseTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="quiet release 中文 ")
+        self.temp = tempfile.TemporaryDirectory(prefix="otter release 中文 ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.version = release.version()
@@ -32,15 +32,32 @@ class ReleaseTests(unittest.TestCase):
             self.packages.append(path)
 
     def test_public_repository_matches_release_target(self):
+        slug = re.escape(release.REPO.split("/")[1])
         paths = [*release.ROOT.glob("README*.md"), *(release.ROOT / name for name in (
-            ".github/workflows/contributors.yml", "scripts/update-contributors.py",
-            "scripts/packaging/windows/quiet-md.iss", "site/public/index.html",
+            ".github/workflows/release.yml",
+            "scripts/packaging/windows/otter.iss", "site/public/index.html",
             "services/stats/wrangler.jsonc", "services/stats/backfill.mjs",
         ))]
         for path in paths:
             with self.subTest(path=path):
-                repos = re.findall(r"[\w.-]+/quiet-md(?=[/?'\"#)\s]|$)", path.read_text(encoding="utf-8"))
+                repos = re.findall(rf"[\w.-]+/{slug}(?=[/?'\"#)\s]|$)", path.read_text(encoding="utf-8"))
                 self.assertEqual(set(repos), {release.REPO})
+
+    def test_package_identity(self):
+        def read(path):
+            return (release.ROOT / path).read_text(encoding="utf-8")
+        for manifest in ("Cargo.toml", "crates/core/Cargo.toml"):
+            self.assertIn('authors = ["iuxt"]', read(manifest))
+        self.assertIn('name = "otter"', read("Cargo.toml"))
+        identifier = "com.iuxt.otter"
+        self.assertIn(f'APP_ID: &str = "{identifier}"', read("src/main.rs"))
+        self.assertIn(f"<key>CFBundleIdentifier</key><string>{identifier}</string>", read("scripts/release.sh"))
+        desktop = read(f"scripts/packaging/linux/{identifier}.desktop").splitlines()
+        for line in ("Name=Otter", "Exec=otter", f"Icon={identifier}", f"StartupWMClass={identifier}"):
+            self.assertIn(line, desktop)
+        installer = read("scripts/packaging/windows/otter.iss").splitlines()
+        for line in ("AppName=Otter", "AppPublisher=iuxt", r"DefaultDirName={localappdata}\Programs\Otter"):
+            self.assertIn(line, installer)
 
     def release_state(self, assets, draft=True):
         return {"tagName": f"v{self.version}", "isDraft": draft, "isPrerelease": False,

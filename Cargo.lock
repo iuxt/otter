@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "1.10.1"
+version = "2.0.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4044,6 +4044,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "otter"
+version = "2.0.0"
+dependencies = [
+ "anyhow",
+ "async-lock",
+ "base64 0.22.1",
+ "core-foundation 0.10.0",
+ "core-graphics 0.24.0",
+ "dirs 7.0.0",
+ "fdl_core",
+ "flate2",
+ "gpui",
+ "html5ever",
+ "image",
+ "jpeg-decoder",
+ "katex-rs",
+ "log",
+ "markup5ever_rcdom",
+ "mermaid-svg",
+ "objc",
+ "otter_excalidraw",
+ "png 0.18.1",
+ "quick-xml 0.37.5",
+ "raw-window-handle",
+ "regex",
+ "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "unicode-segmentation",
+ "url",
+ "uuid",
+ "webview2-com",
+ "windows 0.61.3",
+ "windows-registry 0.5.3",
+]
+
+[[package]]
+name = "otter_excalidraw"
+version = "0.1.9"
+dependencies = [
+ "perfect_freehand",
+ "resvg",
+ "serde",
+ "serde_json",
+ "ttf-parser 0.25.1",
+ "unicode-segmentation",
+ "uuid",
+]
+
+[[package]]
 name = "parking"
 version = "2.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4502,58 +4554,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "quiet_excalidraw"
-version = "0.1.9"
-dependencies = [
- "perfect_freehand",
- "resvg",
- "serde",
- "serde_json",
- "ttf-parser 0.25.1",
- "unicode-segmentation",
- "uuid",
-]
-
-[[package]]
-name = "quiet_md"
-version = "1.10.1"
-dependencies = [
- "anyhow",
- "async-lock",
- "base64 0.22.1",
- "core-foundation 0.10.0",
- "core-graphics 0.24.0",
- "dirs 7.0.0",
- "fdl_core",
- "flate2",
- "gpui",
- "html5ever",
- "image",
- "jpeg-decoder",
- "katex-rs",
- "log",
- "markup5ever_rcdom",
- "mermaid-svg",
- "objc",
- "png 0.18.1",
- "quick-xml 0.37.5",
- "quiet_excalidraw",
- "raw-window-handle",
- "regex",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "sys-locale",
- "tempfile",
- "unicode-segmentation",
- "url",
- "uuid",
- "webview2-com",
- "windows 0.61.3",
- "windows-registry 0.5.3",
 ]
 
 [[package]]

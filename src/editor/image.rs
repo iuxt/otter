@@ -2331,7 +2331,7 @@ fn remote_name(url: &str) -> String {
     format!("{:016x}", h.finish())
 }
 
-fn remote_dir(root: &Path) -> PathBuf { root.join(".quiet").join("remote-images") }
+fn remote_dir(root: &Path) -> PathBuf { root.join(".otter").join("remote-images") }
 
 /// The downloaded copy of a remote image, if it has been fetched.
 pub fn cached_remote(root: &Path, url: &str) -> Option<PathBuf> {

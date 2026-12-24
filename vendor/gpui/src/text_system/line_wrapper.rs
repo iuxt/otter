@@ -205,7 +205,7 @@ impl LineWrapper {
         // Hangul: Korean puts spaces between words, so it wraps by word (어절) like Latin.
         // Jamo, Compatibility Jamo, Jamo Extended-A, Syllables + Jamo Extended-B, halfwidth.
         matches!(c, '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{A960}'..='\u{A97F}' | '\u{AC00}'..='\u{D7FF}' | '\u{FFA0}'..='\u{FFDC}') ||
-        // quiet.md: right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko and their
+        // Otter: right-to-left scripts (Hebrew, Arabic, Syriac, Thaana, N'Ko and their
         // presentation forms) put spaces between words, so they wrap by word too.
         matches!(c, '\u{0590}'..='\u{08FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}') ||
         // Some other known special characters that should be treated as word characters,
@@ -675,7 +675,7 @@ mod tests {
         assert_word("a=1");
         assert_word("Self::is_word_char");
         assert_word("more⋯");
-        // quiet.md: right-to-left scripts wrap by word.
+        // Otter: right-to-left scripts wrap by word.
         assert_word("الاستيراد");
         assert_word("שלום");
         assert_not_word("تحديث البرنامج");
@@ -701,7 +701,7 @@ mod tests {
         // Hangul (this fork wraps Korean by word)
         assert_word("안녕하세요");
         assert_word("ㅋㅋㅋ");
-        assert_word("Quiet.md를");
+        assert_word("Otter를");
         assert_not_word("한국어 문서");
 
         // non-word characters

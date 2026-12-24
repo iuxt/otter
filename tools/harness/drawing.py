@@ -13,7 +13,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-drawing-"))
+work = Path(tempfile.mkdtemp(prefix="otter-drawing-"))
 note = "33333333-3333-4333-8333-333333333333"
 start = "resize 1200 950\nwait 1200\nmove 1150 900\n"
 
@@ -43,10 +43,10 @@ line = [element("line", "line", 100, 100, 400, 200, points=[[0, 0], [200, 0], [4
 
 def source(name, elements, files=None, *, english=True):
     lib = work / (name + "-source")
-    for part in [".quiet", "Notes", f"Drawings/{note}"]:
+    for part in [".otter", "Notes", f"Drawings/{note}"]:
         (lib / part).mkdir(parents=True)
-    (lib / ".quiet/preferences.json").write_text(json.dumps(dict(theme="craft", appearance="light", english=english, quick_hotkey=False)))
-    (lib / "quiet.json").write_text(json.dumps(dict(version=5, trash=[], notes=[dict(
+    (lib / ".otter/preferences.json").write_text(json.dumps(dict(theme="craft", appearance="light", english=english, quick_hotkey=False)))
+    (lib / "otter.json").write_text(json.dumps(dict(version=6, trash=[], notes=[dict(
         id=note, title="Drawing regression", filename=note + ".xml", parentId=None, options=dict(opened=1))])))
     (lib / f"Notes/{note}.xml").write_text('<title>Drawing regression</title>\n<p>Local drawing</p>\n'
         f'<drawing path="Drawings/{note}/test.excalidraw" width="1200" height="600"/>\n<p>End</p>\n')
@@ -461,7 +461,7 @@ assert live(scene, "rectangle")[1]["width"] == 160
 library_export = work / "library.excalidrawlib"
 scene = run("local-library", f"key cmd-a\nkey shift-l\nshot library-before\nclick 100 792\nshot library-after\npick {library_export}\nclick 100 778\nwait 200\nclick 100 842\nkey shift-l\nwait 150\npick {library_export}\nclick 100 740\nwait 300\n")
 assert len(live(scene, "rectangle")) == 6 and len(live(scene, "text")) == 2
-library = json.loads((work / "local-library/lib/.quiet/drawing-library.excalidrawlib").read_text())
+library = json.loads((work / "local-library/lib/.otter/drawing-library.excalidrawlib").read_text())
 assert len(library["libraryItems"]) == 1
 assert len(json.loads(library_export.read_text())["libraryItems"]) == 1
 

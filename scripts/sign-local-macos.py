@@ -34,18 +34,18 @@ def sign(app, state):
         if not keychain.exists():
             print(f"Creating persistent local signing identity in {state}", flush=True)
             password = secrets.token_hex(32)
-            with tempfile.TemporaryDirectory(prefix="quiet-md-signing-") as tmp:
+            with tempfile.TemporaryDirectory(prefix="otter-signing-") as tmp:
                 tmp = Path(tmp)
                 cert, key, p12 = tmp / "certificate.pem", tmp / "key.pem", tmp / "identity.p12"
                 run("/usr/bin/openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                     "-keyout", str(key), "-out", str(cert), "-days", "36500",
-                    "-subj", "/CN=Quiet.md Local Development",
+                    "-subj", "/CN=Otter Local Development",
                     "-addext", "keyUsage=critical,digitalSignature",
                     "-addext", "extendedKeyUsage=critical,codeSigning",
                     "-addext", "basicConstraints=critical,CA:FALSE")
                 run("/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(cert),
-                    "-out", str(p12), "-passout", "env:QUIET_MD_SIGNING_PASSWORD",
-                    env={**os.environ, "QUIET_MD_SIGNING_PASSWORD": password})
+                    "-out", str(p12), "-passout", "env:OTTER_SIGNING_PASSWORD",
+                    env={**os.environ, "OTTER_SIGNING_PASSWORD": password})
                 # Never replace an existing identity after an initialization error.
                 try:
                     password_file.write_text(password)
@@ -88,8 +88,8 @@ def sign(app, state):
 if __name__ == "__main__":
     if sys.platform != "darwin" or len(sys.argv) != 2:
         sys.exit("Usage (macOS only): sign-local-macos.py <app>")
-    state = Path(os.environ.get("QUIET_MD_SIGNING_DIR",
-                 str(Path.home() / "Library/Application Support/quiet-md/local-signing"))).expanduser().resolve()
+    state = Path(os.environ.get("OTTER_SIGNING_DIR",
+                 str(Path.home() / "Library/Application Support/Otter/local-signing"))).expanduser().resolve()
     try:
         sign(Path(sys.argv[1]).resolve(), state)
     except (OSError, RuntimeError, ValueError) as error:

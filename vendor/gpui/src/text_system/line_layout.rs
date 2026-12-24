@@ -393,7 +393,7 @@ impl WrappedLineLayout {
     }
 }
 
-/// quiet.md: Layouts retained by an external block cache, independent of frame indices.
+/// Otter: Layouts retained by an external block cache, independent of frame indices.
 #[derive(Clone, Default)]
 pub struct ShapedTextCache {
     lines: Vec<(Arc<CacheKey>, Arc<LineLayout>)>,
@@ -536,7 +536,7 @@ impl LineLayoutCache {
             } else {
                 SmallVec::new()
             };
-            // quiet.md: right-to-left text is shaped in visual order, so the
+            // Otter: right-to-left text is shaped in visual order, so the
             // boundaries above cut it in the wrong places and order.
             if let Some(wrap_width) = wrap_width
                 && !wrap_boundaries.is_empty()
@@ -569,7 +569,7 @@ impl LineLayoutCache {
         }
     }
 
-    /// quiet.md: wrap text that contains right-to-left scripts in logical
+    /// Otter: wrap text that contains right-to-left scripts in logical
     /// order: break with each character's advance taken in reading order,
     /// shape every row on its own (so the platform reorders within the row),
     /// then lay the rows end to end so the usual painting cuts them apart.
@@ -775,7 +775,7 @@ impl AsCacheKeyRef for CacheKeyRef<'_> {
     }
 }
 
-/// quiet.md: characters of right-to-left scripts (Hebrew, Arabic, Syriac,
+/// Otter: characters of right-to-left scripts (Hebrew, Arabic, Syriac,
 /// Thaana, N'Ko and their presentation forms).
 pub(crate) fn is_rtl(c: char) -> bool {
     matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x10800..=0x10FFF | 0x1E800..=0x1EFFF)

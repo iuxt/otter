@@ -1,6 +1,6 @@
 # 画板本地编辑
 
-对照 [Excalidraw](https://github.com/excalidraw/excalidraw/tree/2c3dcc06ec807e81ab9437eceb1a8f7a3c590743) 的画布操作、快捷键和文件编码，补充 Quiet.md 内嵌画板的本地编辑能力。对照入口是上游的 `HelpDialog.tsx`、`actions`、`element/src/flowchart.ts` 和 `data`。这里记录行为和验证方式，界面以 Theme token 和代码为准。
+对照 [Excalidraw](https://github.com/excalidraw/excalidraw/tree/2c3dcc06ec807e81ab9437eceb1a8f7a3c590743) 的画布操作、快捷键和文件编码，补充 Otter 内嵌画板的本地编辑能力。对照入口是上游的 `HelpDialog.tsx`、`actions`、`element/src/flowchart.ts` 和 `data`。这里记录行为和验证方式，界面以 Theme token 和代码为准。
 
 ## 操作
 
@@ -28,7 +28,7 @@
 | 剪贴板 | ⌘C / X / V；原版 Excalidraw 剪贴板、图片、纯文字，粘贴数值表可选柱状图、折线图或雷达图，分类标签会旋转并按列宽折行，单序列雷达图会对跨度较大的数据使用对数比例。右键菜单支持复制 SVG、文字和元素链接。⌘⇧V 按文字粘贴；Alt⇧C 复制 PNG；⌘Alt C / V 复制和粘贴样式 |
 | 手绘 | P 自由绘制，轻点画点，连续落笔，支持固定/可变线宽。macOS 数位笔输入会在图源中记录压力；X 手绘转形状可识别矩形、菱形、椭圆、直线和箭头 |
 | Mermaid | 直接粘贴源码，或从主菜单和命令面板输入。流程图可作为元素编辑，时序图、类图、状态图等可作为内嵌 SVG 插入 |
-| 素材库 | ⇧L 打开；添加选区、插入、移除、导入/导出 `.excalidrawlib`；保存在文档库 `.quiet/drawing-library.excalidrawlib` |
+| 素材库 | ⇧L 打开；添加选区、插入、移除、导入/导出 `.excalidrawlib`；保存在文档库 `.otter/drawing-library.excalidrawlib` |
 | 辅助工具 | 橡皮擦连续擦除、Alt 恢复本次待擦元素；B 为封闭区域建立填色多边形、I 从画板合成像素取色、K 临时激光笔；激光轨迹不写入图源 |
 | 视图 | 空格/中键/H 拖动平移、滚轮、PgUp / PgDn（Shift 横向）；支持触控板捏合缩放（macOS、支持手势协议的 Wayland）；⌘± 或底部加减按钮每次缩放 10 个百分点，⌘0 重置为 100%、⇧1 全部、⇧2 在视口内显示选区、⇧3 让选区填满视口；网格、Alt S 对象边缘/中心吸附与参考线、Alt Z 专注、Alt R 浏览模式、深色画布、小地图（点击或拖动定位）、Alt / 画板统计。随图源保留网格开关、间距和主线间隔 |
 | 查找与帮助 | ⌘F 查找文字，Enter / Shift Enter 切换；⌘⇧P 或 ⌘/ 搜索命令，? 查看快捷键；右键操作菜单 |

@@ -139,7 +139,7 @@ fn raster_size(size: usvg::Size, scale: f32, max_edge: u32) -> (f32, u32, u32) {
     (scale, width, height)
 }
 
-// quiet.md: save the layout dimensions without allocating or encoding pixels.
+// Otter: save the layout dimensions without allocating or encoding pixels.
 pub fn raster_dimensions(svg: &str, scale: f32) -> Result<(u32, u32), String> {
     let tree = usvg::Tree::from_str(svg, svg_options()).map_err(|e| e.to_string())?;
     let (_, width, height) = raster_size(tree.size(), scale, 2048);
@@ -160,7 +160,7 @@ pub fn sample_svg(svg: &str, x: f32, y: f32) -> Option<[u8; 4]> {
     Some([c.red(), c.green(), c.blue(), c.alpha()])
 }
 
-// quiet.md: display the raster directly in memory.
+// Otter: display the raster directly in memory.
 pub type RasterPixmap = tiny_skia::Pixmap;
 
 pub fn rasterize_pixels(svg: &str, scale: f32, max_edge: u32) -> Result<tiny_skia::Pixmap, String> {
@@ -229,7 +229,7 @@ fn svg_options() -> &'static usvg::Options<'static> {
     static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
     OPTIONS.get_or_init(|| {
         let mut options = usvg::Options::default();
-        // quiet.md: images in drawings are embedded; never resolve external paths.
+        // Otter: images in drawings are embedded; never resolve external paths.
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         {
             let db = options.fontdb_mut();
@@ -312,7 +312,7 @@ impl SvgExporter {
             let clip = base.frame_id.as_deref().and_then(|id| lookup.get(id)).filter(|e| matches!(e, Element::Frame(_) | Element::MagicFrame(_)));
             if let Some(frame) = clip {
                 let b = frame.base();
-                let _ = write!(svg, "<defs><clipPath id=\"quiet-frame-{n}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath></defs><g clip-path=\"url(#quiet-frame-{n})\">", b.x, b.y, b.width, b.height);
+                let _ = write!(svg, "<defs><clipPath id=\"otter-frame-{n}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\"/></clipPath></defs><g clip-path=\"url(#otter-frame-{n})\">", b.x, b.y, b.width, b.height);
             }
             if base.angle != 0.0 {
                 let _ = write!(svg, "<g transform=\"rotate({} {} {})\">", base.angle.to_degrees(), base.x + base.width / 2.0, base.y + base.height / 2.0);
@@ -323,7 +323,7 @@ impl SvgExporter {
                 let (drawables, hole) = render_element_with_lookup(element, &lookup);
                 for (i, d) in drawables.iter().enumerate() {
                     if let Some(hole) = hole.filter(|hole| i == 0 && view.intersects(hole)) {
-                        let _ = write!(svg, "<defs><clipPath id=\"quiet-label-{n}\"");
+                        let _ = write!(svg, "<defs><clipPath id=\"otter-label-{n}\"");
                         if base.angle != 0.0 {
                             let _ = write!(svg, " transform=\"rotate({} {} {})\"", -base.angle.to_degrees(), base.x + base.width / 2.0, base.y + base.height / 2.0);
                         }
@@ -333,7 +333,7 @@ impl SvgExporter {
                         for b in [view, cut] {
                             let _ = write!(svg, "M{} {}H{}V{}H{}Z", b.min_x, b.min_y, b.max_x, b.max_y, b.min_x);
                         }
-                        let _ = write!(svg, "\"/></clipPath></defs><g clip-path=\"url(#quiet-label-{n})\">");
+                        let _ = write!(svg, "\"/></clipPath></defs><g clip-path=\"url(#otter-label-{n})\">");
                         write_drawable(&mut svg, d, files, dark_mode);
                         svg.push_str("</g>");
                     } else {
@@ -386,7 +386,7 @@ impl SvgExporter {
     }
 }
 
-// quiet.md: use the original image metadata for crop and reflection. Rotation
+// Otter: use the original image metadata for crop and reflection. Rotation
 // is supplied by the same outer group as every other scene element.
 fn write_transformed_image(svg: &mut String, image: &crate::core::element::ImageElement, files: &BinaryFiles) {
     let Some(data) = image.file_id.as_deref().and_then(|id| files.get(id)) else { return };

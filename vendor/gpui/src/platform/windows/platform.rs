@@ -872,7 +872,7 @@ fn open_target_in_explorer(target: &Path) -> Result<()> {
             &mut file_item,
             std::ptr::null_mut(),
         )?;
-        // quiet.md: an absolute PIDL with no child list selects this one item.
+        // Otter: an absolute PIDL with no child list selects this one item.
         let selected = SHOpenFolderAndSelectItems(file_item, None, 0);
         CoTaskMemFree(Some(file_item.cast()));
         selected
@@ -1045,7 +1045,7 @@ fn handle_gpu_device_lost(
             log::error!("Failed to recover DirectX devices after multiple attempts.");
         },
     );
-    // quiet.md: don't hand the lost devices to the windows as if they were new; the
+    // Otter: don't hand the lost devices to the windows as if they were new; the
     // next vsync finds the device still lost and tries again.
     if !recovered { return; }
     log::info!("DirectX devices successfully recreated.");

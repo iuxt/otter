@@ -1,7 +1,7 @@
 #![recursion_limit = "512"]
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-pub(crate) const APP_ID: &str = "com.s1dashu.quietmd";
+pub(crate) const APP_ID: &str = "com.iuxt.otter";
 
 mod app;
 mod tabs;
@@ -109,7 +109,7 @@ pub(crate) fn main_window_options(scripted: bool, at: Option<Bounds<Pixels>>, cx
         app_id: Some(crate::APP_ID.into()),
         window_decorations: if cfg!(target_os = "linux") { Some(WindowDecorations::Client) } else { None },
         titlebar: Some(TitlebarOptions {
-            title: Some("Quiet.md".into()),
+            title: Some("Otter".into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(point(px(20.), px(app::HEADER_H / 2. - 7.))),
         }),
@@ -172,7 +172,7 @@ fn show_library_open_error(root: &std::path::Path, err: &anyhow::Error, scripted
     let bounds = Bounds::centered(None, size(px(520.), px(270.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        titlebar: Some(TitlebarOptions { title: Some("Quiet.md".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions { title: Some("Otter".into()), ..Default::default() }),
         app_id: Some(APP_ID.into()),
         is_minimizable: false,
         focus: !scripted,

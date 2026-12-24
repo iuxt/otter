@@ -1,12 +1,12 @@
 [package]
-name = "quiet_md"
-version = "1.10.1"
+name = "otter"
+version = "2.0.0"
 edition = "2024"
 build = "scripts/build.rs"
-description = "A fast, local-first rich text notes app for macOS and Windows, drawn with GPUI and compatible with Feishu DocxXML"
+description = "Otter, a fast local-first rich text notes app for macOS, Windows and Linux, drawn with GPUI and compatible with Feishu DocxXML"
 license = "MIT"
 readme = "README.md"
-authors = ["s1dashu"]
+authors = ["iuxt"]
 keywords = ["notes", "markdown", "editor", "gpui", "local-first"]
 categories = ["text-editors"]
 
@@ -29,7 +29,7 @@ anyhow = "1.0.104"
 async-lock = "3.4"
 dirs = "7.0.0"
 gpui = "0.2.2"
-quiet_excalidraw = { path = "vendor/gpui-excalidraw" }
+otter_excalidraw = { path = "vendor/gpui-excalidraw" }
 quick-xml = "0.37"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
@@ -75,7 +75,7 @@ xattr = { path = "vendor/xattr" }
 # with `--profile dist` into target/dist: whole-program LTO and no symbol table,
 # a third smaller than `release`. `release` stays the quick everyday build that
 # tests, the harness and the preview use. Line tables go to a separate file
-# (quiet_md.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
+# (otter.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
 # the raw addresses a panic logs can still be resolved (src/logging.rs).
 [profile.dist]
 inherits = "release"

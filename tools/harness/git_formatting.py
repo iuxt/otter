@@ -13,7 +13,7 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 seed = runpy.run_path(str(here / "git_sync.py"))
-work = Path(tempfile.mkdtemp(prefix="quiet-git-formatting-"))
+work = Path(tempfile.mkdtemp(prefix="otter-git-formatting-"))
 source = work / "source"
 shutil.copytree(seed["lib"], source)
 note = Path(f"Notes/{seed['doc_id']}.xml")

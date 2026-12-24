@@ -1,4 +1,4 @@
-//! Library storage: a document tree in quiet.json, fixed Notes/<UUID> bodies.
+//! Library storage: a document tree in otter.json, fixed Notes/<UUID> bodies.
 
 use crate::docxml;
 use crate::model::Document;
@@ -145,7 +145,7 @@ impl PageWidth {
     }
 }
 
-/// Window-level UI state: `.quiet/settings.json`, except the window sizes,
+/// Window-level UI state: `.otter/settings.json`, except the window sizes,
 /// which belong to this computer.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Settings {
@@ -180,7 +180,7 @@ impl Settings {
     pub fn set_history_limit(&mut self, n: u32) { self.history_limit = Some(crate::versions::clamp_limit(n)); }
 }
 
-/// A document in the 回收站, as kept in quiet.json.
+/// A document in the 回收站, as kept in otter.json.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Trashed {
     pub meta: Meta,
@@ -228,7 +228,7 @@ pub struct Store {
     parsed: HashMap<String, (std::time::SystemTime, u64, Parsed)>,
     parsed_disk: ParsedDisk,
     root: PathBuf,
-    /// Every document by its stable UUID; quiet.json
+    /// Every document by its stable UUID; otter.json
     /// stores the tree while document links remain relative file paths.
     index: HashMap<String, Meta>,
     trash: HashMap<String, Trashed>,
@@ -278,7 +278,7 @@ fn parsed_cache_version() -> String { format!("{}-{PARSED_CACHE}", env!("CARGO_P
 /// Beside the other things this computer keeps about `root`, in the cache folder.
 fn parsed_cache_path(root: &Path) -> PathBuf {
     let tmp = std::env::temp_dir();
-    let base = if cfg!(test) || root.starts_with(&tmp) { tmp.join("quiet-md-local") } else { dirs::cache_dir().unwrap_or(tmp).join("quiet-md") };
+    let base = if cfg!(test) || root.starts_with(&tmp) { tmp.join("otter-local") } else { dirs::cache_dir().unwrap_or(tmp).join("Otter") };
     base.join("list").join(format!("{}.json", library_key(root)))
 }
 
@@ -299,7 +299,7 @@ struct Batch { lock: Option<WriteLock>, depth: u32, index: std::cell::Cell<bool>
 
 enum DocWrite<'a> { Save, Restore(Option<&'a Document>) }
 
-pub const INTERNAL: &str = ".quiet";
+pub const INTERNAL: &str = ".otter";
 pub const IMAGE: &str = "Images";
 pub const FILES: &str = "Files";
 pub const DRAWING: &str = "Drawings";
@@ -454,27 +454,27 @@ fn library_key(root: &Path) -> String {
 /// temporary folder (scripted runs), which never touch the real one.
 fn local_file_for(root: &Path) -> PathBuf {
     let tmp = std::env::temp_dir();
-    let base = if cfg!(test) || root.starts_with(&tmp) || tmp.canonicalize().is_ok_and(|t| root.starts_with(t)) { tmp.join("quiet-md-local") }
-        else { dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("quiet-md") };
+    let base = if cfg!(test) || root.starts_with(&tmp) || tmp.canonicalize().is_ok_and(|t| root.starts_with(t)) { tmp.join("otter-local") }
+        else { dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Otter") };
     base.join("libraries").join(format!("{}.json", library_key(root)))
 }
 
 impl Store {
-    /// `QUIET_MD_HOME`, else the folder picked at first launch (`library.json`
+    /// `OTTER_HOME`, else the folder picked at first launch (`library.json`
     /// outside the library, since everything else lives inside it), else a
     /// folder of its own in the user's Documents, where they can see and back it up.
     pub fn root_dir() -> PathBuf {
         if let Some(p) = ROOT.read().unwrap().clone() { return p }
-        std::env::var_os("QUIET_MD_HOME").map(PathBuf::from)
+        std::env::var_os("OTTER_HOME").map(PathBuf::from)
             .or_else(|| std::fs::read(Self::location_file()).ok().and_then(|b| serde_json::from_slice::<Location>(&b).ok()).map(|l| l.path).filter(|p| p.is_absolute()))
             .unwrap_or_else(Self::default_root)
     }
 
     pub fn default_root() -> PathBuf {
-        dirs::document_dir().or_else(|| dirs::home_dir().map(|h| h.join("Documents"))).unwrap_or_else(|| PathBuf::from(".")).join("Quiet.md")
+        dirs::document_dir().or_else(|| dirs::home_dir().map(|h| h.join("Documents"))).unwrap_or_else(|| PathBuf::from(".")).join("Otter")
     }
 
-    /// The library's own data (`.quiet/`): preferences, shortcuts, themes,
+    /// The library's own data (`.otter/`): preferences, shortcuts, themes,
     /// the index and the 回收站. Created on demand.
     pub fn internal_dir() -> PathBuf {
         let root = Self::root_dir();
@@ -502,16 +502,16 @@ impl Store {
 
     /// The pointer to a library outside Documents; per user, never synced.
     pub fn location_file() -> PathBuf {
-        dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("quiet-md").join("library.json")
+        dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Otter").join("library.json")
     }
 
     /// Prepare a new library if needed and use `root` for the rest of this run, and from now on unless
-    /// `QUIET_MD_HOME` says otherwise. The default location needs no pointer.
+    /// `OTTER_HOME` says otherwise. The default location needs no pointer.
     pub fn set_root_dir(root: PathBuf) -> Result<()> {
         Self::prepare_layout(&root)?;
         let file = Self::location_file();
-        // Test runs (`QUIET_MD_HOME`) never move the real library.
-        if std::env::var_os("QUIET_MD_HOME").is_some() {}
+        // Test runs (`OTTER_HOME`) never move the real library.
+        if std::env::var_os("OTTER_HOME").is_some() {}
         else if root == Self::default_root() { let _ = std::fs::remove_file(&file); }
         else {
             std::fs::create_dir_all(file.parent().unwrap())?;
@@ -552,7 +552,7 @@ impl Store {
     }
 
     pub(crate) fn lock(root: &Path) -> Result<WriteLock> {
-        let path = crate::git::safe_path(root, ".quiet/.lock")?;
+        let path = crate::git::safe_path(root, ".otter/.lock")?;
         std::fs::create_dir_all(path.parent().unwrap())?;
         let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         file.lock()?;
@@ -566,9 +566,9 @@ impl Store {
         if let Err(e) = manifest.symlink_metadata() {
             if e.kind() != std::io::ErrorKind::NotFound { return Err(e.into()); }
             // A missing manifest must not initialize over existing library data.
-            let existing = [NOTES, IMAGE, FILES, DRAWING, ".quiet/index.json", "index.json"].iter()
+            let existing = [NOTES, IMAGE, FILES, DRAWING, ".otter/index.json", "index.json"].iter()
                 .any(|p| root.join(p).symlink_metadata().is_ok());
-            anyhow::ensure!(!existing, "缺少文档库清单 quiet.json");
+            anyhow::ensure!(!existing, "缺少文档库清单 otter.json");
             save_json(&manifest, &Manifest::default())?;
         }
         Ok(lock)
@@ -638,7 +638,7 @@ impl Store {
 
     fn recovery_dir(&self) -> PathBuf {
         dirs::data_local_dir().unwrap_or_else(std::env::temp_dir)
-            .join("quiet-md/recovery").join(library_key(&self.root))
+            .join("Otter/recovery").join(library_key(&self.root))
     }
 
     pub fn recover_later(&self, doc: &Document) -> Result<()> {
@@ -1387,7 +1387,7 @@ mod tests {
 
     impl Lib {
         fn new(name: &str) -> Self {
-            let d = std::env::temp_dir().join(format!("fdl-test-{name}-{}", uuid::Uuid::new_v4()));
+            let d = std::env::temp_dir().join(format!("otter-test-{name}-{}", uuid::Uuid::new_v4()));
             Lib(d)
         }
         fn open(&self) -> Store { Store::open_at(self.0.clone()).unwrap() }
@@ -1509,9 +1509,9 @@ mod tests {
         s.load_for_edit(&id, false).unwrap();
         s.save(&id, &doc_with("second", "beta")).unwrap();
         assert_eq!(s.versions(&id).len(), 1);
-        // Snapshots stay in `.quiet/`: never a folder in the sidebar or the Finder,
+        // Snapshots stay in `.otter/`: never a folder in the sidebar or the Finder,
         // and still found after the retitle renamed the file.
-        assert!(lib.0.join(".quiet").join("history").join(&id).is_dir());
+        assert!(lib.0.join(".otter").join("history").join(&id).is_dir());
         assert_eq!(s.list().iter().map(|e| e.id.clone()).collect::<Vec<_>>(), std::slice::from_ref(&id));
         let name = s.versions(&id)[0].name.clone();
         assert_eq!(s.version_text(&id, &name).unwrap(), docxml::serialize(&doc_with("first", "alpha")));
@@ -1543,7 +1543,7 @@ mod tests {
         assert!(s.versions(&id).len() >= 2);
         s.delete(&id).unwrap();
         assert!(!s.versions(&id).is_empty());
-        assert!(lib.0.join(".quiet").join("history-trash").join(&id).is_dir());
+        assert!(lib.0.join(".otter").join("history-trash").join(&id).is_dir());
         s.restore(&id).unwrap();
         assert!(!s.versions(&id).is_empty());
         s.delete(&id).unwrap();
@@ -1674,8 +1674,8 @@ mod tests {
         let lib = Lib::new("lock-failure");
         let mut s = lib.open();
         let id = s.create_from(&doc("original")).unwrap();
-        std::fs::remove_file(lib.0.join(".quiet/.lock")).unwrap();
-        std::fs::create_dir(lib.0.join(".quiet/.lock")).unwrap();
+        std::fs::remove_file(lib.0.join(".otter/.lock")).unwrap();
+        std::fs::create_dir(lib.0.join(".otter/.lock")).unwrap();
         assert!(s.save(&id, &doc("lost")).is_err());
         assert_eq!(s.load(&id).unwrap().title.text, "original");
         assert!(s.create_from(&doc("new")).is_err());
@@ -1740,9 +1740,9 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].title, "一");
         assert!(list[0].meta.pinned);
-        assert!(!lib.0.join(".quiet/format.json").exists());
+        assert!(!lib.0.join(".otter/format.json").exists());
         let names: Vec<String> = std::fs::read_dir(&lib.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!({ let mut n = names; n.sort(); n }, [".quiet", "Notes", "quiet.json"]);
+        assert_eq!({ let mut n = names; n.sort(); n }, [".otter", "Notes", "otter.json"]);
     }
 
     #[test]

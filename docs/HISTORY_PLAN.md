@@ -2,20 +2,20 @@
 
 后续已按 2026-11-16 的新需求实现可选 Git 模式，当前实现与使用范围以 [GIT.md](GIT.md) 为准。下文保留早期快照方案的分析，尚未实现的差异查看改进仍是后续工作。
 
-本文是基于当前 Quiet.md 与本地 `~/code/fever` 源码的功能方案，不代表以下改进已经实现。现有格式以 FORMAT.md 为准，界面样式以代码里的 Theme token 为准。
+本文是基于当前 Otter 与本地 `~/code/fever` 源码的功能方案，不代表以下改进已经实现。现有格式以 FORMAT.md 为准，界面样式以代码里的 Theme token 为准。
 
 ## 结论
 
-在已有版本历史上完善，不重新做一套。沿用 Quiet.md 的本地完整正文快照；借鉴 Fever 的「右侧历史列表 + 正文区只读差异 / 文章预览」。优先补齐安全恢复、完整差异和查看状态隔离。
+在已有版本历史上完善，不重新做一套。沿用 Otter 的本地完整正文快照；借鉴 Fever 的「右侧历史列表 + 正文区只读差异 / 文章预览」。优先补齐安全恢复、完整差异和查看状态隔离。
 
 版本历史与撤销分开：撤销处理本次编辑步骤；历史记录跨关闭、重启保留文章的阶段版本。当前阶段不引入 Git、提交、分支和远程仓库配置。
 
 ## 已有实现与参考
 
-| 项目 | Quiet.md 当前实现 | Fever 实现 | 本次方向 |
+| 项目 | Otter 当前实现 | Fever 实现 | 本次方向 |
 |---|---|---|---|
 | 保存 | 正文成功保存后保留旧文本，自动快照间隔至少 5 分钟 | Git 提交；可选定时自动提交，默认关闭、间隔默认 10 分钟 | 保留本地快照，补上结束编辑时的最终状态 |
-| 索引 | `.quiet/history/<id>/` 目录，默认 20 份、设置 1–30 份、全库活动历史 200 MiB | `git log --follow`，最多列出 80 个提交 | 保留目录索引和已有快照文件 |
+| 索引 | `.otter/history/<id>/` 目录，默认 20 份、设置 1–30 份、全库活动历史 200 MiB | `git log --follow`，最多列出 80 个提交 | 保留目录索引和已有快照文件 |
 | 查看 | 右侧抽屉、按天分组，自动选中最新历史正文；新增 / 改写块着色 | 右侧提交列表；选中后默认完整 diff，可切换文章预览 | 保留入口、分组与现有按钮，增加明确的差异模式 |
 | 差异 | 块级着色无法直接展示删除内容；行级差异只用于统计，截断到前 1,200 行 | 上一篇文章版本 → 所选版本，红删绿增，包含未修改行 | 显示删除内容，不将截断结果当完整差异 |
 | 长文章 | 打开抽屉同步计算所有相邻版本的行差异 | Worker 计算、200 行分页，超出预算退回两份全文分页 | 后台按需计算，虚拟列表显示，超限保留全文查看 |
@@ -24,10 +24,10 @@
 
 主要参考位置：
 
-- Quiet.md：`crates/core/src/versions.rs`、`store.rs`、`diff.rs`、`changes.rs`，以及 `src/history.rs`、`src/app.rs`。
+- Otter：`crates/core/src/versions.rs`、`store.rs`、`diff.rs`、`changes.rs`，以及 `src/history.rs`、`src/app.rs`。
 - Fever：`electron/vault.cjs` 的 `history` / `revisionComparison` / `restore`，`electron/revision-images.cjs`，`src/App.tsx` 的 `openRevision`，`src/RevisionDiff.tsx`、`diffRows.ts`、`PagedDiff.tsx`。
 
-Fever 的恢复写回工作区，并不回退 Git HEAD。Quiet.md 对应的行为是「将旧内容保存为当前文章」，保留恢复前后的历史。
+Fever 的恢复写回工作区，并不回退 Git HEAD。Otter 对应的行为是「将旧内容保存为当前文章」，保留恢复前后的历史。
 
 ## 保存规则
 
@@ -45,7 +45,7 @@ Fever 的恢复写回工作区，并不回退 Git HEAD。Quiet.md 对应的行�
 第一阶段保留现有布局和文件名，不改原文快照、不重新序列化旧文件：
 
 ```text
-.quiet/
+.otter/
   history/<document-id>/
     <milliseconds>-<random>.xml   # 或 .md，完整正文
     <milliseconds>-<random>.xml.name
@@ -132,4 +132,4 @@ Fever 的恢复写回工作区，并不回退 Git HEAD。Quiet.md 对应的行�
 - 删除段落、纯样式变化、最早保留版、超过 1,200 行且改动在末尾、百万字文章及快速切换版本。
 - 取消命名不修改原名称，删除可撤销，重命名 / 移动 / 回收站恢复后历史仍对应同篇文章。
 
-存储测试全部使用临时目录；UI 验证用 `QUIET_MD_HOME` 和现有 harness。功能实现后运行 `scripts/check.sh`；若改编辑内核，按仓库约定补 fuzz 并运行 2,000 个种子。本轮仅编写方案，不修改功能代码或真实文档库。
+存储测试全部使用临时目录；UI 验证用 `OTTER_HOME` 和现有 harness。功能实现后运行 `scripts/check.sh`；若改编辑内核，按仓库约定补 fuzz 并运行 2,000 个种子。本轮仅编写方案，不修改功能代码或真实文档库。

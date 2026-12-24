@@ -70,7 +70,7 @@ impl SshRemote {
 
 pub(super) fn check_host(session: &ssh2::Session, host: &str, port: u16, key: &[u8]) -> Result<()> {
     let mut known = session.known_hosts()?;
-    let path = std::env::var_os("QUIET_MD_GIT_KNOWN_HOSTS").map(PathBuf::from)
+    let path = std::env::var_os("OTTER_GIT_KNOWN_HOSTS").map(PathBuf::from)
         .or_else(|| dirs::home_dir().map(|p| p.join(".ssh/known_hosts")));
     if let Some(path) = path && path.exists() { known.read_file(&path, ssh2::KnownHostFileKind::OpenSSH)?; }
     ensure!(matches!(known.check_port(host, port, key), ssh2::CheckResult::Match),
@@ -79,7 +79,7 @@ pub(super) fn check_host(session: &ssh2::Session, host: &str, port: u16, key: &[
 }
 
 pub(super) fn ssh_key(configured: &str) -> Option<PathBuf> {
-    let key = if configured.is_empty() { std::env::var("QUIET_MD_GIT_SSH_KEY").unwrap_or_default() } else { configured.to_string() };
+    let key = if configured.is_empty() { std::env::var("OTTER_GIT_SSH_KEY").unwrap_or_default() } else { configured.to_string() };
     (!key.is_empty()).then(|| expand_home(&key))
 }
 
@@ -254,7 +254,7 @@ mod tests {
 
     #[test]
     fn ca_configuration_matches_each_url_and_uses_most_specific_scope() {
-        let root = std::env::temp_dir().join(format!("quiet-ca-test-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-ca-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap(); let path = root.join("config"); std::fs::write(&path, "").unwrap();
         let mut config = git2::Config::open(&path).unwrap();
         for (scope, ca) in [("http", "default.crt"), ("http.https://git.example.invalid", "host.crt"),

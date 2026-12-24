@@ -6,12 +6,12 @@
 #endif
 
 [Setup]
-AppId={{59DC98EE-A136-40C9-A7BD-EB0CC50E37C2}
-AppName=Quiet.md
+AppId={{A790FE33-9725-4EF2-9B3A-C40C36A96F21}
+AppName=Otter
 AppVersion={#AppVersion}
-AppPublisher=Quiet.md
+AppPublisher=iuxt
 AppPublisherURL=https://github.com/iuxt/quiet-md
-DefaultDirName={localappdata}\Programs\quiet.md
+DefaultDirName={localappdata}\Programs\Otter
 DisableDirPage=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes
@@ -21,9 +21,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
 OutputDir=..\..\..\dist\windows
-OutputBaseFilename=quiet-md-{#AppVersion}-windows-x64-setup
+OutputBaseFilename=otter-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\..\..\assets\branding\app-icon.ico
-UninstallDisplayIcon={app}\quiet_md.exe
+UninstallDisplayIcon={app}\otter.exe
 WizardStyle=modern light
 WizardSmallImageFile=wizard-logo.bmp
 WizardSmallImageBackColor=$FFFFFF
@@ -36,7 +36,7 @@ RestartApplications=no
 ChangesAssociations=yes
 SetupLogging=yes
 #ifdef Signed
-SignTool=quietmd
+SignTool=otter
 SignedUninstaller=yes
 SignedUninstallerDir={#AppSource}
 #endif
@@ -46,28 +46,28 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 SelectDirLabel3=Choose an install folder. Your notes are stored separately.
-SelectTasksLabel2=Make Quiet.md easier to reach.
-FinishedLabel=Quiet.md is ready. A quiet place for your notes.
+SelectTasksLabel2=Make Otter easier to reach.
+FinishedLabel=Otter is ready. A quiet place for your notes.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "{#AppSource}\quiet_md.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#AppSource}\otter.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#AppSource}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\..\LICENSE"; DestDir: "{app}"
 Source: "..\..\..\THIRD_PARTY.md"; DestDir: "{app}"
 Source: "..\..\..\assets\licenses\*"; DestDir: "{app}\licenses"; Flags: recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\Quiet.md"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\Quiet.md"; Filename: "{app}\quiet_md.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userprograms}\Otter"; Filename: "{app}\otter.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\Otter"; Filename: "{app}\otter.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\quiet_md.exe"; Description: "Launch Quiet.md"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\otter.exe"; Description: "Launch Otter"; Flags: nowait postinstall skipifsilent
 
 [Code]
 procedure InitializeWizard;
 begin
-  WizardForm.Caption := 'Quiet.md';
+  WizardForm.Caption := 'Otter';
 end;

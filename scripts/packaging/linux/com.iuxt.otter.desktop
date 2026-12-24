@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Quiet.md
+Name=Otter
 Comment=Local notes
-Exec=quiet_md
-Icon=com.s1dashu.quietmd
+Exec=otter
+Icon=com.iuxt.otter
 Terminal=false
 Categories=Office;TextEditor;
-StartupWMClass=com.s1dashu.quietmd
+StartupWMClass=com.iuxt.otter

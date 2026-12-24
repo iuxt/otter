@@ -48,7 +48,7 @@ impl LibraryRepo {
         self.check_sync_branch()?;
         ensure!(self.head_oid() == local.id() && self.config()? == config && self.index_tree()?.id() == index.id()
             && self.working_tree(false)? == working.id(), "同步期间本地文档库发生变化，请重试");
-        self.apply_updates(&updates, &merged_index, tip.id(), &config.branch, local.id(), "Quiet.md: integrate before push")?;
+        self.apply_updates(&updates, &merged_index, tip.id(), &config.branch, local.id(), "Otter: integrate before push")?;
         Ok(true)
     }
 
@@ -68,7 +68,7 @@ impl LibraryRepo {
             ensure!(target == previous || self.repo.graph_descendant_of(target, previous)?, "远端分支已删除或历史被改写，无法自动同步");
         }
         if named && let Some(id) = remote && Some(id) != previous {
-            self.repo.reference_matching(&tracking, id, true, previous.unwrap_or(Oid::ZERO_SHA1), "Quiet.md: fetch before push")?;
+            self.repo.reference_matching(&tracking, id, true, previous.unwrap_or(Oid::ZERO_SHA1), "Otter: fetch before push")?;
         }
         Ok(remote)
     }
@@ -109,7 +109,7 @@ impl LibraryRepo {
         let remote_notes = take_notes(&remote.manifest, &mut remote.files);
         let local_notes = take_notes(&local.manifest, &mut local.files);
         let ids: BTreeSet<_> = base_notes.keys().chain(remote_notes.keys()).chain(local_notes.keys()).copied().collect();
-        let extra = merge_value(&base.manifest.extra, &remote.manifest.extra, &local.manifest.extra).context("同步冲突：quiet.json")?;
+        let extra = merge_value(&base.manifest.extra, &remote.manifest.extra, &local.manifest.extra).context("同步冲突：otter.json")?;
         let mut merged = Manifest::default();
         merged.extra.clone_from(extra);
         let mut files = BTreeMap::new();
@@ -165,7 +165,7 @@ struct LibraryTree { manifest: Manifest, manifest_oid: Oid, files: BTreeMap<Stri
 impl LibraryTree {
     fn read(repo: &Repository, tree: &git2::Tree<'_>) -> Result<Self> {
         let mut files = tree_files(repo, tree)?;
-        let manifest_oid = files.remove(MANIFEST).context("缺少文档库清单 quiet.json")?;
+        let manifest_oid = files.remove(MANIFEST).context("缺少文档库清单 otter.json")?;
         let manifest = Manifest::parse(repo.find_blob(manifest_oid)?.content()).context("文档库清单无法自动合并")?;
         files.retain(|path, _| !is_internal_path(path));
         Ok(Self { manifest, manifest_oid, files })

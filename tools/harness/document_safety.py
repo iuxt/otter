@@ -11,11 +11,11 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-document-safety-"))
+work = Path(tempfile.mkdtemp(prefix="otter-document-safety-"))
 source = work / "source"
-(source / ".quiet").mkdir(parents=True)
-(source / "quiet.json").write_text('{"version":5,"notes":[],"trash":[]}')
-(source / ".quiet/preferences.json").write_text(json.dumps({
+(source / ".otter").mkdir(parents=True)
+(source / "otter.json").write_text('{"version":6,"notes":[],"trash":[]}')
+(source / ".otter/preferences.json").write_text(json.dumps({
     "appearance": "light", "english": True, "quick_hotkey": False, "onboarding_done": True,
 }))
 incoming = work / "incoming"
@@ -73,7 +73,7 @@ log = (run / "log").read_text()
 assert "panicked" not in log, log
 for phase in ["preview", "imported", "delete", "deleted", "reopen", "deleted-again", "restore-pending"]:
     assert f"document-safety: {phase} checked" in log, log
-manifest = json.loads((run / "lib/quiet.json").read_text())
+manifest = json.loads((run / "lib/otter.json").read_text())
 notes = manifest["notes"]
 parents = {n["id"] for n in notes if n["title"] in {"FolderA", "FolderB", "FolderC", "FolderD"}}
 assert len(notes) == 12 and len(parents) == 4, notes

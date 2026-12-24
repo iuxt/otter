@@ -3,8 +3,8 @@
 先构建 `cargo build --release --locked --features devtools`。Python 需要 Pillow（供样例生成器生成图片）。所有正文都是生成的测试数据；每个场景顺序运行，各用一个临时文档库，不使用系统剪贴板或抢焦点。
 
 ```sh
-python3 tools/perf/stress_suite.py /tmp/quiet-stress-new
-python3 tools/perf/stress_suite.py /tmp/quiet-stress-selected --cases million,photos,library-10000
+python3 tools/perf/stress_suite.py /tmp/otter-stress-new
+python3 tools/perf/stress_suite.py /tmp/otter-stress-selected --cases million,photos,library-10000
 ```
 
 输出目录应是新的。场景覆盖小文档持续编辑和空闲、百万 / 五百万字符混合文档、撤销重做、长 Markdown、长段落、万行代码、千行表格、千篇 / 万篇文档库、大量搜索命中、40 次窗口开关、24 张 4032×3024 图片、两轮切换 160 篇文档。某场景超时或失败后继续其余场景，最终返回非零退出码；超时会尝试抓栈，只结束直接启动的测试子进程。
@@ -14,12 +14,12 @@ python3 tools/perf/stress_suite.py /tmp/quiet-stress-selected --cases million,ph
 单独采样一份 harness 脚本：
 
 ```sh
-python3 tools/perf/resource_probe.py script.txt synthetic-library /tmp/quiet-probe-new
+python3 tools/perf/resource_probe.py script.txt synthetic-library /tmp/otter-probe-new
 ```
 
-源文档库只读复制到输出的 `lib/`；`QUIET_MD_HOME`、`TMPDIR` 和日志目录指向输出目录，库的本机状态和解析缓存也隔离在其中。用 `phase 名字` 划分阶段（名字在一份脚本中应唯一），用 `idle 毫秒` 等待原生事件循环，`wait` 则会每 16ms 检查并绘制失效帧。采样器不强制绘图，也不调用系统剪贴板。光标默认正常闪烁，`--no-blink` 只用于诊断对照。
+源文档库只读复制到输出的 `lib/`；`OTTER_HOME`、`TMPDIR` 和日志目录指向输出目录，库的本机状态和解析缓存也隔离在其中。用 `phase 名字` 划分阶段（名字在一份脚本中应唯一），用 `idle 毫秒` 等待原生事件循环，`wait` 则会每 16ms 检查并绘制失效帧。采样器不强制绘图，也不调用系统剪贴板。光标默认正常闪烁，`--no-blink` 只用于诊断对照。
 
-`resources.json` / `samples.jsonl` 保存每阶段汇总 / 约 100ms 一次的原始采样，`log` 保存帧耗时，`file-writes.jsonl` 记录被观察文件的替换及内容是否相同。默认观察 `quiet.json` 和文件名排序后的前四份正文；`--watch Notes/<UUID>.xml` 可指定正文，`--watch-cache` 也观察本机解析缓存。轮询可能漏掉两次采样间的替换，观察次数是下界。每个阶段还比较文档库和本机缓存的文件 inode、mtime 和大小；跨阶段完成的异步写入归于实际观察到的阶段。
+`resources.json` / `samples.jsonl` 保存每阶段汇总 / 约 100ms 一次的原始采样，`log` 保存帧耗时，`file-writes.jsonl` 记录被观察文件的替换及内容是否相同。默认观察 `otter.json` 和文件名排序后的前四份正文；`--watch Notes/<UUID>.xml` 可指定正文，`--watch-cache` 也观察本机解析缓存。轮询可能漏掉两次采样间的替换，观察次数是下界。每个阶段还比较文档库和本机缓存的文件 inode、mtime 和大小；跨阶段完成的异步写入归于实际观察到的阶段。
 
 指标来自 `proc_pid_rusage(RUSAGE_INFO_V4)`：
 

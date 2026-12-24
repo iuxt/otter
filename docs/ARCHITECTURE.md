@@ -1,19 +1,19 @@
 # 架构
 
-Quiet.md 是一个单进程 GPUI 应用（Rust，约 4 万行）。一篇文档在内存里是一棵 block 树（`model.rs`），在磁盘上是一份 DocxXML 文件（`docxml.rs`）。编辑器把这棵树画成一个虚拟化列表。
+Otter 是一个单进程 GPUI 应用（Rust，约 4 万行）。一篇文档在内存里是一棵 block 树（`model.rs`），在磁盘上是一份 DocxXML 文件（`docxml.rs`）。编辑器把这棵树画成一个虚拟化列表。
 
 仓库是一个 Cargo workspace，分两个 crate：
 
 - **`crates/core`（`fdl_core`，约 1 万行）**：文档引擎。包括模型、DocxXML、编辑内核和撤销、磁盘上的文档库、Markdown / HTML 导入和 Markdown 导出。它不依赖 GPUI，可以单独编译和测试（`cargo test -p fdl_core`），fuzzer 也在这里。
-- **根 crate（`quiet_md`）**：GPUI 应用，即窗口、视图、渲染、菜单和浮层。`main.rs` 把 `fdl_core` 的模块重新导出到 crate 根，`editor/mod.rs` 重新导出 `editor::core` 和 `editor::table_ops`，所以应用里仍然写 `crate::model`、`super::core`。
+- **根 crate（`otter`）**：GPUI 应用，即窗口、视图、渲染、菜单和浮层。`main.rs` 把 `fdl_core` 的模块重新导出到 crate 根，`editor/mod.rs` 重新导出 `editor::core` 和 `editor::table_ops`，所以应用里仍然写 `crate::model`、`super::core`。
 
 依赖只能从应用指向 core。core 里的模块只引用 core 里的模块。
 
-文档库布局由共享清单的版本定义。`manifest.rs` 定义根目录 `quiet.json`（version 5，`notes` / `trash`），每篇文档都可以通过 `parentId` 组织子文档。`virtual_store.rs` 管理共享元数据、正文收录和回收站。正文固定在 `Notes/<UUID>.xml`。移动、重命名及移入回收站只更新清单。`assets.rs` 在粘贴和写入正文时将本地图片、附件和画板图源分别归入 `Images/<UUID>/`、`Files/<UUID>/` 和 `Drawings/<UUID>/`。本机状态单独保存。见 [FORMAT.md](FORMAT.md)。
+文档库布局由共享清单的版本定义。`manifest.rs` 定义根目录 `otter.json`（version 6，`notes` / `trash`），每篇文档都可以通过 `parentId` 组织子文档。`virtual_store.rs` 管理共享元数据、正文收录和回收站。正文固定在 `Notes/<UUID>.xml`。移动、重命名及移入回收站只更新清单。`assets.rs` 在粘贴和写入正文时将本地图片、附件和画板图源分别归入 `Images/<UUID>/`、`Files/<UUID>/` 和 `Drawings/<UUID>/`。本机状态单独保存。见 [FORMAT.md](FORMAT.md)。
 
-打开文档库时，`Store::open_library_at` 在存储布局就绪后，用 Store 写锁初始化缺失的本地 Git 仓库。`git.rs` 通过内嵌 libgit2 完成提交、历史、推送、克隆和快进拉取；`git/lfs.rs` 实现资源的 LFS 指针、对象缓存与 HTTP 传输，`git/transport.rs` 处理 SSH 私钥认证、LFS SSH 认证与按 URL 匹配的 CA 配置；`git_store.rs` 负责 Store 写锁和历史文档读取。打开文档库和同步 Git 时校验 `quiet.json` 的 `version` 字段。配置界面在 `src/git.rs`，变更列表与只读对比在 `src/git_panel.rs`（XML 按块保留格式，文本与源码按行）。Git 操作在后台执行，无需系统 Git / Git LFS。`src/git/auto_pull.rs` 为文档库维护一个定时器。下载期间编辑照常进行，应用远端版本前检查各窗口的编辑状态，并在 Store 写锁内重新核对 Git 配置、HEAD 和工作区。详见 [GIT.md](GIT.md)。
+打开文档库时，`Store::open_library_at` 在存储布局就绪后，用 Store 写锁初始化缺失的本地 Git 仓库。`git.rs` 通过内嵌 libgit2 完成提交、历史、推送、克隆和快进拉取；`git/lfs.rs` 实现资源的 LFS 指针、对象缓存与 HTTP 传输，`git/transport.rs` 处理 SSH 私钥认证、LFS SSH 认证与按 URL 匹配的 CA 配置；`git_store.rs` 负责 Store 写锁和历史文档读取。打开文档库和同步 Git 时校验 `otter.json` 的 `version` 字段。配置界面在 `src/git.rs`，变更列表与只读对比在 `src/git_panel.rs`（XML 按块保留格式，文本与源码按行）。Git 操作在后台执行，无需系统 Git / Git LFS。`src/git/auto_pull.rs` 为文档库维护一个定时器。下载期间编辑照常进行，应用远端版本前检查各窗口的编辑状态，并在 Store 写锁内重新核对 Git 配置、HEAD 和工作区。详见 [GIT.md](GIT.md)。
 
-Git 变更页比较本地分支和远端跟踪引用，分别显示待推送、待拉取的提交数。刷新状态只获取 Git 对象和远端分支引用，拉取时才下载 LFS 对象和更新文档。远程文件列表与预览固定使用同一对提交，分叉时以共同祖先为基线。没有待拉取提交时，从当前分支 reflog 中读取 Quiet.md 最近一次拉取的前后提交，手动和自动拉取共用这条路径。
+Git 变更页比较本地分支和远端跟踪引用，分别显示待推送、待拉取的提交数。刷新状态只获取 Git 对象和远端分支引用，拉取时才下载 LFS 对象和更新文档。远程文件列表与预览固定使用同一对提交，分叉时以共同祖先为基线。没有待拉取提交时，从当前分支 reflog 中读取 Otter 最近一次拉取的前后提交，手动和自动拉取共用这条路径。
 
 手动和自动拉取都会在下载前记录暂存区和工作区的 Git 树。在快进目标或已确认的合并提交上先合并暂存的修改，再以原暂存区为基线合并未暂存的修改。快进时的草稿冲突复用「远程」页，确认后分支指向远端提交，草稿留在本地。写入前检查分支、配置和两棵本地树，沿用同一套备份和回滚逻辑。
 
@@ -25,7 +25,7 @@ Git 变更页比较本地分支和远端跟踪引用，分别显示待推送、�
 main.rs ─ 窗口
   ├─ onboarding.rs  首次启动的引导页；选定文档库后，同一个窗口换成 Workspace
   └─ app.rs  Workspace（窗口根视图）
-       ├─ store.rs        文档库：文档树 + quiet.json（见 FORMAT.md）           [core]
+       ├─ store.rs        文档库：文档树 + otter.json（见 FORMAT.md）           [core]
        ├─ sidebar / home / search / trash / tree / docmenu / docinfo / modes
        ├─ tabs.rs         主窗口的文档标签页
        └─ editor::Editor（view.rs）   当前文档
@@ -53,13 +53,13 @@ main.rs ─ 窗口
    - 输入、导航等以光标为目标的操作调用 `Editor::changed()`，先 `core.reveal_caret()` 展开隐藏选区的标题或列表项，并请求滚动到光标；
    - 点击任务框、调整列宽等独立目标操作调用 `changed_preserving_viewport()`，保留光标/选区和视口。折叠若把光标移到了标题，仍用 `changed()` 显示迁移后的光标；
    - 两条路径有改动时都发 `EditorEvent::Changed`，同时刷新查找结果、斜杠菜单和 @ 面板。
-4. `Workspace` 收到 `Changed` 后调用 `schedule_save`，500ms 后 `flush()` 写盘。写盘失败时改动保持未保存，顶栏显示错误，切换文档、新建、退出前会询问。保存失败对话框支持重试、重新载入磁盘内容、另存恢复副本；重新载入同时重置编辑器及同文档窗口的状态。退出检查所有窗口，处理单个冲突后重新检查，仍有冲突时不会退出。系统退出阶段仍保存失败的正文存入本地应用数据目录的 `quiet-md/recovery/<文档库标识>/`，下次打开同一文档库时恢复为新文档，不覆盖磁盘原版。
+4. `Workspace` 收到 `Changed` 后调用 `schedule_save`，500ms 后 `flush()` 写盘。写盘失败时改动保持未保存，顶栏显示错误，切换文档、新建、退出前会询问。保存失败对话框支持重试、重新载入磁盘内容、另存恢复副本；重新载入同时重置编辑器及同文档窗口的状态。退出检查所有窗口，处理单个冲突后重新检查，仍有冲突时不会退出。系统退出阶段仍保存失败的正文存入本地应用数据目录的 `Otter/recovery/<文档库标识>/`，下次打开同一文档库时恢复为新文档，不覆盖磁盘原版。
 
 写入成功后 `Store::save_now` 还会用内存里的旧正文在 `history/<id>/` 存一份版本快照：5 分钟节流、每篇文档 1–30 份、全库 200 MiB 上限。快照写入失败只记警告，不影响正文保存。恢复历史版本时，在同一写锁内检查编辑基线、备份当前正文并保存。有尚未落盘的编辑时，备份使用最新的内存正文。恢复成功后再按配额清理历史。
 
 主窗口打开最近编辑的文档，没有文档时显示新建标签页。文档、主页和新建标签页均显示标签栏。标签页有独立的窗口内 ID。新建标签先显示最近编辑的文档，常规导航会在这个标签里打开所选文档。已打开的文档按文档 ID 去重。切换时先保存当前文档，后台标签保留 Core、阅读位置和磁盘正文基线。重新激活时重建编辑视图，正文仍匹配基线就沿用原 Core。若同一文档在兄弟窗口中打开，则沿用兄弟窗口的当前正文。兄弟窗口保存成功后也更新后台标签，切回去可以继续编辑最新版本。
 
-保存内容与磁盘正文相同时，不替换正文，也不更新修改时间、索引和历史。共享清单 `quiet.json` 只在内容变化时原子替换。清单缺失、无法读取或校验失败时，文档库报告错误并停止写入。
+保存内容与磁盘正文相同时，不替换正文，也不更新修改时间、索引和历史。共享清单 `otter.json` 只在内容变化时原子替换。清单缺失、无法读取或校验失败时，文档库报告错误并停止写入。
 
 版本历史的界面沿用 Google Docs / 飞书那一套：抽屉在右、正文就地变成所选快照的只读预览、改动是可关掉的高亮层。为此 `Workspace` 多一个 `preview: Option<Preview>`，它持有当前文档的完整 `Core`（文档、光标、选区、撤销栈），返回时整体放回去；兄弟窗口编辑时更新这份 Core，屏幕上的历史正文保持不变。预览期间 `flush`、`schedule_save`、`sync_document` 全部短路：编辑器里装的是历史正文，写盘或同步给兄弟窗口都会把它当成当前文档。
 

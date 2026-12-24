@@ -368,7 +368,7 @@ impl Workspace {
         let fields = || div().w_full().px(px(16.)).py(px(14.)).flex().flex_col().gap(px(12.));
         let mut section = fields()
             .child(div().text_size(px(theme::ui_font_small())).line_height(px(19.)).text_color(Theme::text_caption()).child(if enabled {
-                tr("文章使用唯一文件名，标题与分类保存在 quiet.json，图片使用 Git LFS。", "Notes use unique filenames, metadata lives in quiet.json, and assets use Git LFS.")
+                tr("文章使用唯一文件名，标题与分类保存在 otter.json，图片使用 Git LFS。", "Notes use unique filenames, metadata lives in otter.json, and assets use Git LFS.")
             } else {
                 tr("启用 Git 备份；旧标题文件名会先备份再转换。不会自动推送。", "Enable Git backup; older title-based files are backed up before conversion. Pushes are manual.")
             }));

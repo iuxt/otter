@@ -371,7 +371,7 @@ impl WindowsWindowInner {
     // It's a known bug that you can't trigger `ctrl-shift-0`. See:
     // https://superuser.com/questions/1455762/ctrl-shift-number-key-combination-has-stopped-working-for-a-few-numbers
     fn handle_keydown_msg(&self, handle: HWND, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
-        // quiet.md: The IME owns this key even when it already cleared the marked range
+        // Otter: The IME owns this key even when it already cleared the marked range
         // (for example Weasel committing Enter or cancelling the last character).
         if VIRTUAL_KEY(wparam.loword()) == VK_PROCESSKEY {
             translate_message(handle, wparam, lparam);
@@ -1201,7 +1201,7 @@ impl WindowsWindowInner {
         let devices = lparam.0 as *const DirectXDevices;
         let devices = unsafe { &*devices };
         lock.renderer.handle_device_lost(&devices);
-        // quiet.md: the blur behind the window is gone after the driver restarts.
+        // Otter: the blur behind the window is gone after the driver restarts.
         // Switch it off first; setting the same accent again may be ignored.
         if let Some(appearance) = lock.background_appearance {
             super::window::apply_background_appearance(handle, WindowBackgroundAppearance::Opaque);

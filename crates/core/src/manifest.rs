@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::store::{InfoRow, Meta, PageWidth};
 
 /// Version of the shared manifest and its on-disk library layout.
-pub const VERSION: u32 = 5;
-pub const FILE: &str = "quiet.json";
+pub const VERSION: u32 = 6;
+pub const FILE: &str = "otter.json";
 pub const NOTES: &str = "Notes";
 pub(crate) const MAX_BYTES: usize = 16 << 20;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,7 +80,7 @@ impl Deleted {
 impl Manifest {
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         Self::check_size(bytes.len())?;
-        let manifest: Self = serde_json::from_slice(bytes).context("quiet.json 清单无效")?;
+        let manifest: Self = serde_json::from_slice(bytes).context("otter.json 清单无效")?;
         manifest.validate()?;
         Ok(manifest)
     }

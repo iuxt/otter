@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-checkbox-"))
+work = Path(tempfile.mkdtemp(prefix="otter-checkbox-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 marker = "CARET_MARKER"
 
@@ -84,12 +84,12 @@ def unchanged_view(folder, task_y):
 def run(name, theme="craft", context="body", selection=False, below=False, finish="", done=True):
     source = work / f"source-{name}"
     (source / "Notes").mkdir(parents=True)
-    (source / ".quiet").mkdir()
-    (source / "quiet.json").write_text(json.dumps({
-        "version": 5, "trash": [],
+    (source / ".otter").mkdir()
+    (source / "otter.json").write_text(json.dumps({
+        "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Task click regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))
-    (source / ".quiet/preferences.json").write_text(json.dumps({
+    (source / ".otter/preferences.json").write_text(json.dumps({
         "theme": theme, "appearance": "light", "english": True, "quick_hotkey": False,
     }))
     task = '<checkbox done="false">TASK TARGET</checkbox>'

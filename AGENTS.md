@@ -25,10 +25,10 @@
 
 ## 文档库与 Git
 
-- **文档 UUID 是磁盘路径的归属依据。** 根目录 `quiet.json` 保存标题、层级、排序和回收站状态。正文固定为 `Notes/<UUID>.xml`。重命名、移动和移入回收站只更新清单，正文与资源路径保持稳定。
+- **文档 UUID 是磁盘路径的归属依据。** 根目录 `otter.json` 保存标题、层级、排序和回收站状态。正文固定为 `Notes/<UUID>.xml`。重命名、移动和移入回收站只更新清单，正文与资源路径保持稳定。
 - **本地资源由引用它的文档独占。** 图片和封面存入 `Images/<文档 UUID>/`，附件存入 `Files/<文档 UUID>/`，Excalidraw 图源存入 `Drawings/<文档 UUID>/`。DocxXML 资源路径相对于库根目录。跨文档粘贴、导入和创建副本时，复制原始文件到目标文档的目录，再写入目标路径。相同的归属规则适用于行内附件、表格中的资源和历史恢复。
-- **Git 管理正文与资源版本。** `quiet.json` 和正文按普通 Git 文件提交，`Images/`、`Files/` 和 `Drawings/` 中的资源按 Git LFS 提交。工作区保留可直接打开的原始文件，Git 树保存 LFS 指针。提交、克隆和同步时检查正文的本地资源归属和文件完整性。
-- **历史资源从对应 Git 提交的 LFS 对象读取。** 图片、附件和画板图源按该次提交中的指针读取。本地自动快照保存正文，临时预览和下载缓存放在 Git 忽略的 `.quiet/`。禁止仅为保留历史在资源目录内生成 `history-*.excalidraw` 或其他重复文件。
+- **Git 管理正文与资源版本。** `otter.json` 和正文按普通 Git 文件提交，`Images/`、`Files/` 和 `Drawings/` 中的资源按 Git LFS 提交。工作区保留可直接打开的原始文件，Git 树保存 LFS 指针。提交、克隆和同步时检查正文的本地资源归属和文件完整性。
+- **历史资源从对应 Git 提交的 LFS 对象读取。** 图片、附件和画板图源按该次提交中的指针读取。本地自动快照保存正文，临时预览和下载缓存放在 Git 忽略的 `.otter/`。禁止仅为保留历史在资源目录内生成 `history-*.excalidraw` 或其他重复文件。
 - **运行时只支持当前文档库格式。** 打开、保存、克隆、同步和应用内 Git 历史统一使用 `manifest::VERSION`。改动文档库布局导致格式不兼容时递增版本，并更新示例库和测试。删除旧格式的读取分支、兼容别名和自动升级代码。已有库的迁移在用户明确授权后单独执行。
 
 ## 提交前
@@ -49,11 +49,11 @@ scripts/check.sh        # cargo test --release + clippy --all-targets 零警告
 
 ## 用户数据（绝对不要碰）
 
-- 产品名 Quiet.md，二进制 `quiet_md`，默认文档库 `~/Documents/Quiet.md`。那是使用者的真实数据：不要提交进仓库，不要删改里面的文件。别的应用的进程和数据一律不碰，结束进程只能匹配本仓库自己编译出来的二进制。
-- 本地预览版是 `dist-preview/Quiet.md Preview.app`（名字带 Preview，免得和装好的应用混淆），用 `scripts/preview.sh` 启动或更新，用的也是默认文档库。
+- 产品名 Otter，二进制 `otter`，默认文档库 `~/Documents/Otter`。新旧版本的文档库都是使用者的真实数据：不要提交进仓库，不要删改里面的文件。别的应用的进程和数据一律不碰，结束进程只能匹配本仓库自己编译出来的二进制。
+- 本地预览版是 `dist-preview/Otter Preview.app`（名字带 Preview，免得和装好的应用混淆），用 `scripts/preview.sh` 启动或更新，用的也是默认文档库。
 - `shared-mock/library` 由 `python3 shared-mock/guides/build.py <空目录>` 从 `shared-mock/guides/src/*.xml` 生成：改了指南就重新生成，并用 `FDL_ROUNDTRIP_DIR=<目录> cargo test --release library_round_trips -- --ignored` 确认能原样往返。指南只写已经实现的功能，标题不带 emoji 图标。
 - 指南里的截图用 `shared-mock/guides/shots/shots.sh` 重拍（窗口会在屏幕中间浮一分钟左右，不抢焦点）；改了指南里展示的界面后记得重拍。
-- 测试用的文档库一律放在临时目录，用 `QUIET_MD_HOME` 指定。
+- 测试用的文档库一律放在临时目录，用 `OTTER_HOME` 指定。
 
 ## UI 脚本（tools/harness）
 

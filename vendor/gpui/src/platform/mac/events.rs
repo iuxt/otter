@@ -17,7 +17,7 @@ use core_graphics::event::CGKeyCode;
 use objc::{msg_send, sel, sel_impl};
 use std::{borrow::Cow, ffi::c_void};
 
-// quiet.md: an AppKit mouse event with the tablet point subtype carries pen pressure.
+// Otter: an AppKit mouse event with the tablet point subtype carries pen pressure.
 fn tablet_pressure(event: id) -> Option<f32> {
     // NSEventSubtypeTabletPoint (NX_SUBTYPE_TABLET_POINT in the macOS SDK).
     let subtype: i16 = unsafe { msg_send![event, subtype] };
@@ -225,7 +225,7 @@ impl PlatformInput {
                         _ => None,
                     }
                 }
-                // quiet.md: AppKit reports the incremental change from 1.0.
+                // Otter: AppKit reports the incremental change from 1.0.
                 NSEventType::NSEventTypeMagnify => window_height.map(|height| {
                     let magnification: f64 = msg_send![native_event, magnification];
                     let location = native_event.locationInWindow();

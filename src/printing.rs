@@ -342,7 +342,7 @@ mod webview2 {
             },
             Job::Pdf(_) => None,
         };
-        let page = std::env::temp_dir().join(format!("quiet-md-print-{}.html", std::process::id()));
+        let page = std::env::temp_dir().join(format!("otter-print-{}.html", std::process::id()));
         std::fs::write(&page, html).map_err(|_| fail())?;
         let host = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), PCWSTR::null(), WS_POPUP, -20000, -20000, 800, 1000, (parent != 0).then_some(owner), None, None, None)
@@ -362,7 +362,7 @@ mod webview2 {
     /// `Err(None)` is a plain failure, `Err(Some(_))` one with its own message.
     async fn print_in(host: HWND, page: &std::path::Path, job: Job, choice: Option<Choice>, cx: &mut AsyncApp) -> Result<bool, Option<String>> {
         // The profile can't live next to the exe (Program Files is read-only).
-        let data = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("quiet.md").join("WebView2");
+        let data = dirs::data_local_dir().unwrap_or_else(std::env::temp_dir).join("Otter").join("WebView2");
         let env_slot: Slot<windows::core::Result<ICoreWebView2Environment>> = Rc::default();
         let s = env_slot.clone();
         let made = unsafe {

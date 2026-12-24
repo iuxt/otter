@@ -3,9 +3,9 @@ use crate::manifest::Manifest;
 
 struct Library(PathBuf);
 impl Library {
-    fn new() -> Self { Self(std::env::temp_dir().join(format!("quiet-virtual-test-{}", uuid::Uuid::new_v4()))) }
+    fn new() -> Self { Self(std::env::temp_dir().join(format!("otter-virtual-test-{}", uuid::Uuid::new_v4()))) }
     fn open(&self) -> Store { Store::open_at(self.0.clone()).unwrap() }
-    fn manifest(&self) -> Manifest { Manifest::parse(&std::fs::read(self.0.join("quiet.json")).unwrap()).unwrap() }
+    fn manifest(&self) -> Manifest { Manifest::parse(&std::fs::read(self.0.join("otter.json")).unwrap()).unwrap() }
 }
 impl Drop for Library { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 fn doc(title: &str) -> Document { Document { title: crate::model::RichText::plain(title), ..Default::default() } }
@@ -25,7 +25,7 @@ fn default_library_uses_nested_documents_and_fixed_body_files_without_git() {
     s.set_parent(&a, Some(&b)).unwrap_err();
     s.set_parent(&b, None).unwrap(); s.set_parent(&id, Some(&a)).unwrap();
     s.rename(&a, "Renamed folder").unwrap(); s.rename(&id, "New title").unwrap(); s.rename(&second, "New child title").unwrap();
-    assert!(!lib.0.join("quiet.json.bak").exists());
+    assert!(!lib.0.join("otter.json.bak").exists());
     assert_eq!(std::fs::read(&path).unwrap(), bytes); assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamp);
     assert_eq!(std::fs::read(&second_path).unwrap(), second_bytes); assert_eq!(s.file_path(&id).unwrap(), path);
     assert!(!lib.0.join("Projects").exists()); assert!(!lib.0.join("Renamed folder").exists());
@@ -68,7 +68,7 @@ fn virtual_tree_delete_restore_and_undo_preserve_structure_and_bytes() {
     s.apply_file_history(&changes, false).unwrap(); assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(s.index[&id].parent.as_deref(), Some(child.as_str())); assert_eq!(s.index[&child].parent.as_deref(), Some(root.as_str()));
     s.apply_file_history(&changes, true).unwrap(); s.restore(&root).unwrap(); assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert!(!lib.0.join("quiet.json.bak").exists());
+    assert!(!lib.0.join("otter.json.bak").exists());
     s.delete(&root).unwrap(); assert_eq!(lib.manifest().trash.len(), 3);
     assert!(s.list().is_empty()); assert!(path.is_file());
     assert_eq!(std::fs::read(s.trash_path(&id)).unwrap(), bytes);
@@ -87,7 +87,7 @@ fn trash_opens_parent_and_child_documents_and_history_without_writing_bodies() {
     let bodies: Vec<_> = ids.iter().map(|id| (s.file_path(id).unwrap(), std::fs::read(s.file_path(id).unwrap()).unwrap())).collect();
     for id in ids { assert!(s.save_version_now(id).unwrap()); }
     s.delete(&folder).unwrap();
-    let manifest = std::fs::read(lib.0.join("quiet.json")).unwrap();
+    let manifest = std::fs::read(lib.0.join("otter.json")).unwrap();
     let mut reopened = lib.open();
     assert!(reopened.list().is_empty()); assert_eq!(reopened.list_trash()[0].id, folder);
     assert_eq!(reopened.list_trash_in(Some(&folder))[0].id, nested);
@@ -110,7 +110,7 @@ fn trash_opens_parent_and_child_documents_and_history_without_writing_bodies() {
         assert!(reopened.save_version_now(id).is_err()); assert!(reopened.restore_version(id, name).is_err());
         assert!(reopened.save(id, &doc("Must not write")).is_err());
     }
-    assert_eq!(std::fs::read(lib.0.join("quiet.json")).unwrap(), manifest);
+    assert_eq!(std::fs::read(lib.0.join("otter.json")).unwrap(), manifest);
     for (path, bytes) in bodies { assert_eq!(std::fs::read(path).unwrap(), bytes); }
     let name = reopened.versions(&second)[0].name.clone(); reopened.delete_version(&second, &name).unwrap();
     assert!(reopened.versions(&second).is_empty());
@@ -138,8 +138,8 @@ fn invalid_manifests_are_rejected_and_unknown_fields_survive_writes() {
     let id = s.create_from_in(&doc("Note"), Some(&folder)).unwrap();
     let mut manifest = lib.manifest(); manifest.extra.insert("custom".into(), serde_json::json!({"keep": true}));
     manifest.notes.iter_mut().find(|n| n.id == id).unwrap().extra.insert("sourcePath".into(), "old/path.md".into());
-    let path = lib.0.join("quiet.json");
-    let backup = lib.0.join("quiet.json.bak");
+    let path = lib.0.join("otter.json");
+    let backup = lib.0.join("otter.json.bak");
     save_json(&path, &manifest).unwrap();
     let previous = std::fs::read(&path).unwrap(); std::fs::write(&backup, &previous).unwrap();
     s.rename(&id, "Edited").unwrap();
@@ -202,7 +202,7 @@ fn virtual_assets_stay_relative_and_git_moves_only_change_manifest() {
     repo.commit("initial").unwrap(); let bytes = std::fs::read(&path).unwrap();
     s.set_parent(&id, Some(&folder)).unwrap(); s.rename(&folder, "Changed").unwrap(); s.rename(&id, "New title").unwrap();
     assert_eq!(std::fs::read(path).unwrap(), bytes);
-    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "quiet.json");
+    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "otter.json");
     repo.commit("metadata").unwrap(); assert_eq!(s.git_versions(&id).unwrap().len(), 2);
 }
 
@@ -386,12 +386,12 @@ fn trash_keeps_bodies_metadata_and_history_until_restored() {
     let bodies: Vec<_> = [&xml, &second].into_iter().map(|id| (id.clone(), s.file_path(id).unwrap(), std::fs::read(s.file_path(id).unwrap()).unwrap())).collect();
     s.delete(&root).unwrap();
     let mut manifest = lib.manifest(); for t in &mut manifest.trash { t.deleted = 1; }
-    save_json(&lib.0.join("quiet.json"), &manifest).unwrap();
-    let metadata = std::fs::read(lib.0.join("quiet.json")).unwrap();
+    save_json(&lib.0.join("otter.json"), &manifest).unwrap();
+    let metadata = std::fs::read(lib.0.join("otter.json")).unwrap();
     let mut s = lib.open();
     for _ in 0..2 {
         let trash = s.list_trash(); assert_eq!(trash.len(), 1); assert_eq!(trash[0].id, root); assert_eq!(trash[0].deleted, 1);
-        assert!(s.list().is_empty()); assert_eq!(std::fs::read(lib.0.join("quiet.json")).unwrap(), metadata);
+        assert!(s.list().is_empty()); assert_eq!(std::fs::read(lib.0.join("otter.json")).unwrap(), metadata);
         for (id, path, bytes) in &bodies { assert!(path.is_file()); assert_eq!(std::fs::read(s.trash_path(id)).unwrap(), *bytes); }
     }
     assert_eq!(crate::versions::list(&s.history_base(), &xml, true).len(), 1);
@@ -435,11 +435,11 @@ fn permanently_delete_removes_owned_files_and_preserves_git_history() {
     assert!(store.save_version_now(&parent).is_err());
     assert!(paths.iter().all(|path| !path.exists()));
     for id in [&parent, &child] {
-        for dir in RESOURCE_DIRS.into_iter().chain([".quiet/history", ".quiet/history-trash"]) {
+        for dir in RESOURCE_DIRS.into_iter().chain([".otter/history", ".otter/history-trash"]) {
             assert!(!lib.0.join(dir).join(id).exists());
         }
     }
-    assert!(!lib.0.join(".quiet/purge").exists());
+    assert!(!lib.0.join(".otter/purge").exists());
     let mut reopened = lib.open();
     assert_eq!(reopened.list()[0].id, live);
     assert_eq!(reopened.list_trash()[0].id, separate);
@@ -470,7 +470,7 @@ fn trash_changes_only_metadata_and_never_readopts_bodies() {
     a.delete(&id).unwrap(); check_body();
     let manifest = lib.manifest(); assert!(manifest.notes.is_empty());
     assert_eq!(manifest.trash[0].body_rel(), format!("Notes/{id}.xml"));
-    assert!(!lib.0.join(".quiet/trash").exists());
+    assert!(!lib.0.join(".otter/trash").exists());
     assert!(a.list().is_empty()); assert!(b.list().is_empty()); assert_eq!(b.list_trash()[0].id, id);
     let mut reopened = lib.open(); assert!(reopened.list().is_empty()); assert_eq!(reopened.list_trash()[0].id, id); check_body();
     reopened.restore(&id).unwrap(); check_body();
@@ -486,7 +486,7 @@ fn invalid_manifest_versions_are_refused_without_changing_the_library() {
     let body = std::fs::read(store.path(&id)).unwrap();
     let path = lib.0.join(FILE);
     let mut manifest = lib.manifest();
-    for version in [0, 1, 2, 3, 4, crate::manifest::VERSION + 1] {
+    for version in (0..crate::manifest::VERSION).chain([crate::manifest::VERSION + 1]) {
         manifest.version = version;
         let bytes = serde_json::to_vec(&manifest).unwrap();
         std::fs::write(&path, &bytes).unwrap();

@@ -5,7 +5,14 @@ cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "build.sh: 仅支持 macOS。" >&2; exit 1; }
 [ -z "${MACOS_TARGET:-}" ] || { echo "build.sh: 请取消 MACOS_TARGET，安装版使用本机架构。" >&2; exit 1; }
 
-installed=/Applications/quiet.md.app
+installed=/Applications/Otter.app
+if [ -e "$installed" ] || [ -L "$installed" ]; then
+  identifier=$(plutil -extract CFBundleIdentifier raw -o - "$installed/Contents/Info.plist" 2>/dev/null || true)
+  if [ -L "$installed" ] || [ "$identifier" != com.iuxt.otter ]; then
+    echo "build.sh: $installed 已被其他应用占用，已停止安装。" >&2
+    exit 1
+  fi
+fi
 stage=
 cleanup() {
   if [ -n "$stage" ]; then
@@ -22,29 +29,29 @@ trap 'exit 143' TERM
 echo "== 打包本机应用"
 out=${RELEASE_OUT:-$PWD/dist-release}
 RELEASE_OUT="$out" SIGNING_IDENTITY="${SIGNING_IDENTITY:-local}" scripts/release.sh
-app="$out/quiet.md.app"
-[ -x "$app/Contents/MacOS/quiet_md" ] || { echo "build.sh: 应用包中缺少可执行文件。" >&2; exit 1; }
+app="$out/Otter.app"
+[ -x "$app/Contents/MacOS/otter" ] || { echo "build.sh: 应用包中缺少可执行文件。" >&2; exit 1; }
 
 echo "== 准备安装到 $installed"
-stage=$(mktemp -d /Applications/.quiet-md-install.XXXXXX) || {
+stage=$(mktemp -d /Applications/.otter-install.XXXXXX) || {
   echo "build.sh: 无法写入 /Applications，请检查该目录的权限。" >&2; exit 1;
 }
-ditto "$app" "$stage/quiet.md.app"
-codesign --verify --deep --strict "$stage/quiet.md.app"
+ditto "$app" "$stage/Otter.app"
+codesign --verify --deep --strict "$stage/Otter.app"
 
-echo "== 退出已安装的 Quiet.md（等待保存，最多 60 秒）"
+echo "== 退出已安装的 Otter（等待保存，最多 60 秒）"
 # Match the installed executable path, never a process name or another app.
 osascript -l JavaScript - "$installed" <<'JXA'
 ObjC.import('AppKit');
 function run(argv) {
-  var expected = (argv[0] + '/Contents/MacOS/quiet_md').toLowerCase();
+  var expected = (argv[0] + '/Contents/MacOS/otter').toLowerCase();
   var apps = $.NSWorkspace.sharedWorkspace.runningApplications;
   var targets = [];
   for (var i = 0; i < apps.count; i++) {
     var app = apps.objectAtIndex(i);
     if (!app.executableURL.isNil() && ObjC.unwrap(app.executableURL.path).toLowerCase() === expected) {
       targets.push(app);
-      if (!app.terminate) throw new Error('无法请求 Quiet.md 退出，安装已停止。');
+      if (!app.terminate) throw new Error('无法请求 Otter 退出，安装已停止。');
     }
   }
   for (var tick = 0; tick < 240; tick++) {
@@ -52,15 +59,15 @@ function run(argv) {
     // NSRunningApplication refreshes its cached state only as the run loop runs.
     $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
   }
-  throw new Error('Quiet.md 尚未退出，请处理保存提示或取消退出后重试；安装已停止。');
+  throw new Error('Otter 尚未退出，请处理保存提示或取消退出后重试；安装已停止。');
 }
 JXA
 
 echo "== 安装"
 if [ -e "$installed" ]; then mv "$installed" "$stage/previous.app"; fi
-mv "$stage/quiet.md.app" "$installed"
+mv "$stage/Otter.app" "$installed"
 
-echo "== 启动 Quiet.md"
+echo "== 启动 Otter"
 osascript - "$installed" <<'APPLESCRIPT'
 on run argv
   tell application (item 1 of argv) to launch

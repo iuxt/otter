@@ -76,9 +76,9 @@ test('missing days are retried after later days succeed', async () => {
 });
 
 test('unsigned macOS packages count without attributing older downloads to today', async () => {
-  const windows = 'quiet-md-1.2.0-windows-x64-setup.exe';
-  const arm = 'quiet-md-1.2.0-macos-arm64-unsigned.zip';
-  const intel = 'quiet-md-1.2.0-macos-x86_64-unsigned.zip';
+  const windows = 'otter-1.2.0-windows-x64-setup.exe';
+  const arm = 'otter-1.2.0-macos-arm64-unsigned.zip';
+  const intel = 'otter-1.2.0-macos-x86_64-unsigned.zip';
   const windowsDims = key({ platform: 'windows-x64', version: '1.2.0', asset: windows });
   let previousDay = '2026-11-25';
   let previous = [{ dims: windowsDims, value: 50, collected_at: '2026-11-26T00:30:00Z' }];

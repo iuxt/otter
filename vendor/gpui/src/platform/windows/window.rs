@@ -58,7 +58,7 @@ pub struct WindowsWindowState {
     fullscreen: Option<StyleAndBounds>,
     initial_placement: Option<WindowOpenStatus>,
     hwnd: HWND,
-    // quiet.md: applied again after device lost, which drops the blur behind.
+    // Otter: applied again after device lost, which drops the blur behind.
     pub(crate) background_appearance: Option<WindowBackgroundAppearance>,
 }
 
@@ -1309,7 +1309,7 @@ fn retrieve_window_placement(
     Ok(placement)
 }
 
-// quiet.md: split out of `set_background_appearance` so device-lost recovery can
+// Otter: split out of `set_background_appearance` so device-lost recovery can
 // apply it again.
 pub(crate) fn apply_background_appearance(hwnd: HWND, background_appearance: WindowBackgroundAppearance) {
     match background_appearance {

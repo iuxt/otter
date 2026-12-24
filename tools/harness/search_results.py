@@ -4,16 +4,16 @@ SEARCH_BASELINE enables exact screenshots and saved-body comparison.
 import json,os,subprocess,sys,tempfile,uuid
 from pathlib import Path
 here=Path(__file__).resolve().parent
-root=Path(tempfile.mkdtemp(prefix='quiet-search-results-'))
-source=root/'source';(source/'.quiet').mkdir(parents=True);(source/'Notes').mkdir()
-(source/'.quiet/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':'craft','quick_hotkey':False}))
+root=Path(tempfile.mkdtemp(prefix='otter-search-results-'))
+source=root/'source';(source/'.otter').mkdir(parents=True);(source/'Notes').mkdir()
+(source/'.otter/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':'craft','quick_hotkey':False}))
 notes=[]
 for i in range(100):
- id=str(uuid.uuid5(uuid.NAMESPACE_URL,f'quiet-search-row-{i}'))
+ id=str(uuid.uuid5(uuid.NAMESPACE_URL,f'otter-search-row-{i}'))
  title=f'{"Needle" if i%2==0 else "Document"} {i:03d}'
  (source/f'Notes/{id}.xml').write_text(f'<title>{title}</title>\n<p>Needle body {i:03d}. '+('Search context 中文. '*(1+i%5))+'</p>\n')
  notes.append({'id':id,'filename':f'{id}.xml','title':title,'parentId':None,'options':{'root_order':i}})
-(source/'quiet.json').write_text(json.dumps({'version':5,'notes':notes,'trash':[]}))
+(source/'otter.json').write_text(json.dumps({'version':6,'notes':notes,'trash':[]}))
 script=root/'script.txt';script.write_text('''resize 1280 800
 wait 1400
 move 1230 750
@@ -46,7 +46,7 @@ shot opened
 ''')
 baseline=os.environ.get('SEARCH_BASELINE')
 if baseline:
- binary=os.environ.get('FDL_BIN') or str(here.parents[1]/'target/release/quiet_md')
+ binary=os.environ.get('FDL_BIN') or str(here.parents[1]/'target/release/otter')
  subprocess.run([sys.executable,str(here/'compare.py'),str(script),baseline,binary,str(root/'compare'),str(source)],check=True,timeout=180)
  run=root/'compare/b'
 else:

@@ -8,19 +8,19 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-ime-slash-"))
+work = Path(tempfile.mkdtemp(prefix="otter-ime-slash-"))
 library = work / "source"
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 note = Path("Notes") / f"{doc_id}.xml"
 (library / note).parent.mkdir(parents=True)
 (library / note).write_text("<title>IME slash commands</title>\n<p>TARGET</p>\n")
-(library / "quiet.json").write_text(json.dumps({
-    "version": 5, "trash": [],
+(library / "otter.json").write_text(json.dumps({
+    "version": 6, "trash": [],
     "notes": [{"id": doc_id, "title": "IME slash commands", "filename": note.name,
                "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
 }))
-(library / ".quiet").mkdir()
-(library / ".quiet/preferences.json").write_text(json.dumps({"english": True, "quick_hotkey": False}))
+(library / ".otter").mkdir()
+(library / ".otter/preferences.json").write_text(json.dumps({"english": True, "quick_hotkey": False}))
 
 cases = [
     ("plain", "type /code", None),

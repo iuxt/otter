@@ -9,7 +9,7 @@ macro_rules! platforms {
             pub use self::$module::*;
 
             #[cfg(all(any($(target_os = $platform),*), any(target_os = "linux", target_os = "android")))]
-            pub const ENOATTR: ::libc::c_int = ::libc::ENODATA; // quiet.md: Linux glibc does not define ENOATTR; use ENODATA instead.
+            pub const ENOATTR: ::libc::c_int = ::libc::ENODATA; // Otter: Linux glibc does not define ENOATTR; use ENODATA instead.
             #[cfg(all(any($(target_os = $platform),*), not(any(target_os = "linux", target_os = "android"))))]
             pub const ENOATTR: ::libc::c_int = ::libc::ENOATTR;
         )*

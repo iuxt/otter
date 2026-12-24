@@ -458,7 +458,7 @@ impl X11Client {
                     XDPEvent::WindowAppearance(appearance) => {
                         client.with_common(|common| common.appearance = appearance);
                         let windows = client.0.borrow().windows.values().map(|window| window.window.clone()).collect::<Vec<_>>();
-                        // quiet.md: Application callbacks may re-enter the platform.
+                        // Otter: Application callbacks may re-enter the platform.
                         for mut window in windows {
                             window.set_appearance(appearance);
                         }
@@ -843,7 +843,7 @@ impl X11Client {
                     );
                     let position = state.xdnd_state.position;
                     let mut modifiers = state.modifiers;
-                    // quiet.md: on an external drag the source can still have keyboard focus.
+                    // Otter: on an external drag the source can still have keyboard focus.
                     if let Ok(pointer) = get_reply(
                         || "Failed to query drop modifiers",
                         state.xcb_connection.query_pointer(event.window),

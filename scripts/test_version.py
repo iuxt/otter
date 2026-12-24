@@ -13,7 +13,7 @@ FILES = ("VERSION", "Cargo.toml", "crates/core/Cargo.toml", "Cargo.lock")
 
 class VersionTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="quiet version 中文 ")
+        self.temp = tempfile.TemporaryDirectory(prefix="otter version 中文 ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         for name in (*FILES, "scripts/version.py"):
@@ -60,10 +60,10 @@ class VersionTests(unittest.TestCase):
         # Nonzero minor/patch components make resets observable for every bump.
         templates = {
             "VERSION": b"@VERSION@\n",
-            "Cargo.toml": b'[package]\nname = "quiet_md"\nversion = "@VERSION@"\n[dependencies]\nfoo = "2.10.0"\n',
+            "Cargo.toml": b'[package]\nname = "otter"\nversion = "@VERSION@"\n[dependencies]\nfoo = "2.10.0"\n',
             "crates/core/Cargo.toml": b'[package]\nname = "fdl_core"\nversion = "@VERSION@"\n',
             "Cargo.lock": b'# lockfile\nversion = 4\n\n[[package]]\nname = "fdl_core"\nversion = "@VERSION@"\n'
-                          b'\n[[package]]\nname = "quiet_md"\nversion = "@VERSION@"\n'
+                          b'\n[[package]]\nname = "otter"\nversion = "@VERSION@"\n'
                           b'\n[[package]]\nname = "other"\nversion = "2.10.0"\n',
         }
         for name, contents in templates.items():

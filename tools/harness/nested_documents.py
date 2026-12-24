@@ -1,4 +1,4 @@
-"""Edit a parent note and work with its child documents in a version 5 library."""
+"""Edit a parent note and work with its child documents in a version 6 library."""
 import json
 import os
 from pathlib import Path
@@ -8,21 +8,21 @@ import tempfile
 import uuid
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-virtual-ui-"))
+work = Path(tempfile.mkdtemp(prefix="otter-virtual-ui-"))
 source = work / "source"
-(source / ".quiet").mkdir(parents=True)
+(source / ".otter").mkdir(parents=True)
 (source / "Notes").mkdir()
 folder = "11111111-1111-4111-8111-111111111111"
 child = "22222222-2222-4222-8222-222222222222"
 note = "33333333-3333-4333-8333-333333333333"
 body = "<title>Stored body title</title>\n<p>Original body.</p>\n"
 (source / f"Notes/{note}.xml").write_text(body)
-(source / ".quiet/preferences.json").write_text(json.dumps({
+(source / ".otter/preferences.json").write_text(json.dumps({
     "appearance": "light", "english": True, "quick_hotkey": False,
 }))
 (source / f"Notes/{folder}.xml").write_text("<title>Projects</title>\n<p></p>\n")
 (source / f"Notes/{child}.xml").write_text("<title>Archive</title>\n<p></p>\n")
-(source / "quiet.json").write_text(json.dumps({"version": 5, "notes": [
+(source / "otter.json").write_text(json.dumps({"version": 6, "notes": [
     {"id": folder, "title": "Projects", "filename": f"{folder}.xml", "parentId": None, "options": {"root_order": 1}},
     {"id": child, "title": "Archive", "filename": f"{child}.xml", "parentId": folder, "options": {"order": 1}},
     {"id": note, "title": "Planning", "filename": f"{note}.xml", "parentId": folder, "options": {"order": 2}},
@@ -66,8 +66,8 @@ wait 750
 shot created
 """)
 lib = run / "lib"
-manifest = json.loads((lib / "quiet.json").read_text())
-assert manifest["version"] == 5 and "folders" not in manifest, manifest
+manifest = json.loads((lib / "otter.json").read_text())
+assert manifest["version"] == 6 and "folders" not in manifest, manifest
 notes = {n["id"]: n for n in manifest["notes"]}
 assert notes[folder]["title"] == "Projects", notes
 assert "Project parent body" in (lib / f"Notes/{folder}.xml").read_text()
@@ -94,7 +94,7 @@ wait 900
 shot deleted-branch
 """)
 deleted_lib = deleted_run / "lib"
-deleted = json.loads((deleted_lib / "quiet.json").read_text())
+deleted = json.loads((deleted_lib / "otter.json").read_text())
 assert not deleted["notes"] and {t["id"] for t in deleted["trash"]} == set(notes), deleted
 assert {t["rootId"] for t in deleted["trash"] if t["id"] != folder} == {folder}, deleted
 
@@ -111,7 +111,7 @@ wait 750
 shot restored-branch
 """)
 restored_lib = restored_run / "lib"
-restored = json.loads((restored_lib / "quiet.json").read_text())
+restored = json.loads((restored_lib / "otter.json").read_text())
 assert not restored["trash"] and {n["id"]: n for n in restored["notes"]} == notes, restored
 for n in notes.values():
     assert (restored_lib / "Notes" / n["filename"]).read_bytes() == (lib / "Notes" / n["filename"]).read_bytes()

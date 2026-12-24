@@ -22,11 +22,11 @@ def element(kind, name, x, y, width, height, **fields):
 
 
 def library(root, count):
-    for path in (".quiet", "Notes", DRAWING.parent):
+    for path in (".otter", "Notes", DRAWING.parent):
         (root / path).mkdir(parents=True)
-    (root / ".quiet/preferences.json").write_text(json.dumps(
+    (root / ".otter/preferences.json").write_text(json.dumps(
         dict(theme="craft", appearance="light", english=True, quick_hotkey=False)))
-    (root / "quiet.json").write_text(json.dumps(dict(version=5, trash=[], notes=[
+    (root / "otter.json").write_text(json.dumps(dict(version=6, trash=[], notes=[
         dict(id=NOTE, title="Drawing benchmark", filename=f"{NOTE}.xml", parentId=None, options=dict(opened=1))])))
     (root / f"Notes/{NOTE}.xml").write_text(
         f'<title>Drawing benchmark</title>\n<p>Generated drawing</p>\n'
@@ -118,8 +118,8 @@ def report(run):
 
 
 def main():
-    work = Path(tempfile.mkdtemp(prefix="quiet-board-bench-"))
-    binary = Path(os.environ.get("FDL_BIN", REPO / "target/release/quiet_md")).resolve()
+    work = Path(tempfile.mkdtemp(prefix="otter-board-bench-"))
+    binary = Path(os.environ.get("FDL_BIN", REPO / "target/release/otter")).resolve()
     baseline = os.environ.get("BOARD_BASELINE")
     for count in (1_000, 10_000):
         case = work / str(count)

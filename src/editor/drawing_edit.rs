@@ -329,7 +329,7 @@ impl DrawingEditor {
     pub(super) fn library_thumbnail(&self, index: usize) -> Option<Arc<RenderImage>> {
         let mut cache = self.library_images.borrow_mut();
         if let Some(image) = cache.get(&index) { return Some(image.clone()); }
-        let raster = quiet_excalidraw::render::export::rasterize_pixels(&self.library.get(index)?.svg(), 0.5, 128).ok()?;
+        let raster = otter_excalidraw::render::export::rasterize_pixels(&self.library.get(index)?.svg(), 0.5, 128).ok()?;
         let image = drawing_scene::render_image(raster)?;
         cache.insert(index, image.clone()); Some(image)
     }
@@ -449,8 +449,8 @@ impl DrawingEditor {
             let hash = hash.finish();
             if cache.get(e.id()).is_none_or(|(old, _)| *old != hash) {
                 let mut scene = Scene::new(); scene.elements.push(e.clone());
-                let svg = quiet_excalidraw::render::export::SvgExporter::export_with_options(&scene, "transparent", &self.doc.files, self.dark_canvas);
-                let Ok(raster) = quiet_excalidraw::render::export::rasterize_pixels(&svg, 2., 2048) else { continue };
+                let svg = otter_excalidraw::render::export::SvgExporter::export_with_options(&scene, "transparent", &self.doc.files, self.dark_canvas);
+                let Ok(raster) = otter_excalidraw::render::export::rasterize_pixels(&svg, 2., 2048) else { continue };
                 let (w, h) = (raster.width(), raster.height()); let mut bytes = raster.take();
                 for p in bytes.as_chunks_mut::<4>().0 {
                     let a = u32::from(p[3]);
@@ -1018,7 +1018,7 @@ mod tests {
     fn group_transform_keeps_bound_text_rotated_and_round_trips() {
         let opts = ElementOptions::default();
         let rect = factory::new_rectangle(10., 20., 100., 80., &opts);
-        let mut text = factory::new_text(0., 0., "Quiet.md", 20., &opts);
+        let mut text = factory::new_text(0., 0., "Otter", 20., &opts);
         if let Element::Text(t) = &mut text { t.container_id = Some(rect.id().into()); }
         let mut doc = DrawingScene::new(); doc.scene.elements = vec![rect, text];
         refresh_scene(&mut doc.scene);

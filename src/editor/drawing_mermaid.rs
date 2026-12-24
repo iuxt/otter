@@ -30,7 +30,7 @@ pub(super) fn mermaid_scene(input: &str) -> Result<DrawingScene> {
     }
 
     let svg = mermaid_svg::render(input)?;
-    let (width, height) = quiet_excalidraw::render::export::intrinsic_svg_size(&svg).map_err(anyhow::Error::msg)?;
+    let (width, height) = otter_excalidraw::render::export::intrinsic_svg_size(&svg).map_err(anyhow::Error::msg)?;
     ensure!(width <= 4096 && height <= 4096 && u64::from(width) * u64::from(height) <= drawing_scene::MAX_IMAGE_PIXELS,
         "Rendered Mermaid diagram exceeds drawing image limits");
     let id = factory::new_id();

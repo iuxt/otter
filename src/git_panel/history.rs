@@ -211,7 +211,7 @@ impl Workspace {
                 _ => (tr("修改", "Modified"), Theme::primary()),
             };
             let name = history_name(row);
-            let glyph = if row.change.path == "quiet.json" { "braces" } else { "file-text" };
+            let glyph = if row.change.path == "otter.json" { "braces" } else { "file-text" };
             let button = div().id(("revision-file", n)).flex_1().min_w_0().h(px(34.)).flex().items_center().gap(px(7.)).pl(px(8.)).pr(px(4.))
                 .rounded(px(7.)).cursor_pointer().when(selected, |d| d.bg(Theme::block_selected()))
                 .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))

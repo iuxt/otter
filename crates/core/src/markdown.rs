@@ -677,7 +677,7 @@ mod tests {
 
     #[test]
     fn inline_attachments_export_links_and_copies_including_tables() {
-        let root = std::env::temp_dir().join(format!("quiet-export-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-export-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("Files")).unwrap();
         std::fs::write(root.join("Files/report #(1)%.pdf"), b"pdf").unwrap();
         let file = FileBlock { src_kind: "path".into(), src: "Files/report #(1)%.pdf".into(), name: "Report [1]".into(), view: FileView::Card };
@@ -707,7 +707,7 @@ mod tests {
 
     #[test]
     fn clipboard_keeps_structure_equations_and_local_paths() {
-        let root = std::env::temp_dir().join("quiet-clip-root");
+        let root = std::env::temp_dir().join("otter-clip-root");
         let mut eq = RichText::plain("e: ");
         eq.push("\u{fffc}", Marks { inline: Some(crate::docxml::to_inline(InlineKind::Equation("X_t".into()))), ..Default::default() });
         let blocks = vec![
@@ -850,7 +850,7 @@ mod tests {
     /// in the vault's attachment folder, or by a name only one file has.
     #[test]
     fn wiki_embeds_become_pictures_when_the_file_is_there() {
-        let root = std::env::temp_dir().join(format!("fdl-embed-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-embed-{}", uuid::Uuid::new_v4()));
         let notes = root.join("notes");
         for d in ["notes", ".obsidian", "files", "deep/er"] { std::fs::create_dir_all(root.join(d)).unwrap(); }
         std::fs::write(root.join(".obsidian/app.json"), r#"{"attachmentFolderPath":"files"}"#).unwrap();

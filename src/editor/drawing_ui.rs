@@ -2,7 +2,7 @@
 use super::*;
 use crate::{editor_ui::icon, ui::TipExt};
 
-// Scene colors from Excalidraw's Open Color palettes. UI colors use Quiet.md's theme.
+// Scene colors from Excalidraw's Open Color palettes. UI colors use Otter's theme.
 const STROKES: [&str; 5] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00"];
 const FILLS: [&str; 5] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99"];
 const PAPER: [&str; 5] = ["#ffffff", "#f8f9fa", "#f5faff", "#fffce8", "#fdf8f6"];
@@ -130,7 +130,7 @@ impl DrawingEditor {
         let view = self.viewport.get();
         let a = self.world(view.origin); let b = self.world(view.bottom_right());
         let visible = scene::bounds::Bounds::new(a.x, a.y, b.x, b.y);
-        let extent = quiet_excalidraw::render::export::visible_bounds(&self.doc.scene, self.export_options.show_frames).map_or(visible, |r| r.union(&visible));
+        let extent = otter_excalidraw::render::export::visible_bounds(&self.doc.scene, self.export_options.show_frames).map_or(visible, |r| r.union(&visible));
         let scale = (180. / extent.width().max(1.)).min(118. / extent.height().max(1.));
         let center = extent.center(); let art = self.artwork.clone(); let images = self.images.clone();
         let show_frames = self.export_options.show_frames;
@@ -696,7 +696,7 @@ impl DrawingEditor {
             .child(icon_button("drawing-more-fonts", "chevron-down", tr("更多字体", "More fonts"), None, self.more_fonts || !picks.iter().any(|(family, ..)| *family == current), true)
                 .on_click(cx.listener(|d, _, _, cx| { d.more_fonts = !d.more_fonts; d.colors = None; cx.notify(); })));
         section(tr("字体", "Font family"), div().flex().flex_col().gap(px(4.)).child(row).when(self.more_fonts, |d| {
-            let list = quiet_excalidraw::fonts::BUNDLED.iter().map(|&(family, _)| {
+            let list = otter_excalidraw::fonts::BUNDLED.iter().map(|&(family, _)| {
                 ui::menu_row(("drawing-font", family.code() as usize), "drawing-fonts".into())
                     .font_family(family.name()).child(div().flex_1().child(family.label()))
                     .when(current == family, checked)

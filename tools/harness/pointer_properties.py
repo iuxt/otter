@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-properties-"))
+work = Path(tempfile.mkdtemp(prefix="otter-properties-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 marker = "CARET_MARKER"
 
@@ -29,12 +29,12 @@ def fixture(name, target):
     (source / f"Files/{doc_id}").mkdir(parents=True)
     Image.new("RGB", (300, 120), (70, 140, 180)).save(source / f"Images/{doc_id}/sample.png")
     (source / f"Files/{doc_id}/sample.txt").write_text("ATTACHMENT PREVIEW\nSecond line\nThird line\n")
-    (source / ".quiet").mkdir()
-    (source / "quiet.json").write_text(json.dumps({
-        "version": 5, "trash": [],
+    (source / ".otter").mkdir()
+    (source / "otter.json").write_text(json.dumps({
+        "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Pointer property regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))
-    (source / ".quiet/preferences.json").write_text(json.dumps({
+    (source / ".otter/preferences.json").write_text(json.dumps({
         "theme": "craft", "appearance": "light", "english": True, "quick_hotkey": False, "remote_images": False,
     }))
     xml = '<title>Pointer property regression</title>\n<p>CARET_ANCHOR</p>\n'

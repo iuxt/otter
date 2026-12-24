@@ -59,7 +59,7 @@ def main():
     parser.add_argument("script", type=Path)
     parser.add_argument("library", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parents[2] / "target/release/quiet_md")
+    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parents[2] / "target/release/otter")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--watch", action="append", default=[], help="library-relative file to track for identical rewrites")
     parser.add_argument("--no-blink", action="store_true", help="diagnostic control: disable caret blinking")
@@ -84,9 +84,9 @@ def main():
     timebase = Timebase()
     ctypes.CDLL("/usr/lib/libSystem.B.dylib").mach_timebase_info(ctypes.byref(timebase))
     seconds_per_tick = timebase.numer / timebase.denom / 1e9
-    env = {**os.environ, "QUIET_MD_HOME": str(library), "TMPDIR": str(output),
-           "QUIET_MD_LOG_DIR": str(output / "app-logs"), "FDL_SCRIPT": str(script), "FDL_SHOTS": str(output)}
-    for key in ("FDL_NOPARK", "FDL_TRACE", "FDL_NOBLINK", "QUIET_MD_ONBOARDING"):
+    env = {**os.environ, "OTTER_HOME": str(library), "TMPDIR": str(output),
+           "OTTER_LOG_DIR": str(output / "app-logs"), "FDL_SCRIPT": str(script), "FDL_SHOTS": str(output)}
+    for key in ("FDL_NOPARK", "FDL_TRACE", "FDL_NOBLINK", "OTTER_ONBOARDING"):
         env.pop(key, None)
     if args.no_blink:
         env["FDL_NOBLINK"] = "1"
@@ -95,9 +95,9 @@ def main():
     (output / "process.json").write_text(json.dumps({"pid": process.pid, "binary": str(binary)}))
     rows, phases, lines, pending = [], [], [], b""
     phase = "startup"
-    roots = [library, output / "quiet-md-local"]
+    roots = [library, output / "otter-local"]
     files_before = snapshot_files(roots)
-    watch = [library / "quiet.json"]
+    watch = [library / "otter.json"]
     watch += [library / name for name in args.watch] if args.watch else sorted((library / "Notes").glob("*"))[:4]
     stamps, hashes, writes = {}, {}, []
     for path in watch:
@@ -108,7 +108,7 @@ def main():
 
     def watch_files():
         if args.watch_cache:
-            for path in (output / "quiet-md-local/list").rglob("*.json"):
+            for path in (output / "otter-local/list").rglob("*.json"):
                 if path not in watch:
                     watch.append(path)
         for path in watch:

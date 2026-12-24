@@ -14,7 +14,7 @@ SIGNER = Path(__file__).resolve().parent / "sign-local-macos.py"
 @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
 class LocalSigningTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="quiet signing 中文 ")
+        self.temp = tempfile.TemporaryDirectory(prefix="otter signing 中文 ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.addCleanup(self.remove_keychains)
@@ -26,10 +26,10 @@ class LocalSigningTests(unittest.TestCase):
 
     def bundle(self, name, value):
         app = self.root / f"{name}.app"
-        binary = app / "Contents/MacOS/quiet_md"
+        binary = app / "Contents/MacOS/otter"
         binary.parent.mkdir(parents=True)
         (app / "Contents/Info.plist").write_bytes(plistlib.dumps({
-            "CFBundleIdentifier": "local.quietmd.signing-test", "CFBundleExecutable": "quiet_md",
+            "CFBundleIdentifier": "com.iuxt.otter.signing-test", "CFBundleExecutable": "otter",
             "CFBundlePackageType": "APPL", "CFBundleVersion": str(value),
         }))
         source = self.root / f"{name}.c"
@@ -40,7 +40,7 @@ class LocalSigningTests(unittest.TestCase):
     def sign(self, app, state):
         before = subprocess.check_output(["security", "list-keychains", "-d", "user"])
         result = subprocess.run([sys.executable, str(SIGNER), str(app)], capture_output=True, text=True,
-                                env={**os.environ, "QUIET_MD_SIGNING_DIR": str(state)})
+                                env={**os.environ, "OTTER_SIGNING_DIR": str(state)})
         self.assertEqual(subprocess.check_output(["security", "list-keychains", "-d", "user"]), before)
         return result
 

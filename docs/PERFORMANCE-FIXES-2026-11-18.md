@@ -49,7 +49,7 @@
 - 输入、退格、中文、换行、样式切换、标题快捷转换和撤销重做后，增量渲染的条目 key、光标单元、标题编号和公式编号与完整重建一致。
 - 增加无变化保存、增量缓存重启恢复、过期 generation、64 文件合并、删除失效、备份独立性和搜索缓存排序 / 编辑 / 重排测试。
 
-`FDL_FUZZ_SEEDS=2000 scripts/check.sh` 的 core 测试 218 项、应用测试 66 项、指南原样往返及默认 / devtools Clippy 已通过。最后的搜索布局改动后，相同检查再次全部通过，最终日志为 `/tmp/quiet-fixed-all-checks-final.log`。
+`FDL_FUZZ_SEEDS=2000 scripts/check.sh` 的 core 测试 218 项、应用测试 66 项、指南原样往返及默认 / devtools Clippy 已通过。最后的搜索布局改动后，相同检查再次全部通过，最终日志为 `/tmp/otter-fixed-all-checks-final.log`。
 
 历史脚本 `table_resize.py`、`table_paste.py`、`scroll_intent.py` 本次在修复前二进制与修复后二进制上均失败：前两者仍按旧 `docs/` 布局读取产物或查找表格，后者的折叠视口断言也在旧版本上失败。这三项没有计为通过；本次新增的 FORMAT 7 合成长内容与搜索脚本、已有 `document_safety.py` 用于验证相关新路径。
 
@@ -61,13 +61,13 @@
 FDL_FUZZ_SEEDS=2000 scripts/check.sh
 LARGE_CONTENT_BASELINE=<修复前二进制> python3 tools/harness/large_content.py
 SEARCH_BASELINE=<修复前二进制> python3 tools/harness/search_results.py
-python3 tools/perf/stress_suite.py /tmp/quiet-stress-new
+python3 tools/perf/stress_suite.py /tmp/otter-stress-new
 ```
 
-本次本机记录：修复前 `/private/tmp/quiet-md-stress-20261118/`；修复后原始脚本对照 `/private/tmp/quiet-md-fixed-final-perf/`；其余场景 `/private/tmp/quiet-md-fixed-final-remaining/`。每个场景包含资源分阶段汇总、逐次采样、文件替换记录及帧日志；这些临时结果没有提交到仓库。后续生成器显式使用 Cmd+Up 定位正文，并在混合文档中跳过开头标题；本次前后定量比较仍回放存档的原始脚本，避免测试位置变化影响结论。
+本次本机记录：修复前 `/private/tmp/otter-stress-20261118/`；修复后原始脚本对照 `/private/tmp/otter-fixed-final-perf/`；其余场景 `/private/tmp/otter-fixed-final-remaining/`。每个场景包含资源分阶段汇总、逐次采样、文件替换记录及帧日志；这些临时结果没有提交到仓库。后续生成器显式使用 Cmd+Up 定位正文，并在混合文档中跳过开头标题；本次前后定量比较仍回放存档的原始脚本，避免测试位置变化影响结论。
 
 ## 尚存的规模限制
 
-这次消除了已确认的任务泄漏、不可见搜索行开销和多余写入，并没有保证任意文档都能在 16ms 内处理。20 万字符单段修改仍需要原生文本系统重新排版整段，输入帧 P95 为 33.97ms（修复前 36.58ms）；万行代码输入仍有整块语法高亮与排版索引成本。万篇库的共享 `quiet.json` 为现有文档库格式，每次真实元数据变化仍原子写入整份清单；本次减少了解析缓存和备份的额外全量写入。窗口存活时仍按现有周期扫描库目录。补充运行中万篇库主页滚动 P95 为 41.36ms；8 次不命中查询的帧 P95 / 最大值为 107.67ms，仍有首次查询和大库整体界面的成本。
+这次消除了已确认的任务泄漏、不可见搜索行开销和多余写入，并没有保证任意文档都能在 16ms 内处理。20 万字符单段修改仍需要原生文本系统重新排版整段，输入帧 P95 为 33.97ms（修复前 36.58ms）；万行代码输入仍有整块语法高亮与排版索引成本。万篇库的共享 `otter.json` 为现有文档库格式，每次真实元数据变化仍原子写入整份清单；本次减少了解析缓存和备份的额外全量写入。窗口存活时仍按现有周期扫描库目录。补充运行中万篇库主页滚动 P95 为 41.36ms；8 次不命中查询的帧 P95 / 最大值为 107.67ms，仍有首次查询和大库整体界面的成本。
 
 短时间压力测试只能证明这些场景下的资源行为，不能据此宣称应用在所有输入和长期运行下没有内存泄漏。图片缓存及撤销历史的释放仍需结合持续使用观察。

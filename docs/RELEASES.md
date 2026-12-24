@@ -1,6 +1,6 @@
 # 版本与发布
 
-Quiet.md 的所有平台都从 [GitHub Releases](https://github.com/iuxt/quiet-md/releases) 手动下载安装。应用内不检查、下载或安装新版本，也不显示升级后的更新日志卡片。版本说明维护在 `docs/releases/<版本号>.md`。
+Otter 的所有平台都从 [GitHub Releases](https://github.com/iuxt/quiet-md/releases) 手动下载安装。应用内不检查、下载或安装新版本，也不显示升级后的更新日志卡片。版本说明维护在 `docs/releases/<版本号>.md`。
 
 ## 版本号与发布 tag
 
@@ -33,10 +33,10 @@ git push origin <build-sha>:refs/tags/v<version>
 
 | 平台 | 安装包 |
 |---|---|
-| macOS Apple Silicon | `quiet-md-<version>-macos-arm64-unsigned.zip` |
-| macOS Intel | `quiet-md-<version>-macos-x86_64-unsigned.zip` |
-| Windows x64 | `quiet-md-<version>-windows-x64-setup.exe` |
-| Linux x86_64 | `quiet-md-<version>-x86_64.AppImage` |
+| macOS Apple Silicon | `otter-<version>-macos-arm64-unsigned.zip` |
+| macOS Intel | `otter-<version>-macos-x86_64-unsigned.zip` |
+| Windows x64 | `otter-<version>-windows-x64-setup.exe` |
+| Linux x86_64 | `otter-<version>-x86_64.AppImage` |
 
 macOS 使用 ad-hoc 签名，跳过 Apple 公证；Windows 安装包未签名。每个平台附带 SHA-256 校验文件，共 8 项资产。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
 
@@ -61,4 +61,4 @@ python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsi
 
 `scripts/check.sh` 覆盖版本一致性、发布脚本、核心与应用测试、示例库往返，以及普通和 devtools 构建的 Clippy。发布脚本测试使用临时安装包并模拟上传；不发布真实 Release。各平台安装与卸载仍需在对应系统验证。
 
-所有测试文档库放临时目录，通过 `QUIET_MD_HOME` 指定；不读取或修改使用者的真实文档库。
+所有测试文档库放临时目录，通过 `OTTER_HOME` 指定；不读取或修改使用者的真实文档库。

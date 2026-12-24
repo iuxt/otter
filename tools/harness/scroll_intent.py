@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-scroll-intent-"))
+work = Path(tempfile.mkdtemp(prefix="otter-scroll-intent-"))
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 marker = "CARET_MARKER"
 
@@ -23,12 +23,12 @@ marker = "CARET_MARKER"
 def fixture(name, target, theme="craft"):
     source = work / (name + "-source")
     (source / "Notes").mkdir(parents=True)
-    (source / ".quiet").mkdir()
-    (source / "quiet.json").write_text(json.dumps({
-        "version": 5, "trash": [],
+    (source / ".otter").mkdir()
+    (source / "otter.json").write_text(json.dumps({
+        "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Scroll intent regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))
-    (source / ".quiet/preferences.json").write_text(json.dumps({
+    (source / ".otter/preferences.json").write_text(json.dumps({
         "theme": theme, "appearance": "light", "english": True, "quick_hotkey": False,
     }))
     xml = '<title>Scroll intent regression</title>\n<p>CARET_ANCHOR</p>\n'

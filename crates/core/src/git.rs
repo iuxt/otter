@@ -22,7 +22,7 @@ pub use status_cache::StatusCache;
 pub use sync::CommitAndPush;
 #[cfg(test)] mod tests;
 
-const PULL_REFLOG: &str = "Quiet.md: fast-forward";
+const PULL_REFLOG: &str = "Otter: fast-forward";
 pub const MANIFEST: &str = crate::manifest::FILE;
 const RULE_FILES: [&str; 2] = [".gitattributes", ".gitignore"];
 
@@ -40,7 +40,7 @@ fn is_xml_note(path: &str) -> bool {
 
 fn with_rules(name: &str, mut text: String) -> String {
     let additions = if name == ".gitattributes" { asset_attributes().collect::<Vec<_>>().join("\n") }
-        else { ".DS_Store\n.quiet/\n.*.tmp\nquiet.json.bak\n".into() };
+        else { ".DS_Store\n.otter/\n.*.tmp\notter.json.bak\n".into() };
     for line in additions.lines() {
         if text.lines().any(|existing| existing == line) { continue }
         if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
@@ -68,9 +68,9 @@ pub fn is_internal_path(path: &str) -> bool {
 pub struct Auth { pub username: String, pub token: String, pub ssh_passphrase: String }
 impl Auth {
     pub fn environment() -> Self { Self {
-        username: std::env::var("QUIET_MD_GIT_USERNAME").unwrap_or_else(|_| "git".into()),
-        token: std::env::var("QUIET_MD_GIT_TOKEN").unwrap_or_default(),
-        ssh_passphrase: std::env::var("QUIET_MD_GIT_SSH_PASSPHRASE").unwrap_or_default(),
+        username: std::env::var("OTTER_GIT_USERNAME").unwrap_or_else(|_| "git".into()),
+        token: std::env::var("OTTER_GIT_TOKEN").unwrap_or_default(),
+        ssh_passphrase: std::env::var("OTTER_GIT_SSH_PASSPHRASE").unwrap_or_default(),
     } }
 }
 
@@ -132,7 +132,7 @@ impl LibraryRepo {
         let root = root.canonicalize()?;
         if let Ok(repo) = Repository::discover(&root) {
             ensure!(repo.workdir().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&root), "文档库不能位于另一个 Git 仓库中");
-            ensure!(repo.head().is_err() || repo.head().ok().and_then(|h| h.peel_to_tree().ok()).is_some_and(|t| t.get_name(MANIFEST).is_some()), "已有 Git 仓库没有 quiet.json，请选择独立文档库");
+            ensure!(repo.head().is_err() || repo.head().ok().and_then(|h| h.peel_to_tree().ok()).is_some_and(|t| t.get_name(MANIFEST).is_some()), "已有 Git 仓库没有 otter.json，请选择独立文档库");
         }
         if let Ok(meta) = root.join(".git").symlink_metadata() { ensure!(meta.is_dir() && !meta.file_type().is_symlink(), "文档库需要独立的 .git 目录"); }
         Ok(())
@@ -167,7 +167,7 @@ impl LibraryRepo {
             let connection = origin.connect_auth(git2::Direction::Fetch, Some(callbacks(auth, config)), None)?;
             if let Ok(branch) = connection.default_branch() && let Ok(branch) = branch.as_str() { repo.repo.set_head(branch)?; }
         }
-        repo.pull_with_log(auth, "Quiet.md: clone")?;
+        repo.pull_with_log(auth, "Otter: clone")?;
         Store::prepare_layout(root)?;
         Ok(repo)
     }
@@ -465,7 +465,7 @@ impl LibraryRepo {
         // Another fetch, push or pull may have updated this ref during the download.
         if self.upstream(tracking)? != previous { return Ok(()) }
         if let Some(id) = target {
-            tx.set_target(tracking, id, None, "Quiet.md: refresh Git status")?;
+            tx.set_target(tracking, id, None, "Otter: refresh Git status")?;
         } else { tx.remove(tracking)?; }
         tx.commit()?;
         Ok(())
@@ -587,7 +587,7 @@ impl LibraryRepo {
             let previous = self.repo.refname_to_id(&tracking).unwrap_or(Oid::ZERO_SHA1);
             // A manual refresh may have observed a newer tip during the download.
             if previous == Oid::ZERO_SHA1 || self.repo.graph_descendant_of(pull.target, previous).unwrap_or(false) {
-                let _ = self.repo.reference_matching(&tracking, pull.target, true, previous, "Quiet.md: automatic pull");
+                let _ = self.repo.reference_matching(&tracking, pull.target, true, previous, "Otter: automatic pull");
             }
         }
         if pull.previous == Oid::ZERO_SHA1 || (working.id == pull.local.index && self.repo.find_commit(pull.previous)?.tree_id() == working.id) {
@@ -633,7 +633,7 @@ impl LibraryRepo {
     }
 
     fn tree_manifest(&self, tree: &git2::Tree<'_>) -> Result<BTreeMap<String, Metadata>> {
-        let entry = tree.get_name(MANIFEST).context("提交中缺少 quiet.json")?;
+        let entry = tree.get_name(MANIFEST).context("提交中缺少 otter.json")?;
         Ok(manifest_entries(Manifest::parse(self.repo.find_blob(entry.id())?.content())?))
     }
 
@@ -679,7 +679,7 @@ impl LibraryRepo {
     fn preview_asset(&self, path: &str, pointer: &Pointer) -> Result<String> {
         let dir = path.split_once('/').context("历史资源目录缺失")?.0;
         let name = path.rsplit('/').next().context("历史资源缺少文件名")?;
-        let destination = format!(".quiet/git-preview/{dir}/{}/{name}", pointer.oid);
+        let destination = format!(".otter/git-preview/{dir}/{}/{name}", pointer.oid);
         let target = safe_path(&self.root, &destination)?;
         lfs::Lfs::new(self.repo.path()).materialize(pointer, &target)?;
         Ok(destination)
@@ -694,7 +694,7 @@ impl LibraryRepo {
             Err(error) => return Err(error.into()),
         };
         let current = self.files()?;
-        let backup = self.repo.path().join(format!("quiet-apply-{}", uuid::Uuid::new_v4()));
+        let backup = self.repo.path().join(format!("otter-apply-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&backup)?;
         let mut existed = BTreeSet::new();
         let mut written = Vec::new();
@@ -888,7 +888,7 @@ fn tree_files(repo: &Repository, tree: &git2::Tree<'_>) -> Result<BTreeMap<Strin
 }
 
 fn validate_tree(repo: &Repository, files: &BTreeMap<String, Oid>) -> Result<()> {
-    let bytes = repo.find_blob(*files.get(MANIFEST).context("远端缺少 quiet.json")?)?;
+    let bytes = repo.find_blob(*files.get(MANIFEST).context("远端缺少 otter.json")?)?;
     let shared = Manifest::parse(bytes.content())
         .context("远端文档库格式不兼容")?;
     let entries = manifest_entries(shared);

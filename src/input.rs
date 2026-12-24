@@ -83,7 +83,7 @@ pub struct TextField {
     placeholder: SharedString,
     cache: LayoutCache,
     id: BlockId,
-    pub font: Option<quiet_excalidraw::types::FontFamily>,
+    pub font: Option<otter_excalidraw::types::FontFamily>,
     pub size: f32,
     pub line_height: f32,
     pub placeholder_color: Hsla,

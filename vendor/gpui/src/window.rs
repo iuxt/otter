@@ -823,7 +823,7 @@ pub struct Window {
     pub(crate) platform_window: Box<dyn PlatformWindow>,
     display_id: Option<DisplayId>,
     sprite_atlas: Arc<dyn PlatformAtlas>,
-    /// quiet.md: hollow images painted without a tile since the last take.
+    /// Otter: hollow images painted without a tile since the last take.
     missing_images: Vec<crate::ImageId>,
     text_system: Arc<WindowTextSystem>,
     rem_size: Pixels,
@@ -2475,7 +2475,7 @@ impl Window {
         result
     }
 
-    /// quiet.md: apply opacity while painting manually drawn canvas elements.
+    /// Otter: apply opacity while painting manually drawn canvas elements.
     pub fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
@@ -3189,7 +3189,7 @@ impl Window {
             frame_index,
         };
 
-        // quiet.md: a hollow image not in this atlas is skipped and listed.
+        // Otter: a hollow image not in this atlas is skipped and listed.
         let Some(tile) = self
             .sprite_atlas
             .get_or_insert_with(&params.into(), &mut || {
@@ -3240,7 +3240,7 @@ impl Window {
         });
     }
 
-    /// quiet.md: hollow images (`RenderImage::hollow`) this window could not
+    /// Otter: hollow images (`RenderImage::hollow`) this window could not
     /// draw since the last call: their owner should decode them again.
     pub fn take_missing_images(&mut self) -> Vec<crate::ImageId> {
         std::mem::take(&mut self.missing_images)
@@ -3669,7 +3669,7 @@ impl Window {
                 self.modifiers = scroll_wheel.modifiers;
                 PlatformInput::ScrollWheel(scroll_wheel)
             }
-            // quiet.md: native pinch, independent of normal scrolling.
+            // Otter: native pinch, independent of normal scrolling.
             PlatformInput::Magnify(magnify) => {
                 self.mouse_position = magnify.position;
                 PlatformInput::Magnify(magnify)

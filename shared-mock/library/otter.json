@@ -1,13 +1,13 @@
 {
-  "version": 5,
+  "version": 6,
   "notes": [
     {
       "id": "0c7532c1-edcc-534d-8efe-7bf6da8718ba",
       "title": "Images, files and covers",
       "filename": "0c7532c1-edcc-534d-8efe-7bf6da8718ba.xml",
       "parentId": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa",
-      "createdAt": "2026-11-27T09:39:43Z",
-      "updatedAt": "2026-11-27T10:33:37Z",
+      "createdAt": "2026-12-24T05:07:38Z",
+      "updatedAt": "2026-12-24T06:01:32Z",
       "options": {
         "order": 5
       }
@@ -17,8 +17,8 @@
       "title": "Make it yours: themes and shortcuts",
       "filename": "0c81100a-a7bb-57c7-9d69-ed30d9b9025c.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:49Z",
-      "updatedAt": "2026-11-27T10:27:37Z",
+      "createdAt": "2026-12-24T05:07:44Z",
+      "updatedAt": "2026-12-24T05:55:32Z",
       "options": {
         "root_order": 6
       }
@@ -28,8 +28,8 @@
       "title": "Playground",
       "filename": "33f7e56d-02b5-58f6-a842-e9f96c39a86a.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:50Z",
-      "updatedAt": "2026-11-27T10:26:37Z",
+      "createdAt": "2026-12-24T05:07:45Z",
+      "updatedAt": "2026-12-24T05:54:32Z",
       "options": {
         "root_order": 7
       }
@@ -39,8 +39,8 @@
       "title": "Writing: text, headings and paragraphs",
       "filename": "3e98a021-e013-5d8f-b41f-5c3fbf3dbfc3.xml",
       "parentId": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa",
-      "createdAt": "2026-11-27T09:39:39Z",
-      "updatedAt": "2026-11-27T10:37:37Z",
+      "createdAt": "2026-12-24T05:07:34Z",
+      "updatedAt": "2026-12-24T06:05:32Z",
       "options": {
         "order": 1
       }
@@ -50,8 +50,8 @@
       "title": "Writing and formatting",
       "filename": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:38Z",
-      "updatedAt": "2026-11-27T10:38:37Z",
+      "createdAt": "2026-12-24T05:07:33Z",
+      "updatedAt": "2026-12-24T06:06:32Z",
       "options": {
         "root_order": 2
       }
@@ -61,19 +61,19 @@
       "title": "Code and equations",
       "filename": "4ea21fc9-5061-5c03-a5a0-29465f895f0f.xml",
       "parentId": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa",
-      "createdAt": "2026-11-27T09:39:42Z",
-      "updatedAt": "2026-11-27T10:34:37Z",
+      "createdAt": "2026-12-24T05:07:37Z",
+      "updatedAt": "2026-12-24T06:02:32Z",
       "options": {
         "order": 4
       }
     },
     {
       "id": "4ea72c5a-82e0-54a4-88aa-3a9914755634",
-      "title": "Welcome to Quiet.md",
+      "title": "Welcome to Otter",
       "filename": "4ea72c5a-82e0-54a4-88aa-3a9914755634.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:37Z",
-      "updatedAt": "2026-11-27T10:39:37Z",
+      "createdAt": "2026-12-24T05:07:32Z",
+      "updatedAt": "2026-12-24T06:07:32Z",
       "options": {
         "root_order": 1
       }
@@ -83,8 +83,8 @@
       "title": "Example: reading list",
       "filename": "5239f11b-84a2-505b-9e9e-1c4b763c510b.xml",
       "parentId": "cf8fdf37-6db2-5d74-8117-40a2db8d4cc1",
-      "createdAt": "2026-11-27T09:39:46Z",
-      "updatedAt": "2026-11-27T10:30:37Z",
+      "createdAt": "2026-12-24T05:07:41Z",
+      "updatedAt": "2026-12-24T05:58:32Z",
       "options": {
         "order": 1
       }
@@ -94,8 +94,8 @@
       "title": "Tables and columns",
       "filename": "7012a014-8f62-5ad2-a811-6a75ddbfce29.xml",
       "parentId": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa",
-      "createdAt": "2026-11-27T09:39:41Z",
-      "updatedAt": "2026-11-27T10:35:37Z",
+      "createdAt": "2026-12-24T05:07:36Z",
+      "updatedAt": "2026-12-24T06:03:32Z",
       "options": {
         "order": 3
       }
@@ -105,8 +105,8 @@
       "title": "Organize and find your notes",
       "filename": "a9990a8f-54d2-50bf-aa14-94226d01fb8e.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:44Z",
-      "updatedAt": "2026-11-27T10:32:37Z",
+      "createdAt": "2026-12-24T05:07:39Z",
+      "updatedAt": "2026-12-24T06:00:32Z",
       "options": {
         "root_order": 4
       }
@@ -116,8 +116,8 @@
       "title": "Example: weekly meeting",
       "filename": "c5f5a3e2-7bd6-5ad2-8b49-bc4e3f0e2c8f.xml",
       "parentId": "cf8fdf37-6db2-5d74-8117-40a2db8d4cc1",
-      "createdAt": "2026-11-27T09:39:47Z",
-      "updatedAt": "2026-11-27T10:29:37Z",
+      "createdAt": "2026-12-24T05:07:42Z",
+      "updatedAt": "2026-12-24T05:57:32Z",
       "options": {
         "order": 2
       }
@@ -127,8 +127,8 @@
       "title": "Examples",
       "filename": "cf8fdf37-6db2-5d74-8117-40a2db8d4cc1.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:45Z",
-      "updatedAt": "2026-11-27T10:31:37Z",
+      "createdAt": "2026-12-24T05:07:40Z",
+      "updatedAt": "2026-12-24T05:59:32Z",
       "options": {
         "root_order": 3
       }
@@ -138,8 +138,8 @@
       "title": "Import, export and back up",
       "filename": "f3a86f08-fa7b-5d70-bf15-82f7629bd818.xml",
       "parentId": null,
-      "createdAt": "2026-11-27T09:39:48Z",
-      "updatedAt": "2026-11-27T10:28:37Z",
+      "createdAt": "2026-12-24T05:07:43Z",
+      "updatedAt": "2026-12-24T05:56:32Z",
       "options": {
         "root_order": 5
       }
@@ -149,8 +149,8 @@
       "title": "Blocks: lists, quotes and callouts",
       "filename": "fef343a5-4478-5c2a-9c3b-efa884d71ddb.xml",
       "parentId": "411cf767-cce4-5f7b-8006-6dcb8e3adeaa",
-      "createdAt": "2026-11-27T09:39:40Z",
-      "updatedAt": "2026-11-27T10:36:37Z",
+      "createdAt": "2026-12-24T05:07:35Z",
+      "updatedAt": "2026-12-24T06:04:32Z",
       "options": {
         "order": 2
       }

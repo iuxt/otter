@@ -54,7 +54,7 @@ use std::ops::{Deref, DerefMut};
 use std::os::raw::{c_int, c_ulong, c_void};
 use std::ptr;
 
-// quiet.md: Match the Blocks runtime's class storage and only take its address.
+// Otter: Match the Blocks runtime's class storage and only take its address.
 #[repr(C)]
 struct Class {
     _storage: [*mut c_void; 32],

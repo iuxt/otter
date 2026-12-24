@@ -1,4 +1,4 @@
-<h1 align="center">Quiet.md</h1>
+<h1 align="center">Otter</h1>
 
 <p align="center">
   <b>빠르고 조용한 로컬 노트 앱.</b><br>
@@ -35,17 +35,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/home.png" width="100%" alt="Quiet.md 홈 화면. 왼쪽에 문서 트리, 오른쪽에 문서 목록이 있습니다.">
+  <img src="docs/images/home.png" width="100%" alt="Otter 홈 화면. 왼쪽에 문서 트리, 오른쪽에 문서 목록이 있습니다.">
 </p>
 
 > [!NOTE]
 > 버그를 발견했거나 아이디어가 있다면 [이슈를 남겨 주세요](https://github.com/iuxt/quiet-md/issues). 풀 리퀘스트를 보내 주시면 더 좋습니다.
 
-## Quiet.md를 쓰는 이유
+## Otter를 쓰는 이유
 
 **⚡ 빠릅니다. 네이티브다운 속도입니다.** 인터페이스 전체를 Rust와 [GPUI](https://www.gpui.rs/)로 GPU에서 그립니다. WebView도 Electron도 쓰지 않습니다. 100만 자짜리 문서에서도 입력, 삭제, 스크롤이 모두 P95 기준 프레임당 6 ms 안에 끝납니다.
 
-**🔒 로컬 우선. 내 파일은 내 것입니다.** 계정도 클라우드도 없고, 기본 설정에서는 아무것도 네트워크로 보내지 않습니다. 라이브러리는 컴퓨터에 있는 평범한 폴더입니다. `quiet.json`이 문서 계층과 표시 제목을 관리하고, 본문은 고정된 `Notes/<UUID>.xml`에 저장됩니다. 이동과 이름 변경은 메타데이터만 바꿉니다. Git, iCloud 등 원하는 동기화 도구로 관리하면 됩니다. Quiet.md를 더 이상 쓰지 않게 되어도 파일은 그대로 남습니다.
+**🔒 로컬 우선. 내 파일은 내 것입니다.** 계정도 클라우드도 없고, 기본 설정에서는 아무것도 네트워크로 보내지 않습니다. 라이브러리는 컴퓨터에 있는 평범한 폴더입니다. `otter.json`이 문서 계층과 표시 제목을 관리하고, 본문은 고정된 `Notes/<UUID>.xml`에 저장됩니다. 이동과 이름 변경은 메타데이터만 바꿉니다. Git, iCloud 등 원하는 동기화 도구로 관리하면 됩니다. Otter를 더 이상 쓰지 않게 되어도 파일은 그대로 남습니다.
 
 **📝 Feishu(Lark) DocxXML을 그대로 쓰는 본격 리치 텍스트 에디터.** 노트는 Feishu(Lark) 문서가 쓰는 DocxXML 형식으로 저장되므로, 복사·붙여넣기, 가져오기, 내보내기를 해도 구조가 유지됩니다. 제목, 할 일, 표, 다단, 콜아웃, 코드, 수식, 이미지, 첨부 파일까지, 문서를 쓸 때 찾게 되는 블록이 모두 있습니다.
 
@@ -61,16 +61,18 @@
 
 | 플랫폼 | 패키지 | 요구 사항 |
 |---|---|---|
-| **macOS**(Apple Silicon) | [quiet-md-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
-| **Windows**(x64) | [quiet-md-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 버전 1809 이상 |
-| **Linux**(x86_64, 실험적) | [quiet-md-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 이상(Ubuntu 22.04 이상) |
-| **macOS**(Intel) | [quiet-md-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
+| **macOS**(Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
+| **Windows**(x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 버전 1809 이상 |
+| **Linux**(x86_64, 실험적) | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 이상(Ubuntu 22.04 이상) |
+| **macOS**(Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
 
-- **macOS**: 압축을 풀고 `quiet.md.app`을 응용 프로그램 폴더로 끌어다 놓습니다. 앱은 ad-hoc 서명을 사용하며 Apple 공증을 받지 않았습니다.
+- **macOS**: 압축을 풀고 `Otter.app`을 응용 프로그램 폴더로 끌어다 놓습니다. 앱은 ad-hoc 서명을 사용하며 Apple 공증을 받지 않았습니다.
 - **Windows**: 설치 프로그램을 실행합니다. 기본적으로 현재 사용자에게만 설치되며, 제거해도 노트는 지워지지 않습니다. 처음 실행할 때 SmartScreen 창이 뜨면 **추가 정보 → 실행**을 누르세요.
-- **Linux**(실험적): `chmod +x quiet-md-*.AppImage` 후 실행합니다. FUSE가 없으면 `--appimage-extract-and-run`을 붙이세요. 새 버전은 직접 다운로드하여 설치하세요. 직접 써 보는 테스트는 지금까지 Wayland의 Omarchy에서만 했습니다. 자세한 내용은 [Linux 안내](CONTRIBUTING.md#linux-experimental)를 참고하세요.
+- **Linux**(실험적): `chmod +x otter-*.AppImage` 후 실행합니다. FUSE가 없으면 `--appimage-extract-and-run`을 붙이세요. 새 버전은 직접 다운로드하여 설치하세요. 직접 써 보는 테스트는 지금까지 Wayland의 Omarchy에서만 했습니다. 자세한 내용은 [Linux 안내](CONTRIBUTING.md#linux-experimental)를 참고하세요.
 
-현재 [iuxt/quiet-md Releases](https://github.com/iuxt/quiet-md/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 직접 다운로드하여 설치하세요. 각 패키지에 SHA-256 체크섬이 제공됩니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
+현재 [Otter Releases](https://github.com/iuxt/quiet-md/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 직접 다운로드하여 설치하세요. 각 패키지에 SHA-256 체크섬이 제공됩니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
+
+> Otter는 기본적으로 `~/Documents/Otter`에 새 라이브러리를 만들며 [버전 6 형식](docs/FORMAT.md)만 지원합니다. 이전 라이브러리는 원래 위치에 그대로 남으며 별도로 이전해야 합니다.
 
 처음 실행하면 인터페이스 언어, 라이브러리 위치, 빠른 메모 단축키를 고를 수 있습니다. 폴더를 직접 선택해 그 안의 Markdown 노트를 DocxXML 문서로 가져올 수도 있습니다.
 
@@ -104,11 +106,9 @@
 - **단축키**: `⌘ /`(Windows에서는 `Ctrl+/`)를 누르면 전체 목록이 나옵니다. 모든 단축키를 바꿀 수 있습니다. Windows에서는 ⌘ 대신 Ctrl, ⌥ 대신 Alt를 씁니다. 앱은 사용 중인 시스템에 맞는 키를 표시합니다.
 - **테마**: Craft, Feishu, Notion, Obsidian 네 가지 스타일을 기본으로 제공하고, 각각 다크 버전이 있습니다. CSS로 직접 테마를 만들 수도 있습니다. [docs/THEMES.md](docs/THEMES.md)를 참고하세요.
 
-## 기여자
+## 유지 관리자
 
-Quiet.md를 함께 만들어 주신 모든 분께 감사드립니다. 이슈와 풀 리퀘스트를 환영합니다. 빌드, 테스트, 코드 규칙은 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다.
-
-[![기여자](https://raw.githubusercontent.com/iuxt/quiet-md/contributors-assets/docs/images/contributors.svg?v=1)](https://github.com/iuxt/quiet-md/graphs/contributors)
+[iuxt](https://github.com/iuxt)
 
 ## 최근 업데이트
 
@@ -119,7 +119,7 @@ Quiet.md를 함께 만들어 주신 모든 분께 감사드립니다. 이슈와 
 - **0.1.8**(11월 9일): 로컬 Markdown 파일을 그 자리에서 편집하고, `.md`를 유지한 채 폴더를 가져오고, 여러 단계의 폴더에서 끌어서 옮기고 실행 취소하며 노트를 정리할 수 있습니다. 이미지와 미리보기의 메모리 사용량을 줄이고, 표 크기 조절을 안정시키고 메뉴를 다듬었습니다. 처음 실행할 때 지원되는 시스템 언어를 고릅니다. 실험적인 Linux AppImage 패키지를 추가했습니다.
 - **0.1.7**(11월 6일): 여러 창에서의 저장, 충돌 복구, 디스크 쓰기를 더 안전하게 했습니다. 내보내기가 접근할 수 있는 파일을 제한했고, Markdown으로 내보낼 때 인라인 첨부 파일을 유지합니다. Windows에서 Weasel(小狼毫)로 중국어를 입력할 때 글자가 지워지던 문제를 고쳤습니다.
 - **0.1.6**(11월 6일): 창 전환과 입력이 더 매끄러워졌고, 표를 더 넓게 쓸 수 있으며, 계속 입력하는 동안에도 주기적으로 저장합니다. macOS에서는 Option+Space로 어디서든 빠른 노트를 엽니다. Windows는 이미지 붙여넣기, PDF 내보내기와 인쇄를 지원하고, 단어 단위 삭제를 바로잡았습니다.
-- **0.1.5**(11월 5일): 앱 이름이 Quiet.md로 바뀌었습니다. 라이브러리와 노트는 원래 자리에 그대로 있습니다.
+- **0.1.5**(11월 5일):
   - 홈에서 여러 문서를 한 번에 관리할 수 있습니다. 한꺼번에 복제하고, 옮기고, 삭제할 수 있습니다.
   - 휴지통을 한 번에 비울 수 있습니다. 화살표 키로 삽입 메뉴의 아이콘 사이를 이동합니다. 모든 문서를 지워도 빈 문서가 새로 생기지 않습니다.
   - Windows: 단축키와 내장 가이드가 Ctrl / Alt로 표시되고, 실행에 실패하면 이유를 알려 주고 로그를 남깁니다.
@@ -138,4 +138,4 @@ Quiet.md를 함께 만들어 주신 모든 분께 감사드립니다. 이슈와 
 다음은 MIT 라이선스에 포함되지 않으므로, 포크에서는 다른 것으로 바꿔야 합니다.
 
 - `assets/icons/`에 있는 Nucleo 아이콘 67개는 Nucleo 상용 라이선스를 따릅니다. 아이콘만 따로 추출하거나 재배포하지 마세요.
-- "Quiet.md"라는 이름과 앱 아이콘.
+- "Otter"라는 이름과 앱 아이콘.

@@ -1,28 +1,28 @@
-"""Scripted run of Quiet.md against a throwaway library.
+"""Scripted run of Otter against a throwaway library.
 
 usage: python3 tools/harness/run.py <script.txt> [lib_dir] [work_dir]
   lib_dir  default: tools/harness/lib_clean  (copied fresh every run, never mutated)
-  work_dir default: /tmp/fdl-run             (shots/*.png and `log` land here)
-  FDL_BIN  default: target/release/quiet_md of this checkout
+  work_dir default: /tmp/otter-run             (shots/*.png and `log` land here)
+  FDL_BIN  default: target/release/otter of this checkout
 Bench numbers: grep -a bench <work_dir>/log
 """
 import os, shutil, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
 repo = os.path.dirname(os.path.dirname(here))
 lib_src = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(here, 'lib_clean')
-work = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else '/tmp/fdl-run'
+work = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else '/tmp/otter-run'
 os.makedirs(work, exist_ok=True)
 script = os.path.join(work, 's.txt')
 open(script, 'w').write(open(sys.argv[1]).read() + '\nquit\n')
 lib = os.path.join(work, 'lib')
 shutil.rmtree(lib, ignore_errors=True); shutil.copytree(lib_src, lib)
-binary = os.environ.get('FDL_BIN') or os.path.join(repo, 'target', 'release', 'quiet_md')
+binary = os.environ.get('FDL_BIN') or os.path.join(repo, 'target', 'release', 'otter')
 # Release builds leave the script driver out and would just sit there.
 if b'devtools: cannot read' not in open(binary, 'rb').read():
     sys.exit(f'{binary} has no script driver: build it with `cargo build --release --features devtools`')
-env = {'HOME': os.path.expanduser('~'), 'QUIET_MD_HOME': os.path.realpath(lib), 'FDL_SCRIPT': script,
-       'TMPDIR': os.path.realpath(work), 'QUIET_MD_LOG_DIR': os.path.join(work, 'app-logs'),
+env = {'HOME': os.path.expanduser('~'), 'OTTER_HOME': os.path.realpath(lib), 'FDL_SCRIPT': script,
+       'TMPDIR': os.path.realpath(work), 'OTTER_LOG_DIR': os.path.join(work, 'app-logs'),
        'FDL_SHOTS': work, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin'}
-for k in ('FDL_TRACE', 'FDL_NOPARK', 'FDL_WINDOW_CAPTURE', 'FDL_NOBLINK', 'FDL_RECORD_FPS', 'QUIET_MD_ONBOARDING'):
+for k in ('FDL_TRACE', 'FDL_NOPARK', 'FDL_WINDOW_CAPTURE', 'FDL_NOBLINK', 'FDL_RECORD_FPS', 'OTTER_ONBOARDING'):
     if k in os.environ: env[k] = os.environ[k]
 subprocess.run(binary, env=env, cwd=work, stdout=open(os.path.join(work, 'log'), 'w'), stderr=subprocess.STDOUT)

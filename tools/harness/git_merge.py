@@ -9,12 +9,12 @@ import tempfile
 draft = "--draft" in sys.argv
 automatic = "--auto" in sys.argv
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-git-merge-"))
+work = Path(tempfile.mkdtemp(prefix="otter-git-merge-"))
 source = work / "source"
 server = work / "upstream.git"
 (source / "Notes").mkdir(parents=True)
-(source / ".quiet").mkdir()
-version = json.loads((here / "lib_clean/quiet.json").read_text())["version"]
+(source / ".otter").mkdir()
+version = json.loads((here / "lib_clean/otter.json").read_text())["version"]
 
 
 def git(*args, cwd=source):
@@ -30,14 +30,14 @@ def note(i, title):
 
 def save(revision, title, time):
     notes = [note(1, "发布计划"), note(2, title), note(3, "会议记录")]
-    (source / "quiet.json").write_text(json.dumps(dict(version=version, notes=notes, trash=[]), ensure_ascii=False, indent=2))
+    (source / "otter.json").write_text(json.dumps(dict(version=version, notes=notes, trash=[]), ensure_ascii=False, indent=2))
     for i, item in enumerate(notes):
         content = f"<h2>上线安排</h2>\n<p>周五{time}发布。</p>\n<p>提前一天完成测试。</p>" if i == 0 else "<p>示例正文</p>"
         name = "说明" if i == 1 else item["title"]
         (source / "Notes" / item["filename"]).write_text(f"<title>{name}</title>\n{content}\n")
     if revision is None:
         return
-    git("add", "Notes", "quiet.json", ".gitignore", ".gitattributes")
+    git("add", "Notes", "otter.json", ".gitignore", ".gitattributes")
     git("commit", "-m", revision)
     return git("rev-parse", "HEAD")
 
@@ -47,16 +47,16 @@ git("init", "-b", "main")
 git("config", "user.name", "UI Test")
 git("config", "user.email", "test@example.invalid")
 git("remote", "add", "origin", str(server))
-(source / ".gitignore").write_text("/.quiet/\n")
+(source / ".gitignore").write_text("/.otter/\n")
 (source / ".gitattributes").write_text("".join(f"/{a}/** filter=lfs diff=lfs merge=lfs -text\n" for a in ["Images", "Files", "Drawings"]))
-(source / ".quiet/preferences.json").write_text(json.dumps(dict(language="zh", english=False, quick_hotkey=False, appearance="light")))
+(source / ".otter/preferences.json").write_text(json.dumps(dict(language="zh", english=False, quick_hotkey=False, appearance="light")))
 local = save("base", "说明", "中午 12 点")
 git("switch", "-c", "remote")
 remote = save("remote", "产品使用指南", "下午 2 点")
 git("push", "origin", "HEAD:main")
 git("switch", "main")
 if automatic:
-    (source / ".quiet/git.json").write_text(json.dumps(dict(remote=str(server), auto_pull_minutes=1)))
+    (source / ".otter/git.json").write_text(json.dumps(dict(remote=str(server), auto_pull_minutes=1)))
 if draft:
     save(None, "产品说明", "上午 10 点")
 elif automatic:
@@ -125,7 +125,7 @@ if draft or automatic:
 else:
     assert git("show", "-s", "--format=%P", "HEAD", cwd=lib) == f"{local} {remote}"
     assert not git("status", "--porcelain", "--untracked-files=no", cwd=lib)
-notes = json.loads((lib / "quiet.json").read_text())["notes"]
+notes = json.loads((lib / "otter.json").read_text())["notes"]
 assert notes[1]["title"] == "产品使用指南"
 body = (lib / "Notes" / notes[0]["filename"]).read_text()
 if automatic and not draft:

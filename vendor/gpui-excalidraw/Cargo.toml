@@ -1,5 +1,5 @@
 [package]
-name = "quiet_excalidraw"
+name = "otter_excalidraw"
 version = "0.1.9"
 edition = "2024"
 license = "MIT"

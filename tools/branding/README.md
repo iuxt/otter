@@ -1,4 +1,4 @@
-# Quiet.md 水獭图标
+# Otter 水獭图标
 
 用 Icon Composer 打开 `AppIcon.icon` 调整底色、外观和图层顺序。编辑
 `AppIcon.icon/Assets/` 中的七份 SVG 可以分别修改耳朵、头部、面部色块、脸颊、眼睛、鼻子和胡须点。

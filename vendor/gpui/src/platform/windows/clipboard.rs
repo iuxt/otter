@@ -55,7 +55,7 @@ pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
     with_clipboard(read_all_formats).flatten()
 }
 
-// Quiet.md: read the text, an image and copied files together instead of only
+// Otter: read the text, an image and copied files together instead of only
 // the first format listed. Screenshot tools put a bitmap (CF_DIB) and often
 // the saved file (CF_HDROP) on the clipboard; the image wins over the paths,
 // and copied image files paste as images.

@@ -281,7 +281,7 @@ pub fn hachure_over_polygon(
     let vmax = pts.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
     let mut rng = RoughSeed::new(seed);
     let mut sets = Vec::new();
-    // quiet.md: downsample hatching across very large imported shapes.
+    // Otter: downsample hatching across very large imported shapes.
     let gap = gap.max((vmax - vmin) / 256.0);
     let mut v = vmin + gap * 0.5;
     while v < vmax {
@@ -788,7 +788,7 @@ fn dash_polyline(pts: &[(f64, f64)], dash: f64, gap: f64, out: &mut Vec<Op>) {
             }
         }
         let mut t = 0.0;
-        // quiet.md: cap tessellation for extremely long imported dashed edges.
+        // Otter: cap tessellation for extremely long imported dashed edges.
         while t < seg && out.len() < 24_000 {
             let remaining = seg - t;
             if to_toggle < remaining {

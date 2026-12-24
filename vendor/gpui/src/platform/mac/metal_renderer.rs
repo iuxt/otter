@@ -117,7 +117,7 @@ pub(crate) struct MetalRenderer {
     path_intermediate_texture: Option<metal::Texture>,
     path_intermediate_msaa_texture: Option<metal::Texture>,
     path_sample_count: u32,
-    // quiet.md: the path textures are window-sized (the MSAA one 4x), so they
+    // Otter: the path textures are window-sized (the MSAA one 4x), so they
     // are only made while frames draw paths and dropped a second after.
     path_texture_size: Size<DevicePixels>,
     path_last_used: Option<std::time::Instant>,
@@ -147,7 +147,7 @@ impl MetalRenderer {
         layer.set_device(&device);
         layer.set_pixel_format(MTLPixelFormat::BGRA8Unorm);
         layer.set_opaque(false);
-        // quiet.md: two drawables instead of three. Each is a whole window of
+        // Otter: two drawables instead of three. Each is a whole window of
         // BGRA (about 15 MB at 2300x1534); our frames take the GPU a millisecond
         // or two, so the second one is always free by the next vsync.
         layer.set_maximum_drawable_count(2);
@@ -324,7 +324,7 @@ impl MetalRenderer {
         self.path_intermediate_msaa_texture = None;
     }
 
-    /// quiet.md: path textures are made by the first batch that needs them
+    /// Otter: path textures are made by the first batch that needs them
     /// (`fit_path_textures`) and dropped once no frame has drawn a path for a second.
     fn prepare_path_textures(&mut self, scene: &Scene) {
         let now = std::time::Instant::now();
@@ -337,7 +337,7 @@ impl MetalRenderer {
         }
     }
 
-    /// quiet.md: the device-pixel rect a path batch covers, and path textures at
+    /// Otter: the device-pixel rect a path batch covers, and path textures at
     /// least that big (grown in 128 px steps, never past the window). Paths are
     /// rasterized at the texture's origin, so it only needs one batch's extent
     /// instead of the whole window. None when the batch draws nothing.
@@ -382,7 +382,7 @@ impl MetalRenderer {
         if self.path_sample_count > 1 {
             let mut msaa_descriptor = texture_descriptor;
             msaa_descriptor.set_texture_type(metal::MTLTextureType::D2Multisample);
-            // quiet.md: Apple GPUs keep the samples in tile memory: the pass
+            // Otter: Apple GPUs keep the samples in tile memory: the pass
             // clears them and only stores the resolve, so they need no RAM.
             if self.device.supports_family(metal::MTLGPUFamily::Apple1) {
                 msaa_descriptor.set_storage_mode(metal::MTLStorageMode::Memoryless);
@@ -680,7 +680,7 @@ impl MetalRenderer {
         command_encoder.set_render_pipeline_state(&self.paths_rasterization_pipeline_state);
 
         align_offset(instance_offset);
-        // quiet.md: shift the batch so its rect starts at the texture's origin.
+        // Otter: shift the batch so its rect starts at the texture's origin.
         let (ox, oy) = (ScaledPixels(origin.x.0 as f32), ScaledPixels(origin.y.0 as f32));
         let viewport_size: Size<DevicePixels> = size((intermediate_texture.width() as i32).into(), (intermediate_texture.height() as i32).into());
         let mut vertices = Vec::new();
@@ -890,7 +890,7 @@ impl MetalRenderer {
             SpriteInputIndex::AtlasTexture as u64,
             Some(intermediate_texture),
         );
-        // quiet.md: where the batch sits in the texture (origin) and its size.
+        // Otter: where the batch sits in the texture (origin) and its size.
         let texture_rect = [origin.x.0 as f32, origin.y.0 as f32, intermediate_texture.width() as f32, intermediate_texture.height() as f32];
         command_encoder.set_vertex_bytes(
             SpriteInputIndex::AtlasTextureSize as u64,

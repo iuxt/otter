@@ -1,6 +1,6 @@
 # 第三方组件与素材
 
-Quiet.md 本体以 MIT 协议发布（见 [LICENSE](LICENSE)）。下面是随它一起分发的第三方代码和素材。
+Otter 本体以 MIT 协议发布（见 [LICENSE](LICENSE)）。下面是随它一起分发的第三方代码和素材。
 
 ## Rust 依赖
 
@@ -445,7 +445,7 @@ Git LFS 的 TLS 证书校验使用 AWS-LC，原始许可也随安装包附带。
 | quick-error | 2.0.1 | MIT/Apache-2.0 |
 | quick-xml | 0.37.5 | MIT |
 | quick-xml | 0.41.0 | MIT |
-| quiet_excalidraw | 0.1.9 | MIT |
+| otter_excalidraw | 0.1.9 | MIT |
 | quinn | 0.11.12 | MIT OR Apache-2.0 |
 | quinn-proto | 0.11.19 | MIT OR Apache-2.0 |
 | quinn-udp | 0.5.16 | MIT OR Apache-2.0 |
@@ -806,7 +806,7 @@ Git LFS 的 TLS 证书校验使用 AWS-LC，原始许可也随安装包附带。
 
 ## 画板渲染
 
-`quiet_excalidraw` 包含 [gpui-excalidraw](https://github.com/LittleGuest/gpui-excalidraw) 的场景与手绘渲染代码，版权为 pujianquan，使用 MIT 许可。见 [原始许可](vendor/gpui-excalidraw/LICENSE) 和 [本地改动](vendor/PATCHES.md#gpui-excalidraw-019)。
+`otter_excalidraw` 包含 [gpui-excalidraw](https://github.com/LittleGuest/gpui-excalidraw) 的场景与手绘渲染代码，版权为 pujianquan，使用 MIT 许可。见 [原始许可](vendor/gpui-excalidraw/LICENSE) 和 [本地改动](vendor/PATCHES.md#gpui-excalidraw-019)。
 
 ## 图标
 

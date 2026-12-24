@@ -1,4 +1,4 @@
-// Daily statistics for Quiet.md, written to the D1 database `quiet-md-stats`.
+// Daily statistics for Otter, written to the D1 database `otter-stats`.
 // It never sits in front of a download: a cron trigger reads what Cloudflare and
 // GitHub already count and stores daily aggregates (no IPs) in the `metrics` table.
 //
@@ -67,9 +67,9 @@ async function run(env, source, day, f) {
 
 /// A package request to download.quiet.md, or noise (null).
 export function classify(path) {
-  let m = path.match(/^\/latest\/quiet-md-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
+  let m = path.match(/^\/latest\/otter-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
   if (m) return { kind: 'download', platform: PLATFORMS[m[1]], version: 'latest', channel: 'cdn' };
-  m = path.match(/^\/v(\d+\.\d+\.\d+)\/quiet-md-(\d+\.\d+\.\d+)-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
+  m = path.match(/^\/v(\d+\.\d+\.\d+)\/otter-(\d+\.\d+\.\d+)-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
   if (m && m[1] === m[2]) return { kind: 'download', platform: PLATFORMS[m[3]], version: m[1], channel: 'cdn' };
   return null;
 }
@@ -149,7 +149,7 @@ async function site(env, day) {
 // ---- GitHub ----
 
 async function github(env, day) {
-  const headers = { 'user-agent': 'quiet-md-stats', accept: 'application/vnd.github+json' };
+  const headers = { 'user-agent': 'otter-stats', accept: 'application/vnd.github+json' };
   if (env.GITHUB_TOKEN) headers.authorization = `Bearer ${env.GITHUB_TOKEN}`;
   const repo = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}`, { headers });
   if (!repo.ok) throw new Error(`github ${repo.status}: ${(await repo.text()).slice(0, 300)}`);

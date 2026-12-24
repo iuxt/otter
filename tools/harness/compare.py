@@ -1,7 +1,7 @@
 """Screenshot regression: run one script with two builds and diff every shot.
 
 usage: python3 tools/harness/compare.py <script.txt> <bin_a> <bin_b> [work_dir] [lib_dir]
-  work_dir default: /tmp/fdl-compare   (a/, b/ and diff-<shot>.png land here)
+  work_dir default: /tmp/otter-compare   (a/, b/ and diff-<shot>.png land here)
 Exit status 1 when any shot differs. Needs Pillow. A pure refactor should
 report every shot identical. The caret does not blink (FDL_NOBLINK); scripts
 should park the pointer first, since the real mouse position shows as hover.
@@ -10,7 +10,7 @@ import os, subprocess, sys
 from PIL import Image, ImageChops
 here = os.path.dirname(os.path.abspath(__file__))
 script, bins = sys.argv[1], sys.argv[2:4]
-work = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else '/tmp/fdl-compare'
+work = os.path.abspath(sys.argv[4]) if len(sys.argv) > 4 else '/tmp/otter-compare'
 lib = sys.argv[5] if len(sys.argv) > 5 else os.path.join(here, 'lib_clean')
 for side, binary in zip('ab', bins):
     env = dict(os.environ, FDL_BIN=os.path.abspath(binary), FDL_NOBLINK='1')

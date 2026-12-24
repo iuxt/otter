@@ -10,17 +10,17 @@ import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-image-layout-"))
+work = Path(tempfile.mkdtemp(prefix="otter-image-layout-"))
 note = "33333333-3333-4333-8333-333333333333"
 colors = dict(a=(170, 55, 55), b=(50, 150, 75), c=(50, 90, 180), d=(180, 145, 40))
 source = work / "source"
-(source / ".quiet").mkdir(parents=True)
+(source / ".otter").mkdir(parents=True)
 (source / "Notes").mkdir()
 (source / f"Images/{note}").mkdir(parents=True)
-(source / ".quiet/preferences.json").write_text(json.dumps({
+(source / ".otter/preferences.json").write_text(json.dumps({
     "theme": "craft", "appearance": "light", "english": True, "quick_hotkey": False,
 }))
-(source / "quiet.json").write_text(json.dumps({"version": 5, "notes": [{
+(source / "otter.json").write_text(json.dumps({"version": 6, "notes": [{
     "id": note, "title": "Image layout", "filename": f"{note}.xml", "parentId": None,
     "options": {"opened": 1},
 }], "trash": []}))

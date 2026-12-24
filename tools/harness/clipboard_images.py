@@ -14,16 +14,16 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 here = Path(__file__).resolve().parent
-work = Path(tempfile.mkdtemp(prefix="quiet-clipboard-images-"))
+work = Path(tempfile.mkdtemp(prefix="otter-clipboard-images-"))
 source = work / "source"
 (source / "Notes").mkdir(parents=True)
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
-(source / ".quiet").mkdir()
-(source / "quiet.json").write_text(json.dumps({
-    "version": 5, "trash": [],
+(source / ".otter").mkdir()
+(source / "otter.json").write_text(json.dumps({
+    "version": 6, "trash": [],
     "notes": [{"id": doc_id, "title": "Screenshot paste", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
 }))
-(source / ".quiet/preferences.json").write_text(json.dumps({
+(source / ".otter/preferences.json").write_text(json.dumps({
     "appearance": "light", "english": True, "quick_hotkey": False,
 }))
 original = "<title>Screenshot paste</title>\n<p>BeforeAfter</p>\n"

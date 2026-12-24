@@ -1,6 +1,6 @@
-# quiet-md-stats
+# otter-stats
 
-A Cloudflare Worker that runs once a day (00:30 UTC) and stores Quiet.md's statistics in the D1 database `quiet-md-stats`. It has no routes and serves no requests: downloads never pass through it. It reads what Cloudflare and GitHub already count and keeps daily aggregates, which those services don't keep for long (Cloudflare's per-path analytics: 31 days; GitHub: a running total only). No IP addresses are stored.
+A Cloudflare Worker that runs once a day (00:30 UTC) and stores Otter's statistics in the D1 database `otter-stats`. It has no routes and serves no requests: downloads never pass through it. It reads what Cloudflare and GitHub already count and keeps daily aggregates, which those services don't keep for long (Cloudflare's per-path analytics: 31 days; GitHub: a running total only). No IP addresses are stored.
 
 ## What it records
 
@@ -23,8 +23,8 @@ Every number is a row of `metrics`: `(day, metric, dims, value, source)`, `day` 
 `downloads_daily` sums `cdn.downloads` and `github.downloads` per day, platform and channel (`cdn`, `github`). `runs` logs every collection with its row count or error.
 
 ```sh
-npx wrangler@4 d1 execute quiet-md-stats --remote --command "SELECT * FROM downloads_daily ORDER BY day DESC LIMIT 20"
-npx wrangler@4 d1 execute quiet-md-stats --remote --command "SELECT * FROM runs ORDER BY id DESC LIMIT 10"
+npx wrangler@4 d1 execute otter-stats --remote --command "SELECT * FROM downloads_daily ORDER BY day DESC LIMIT 20"
+npx wrangler@4 d1 execute otter-stats --remote --command "SELECT * FROM runs ORDER BY id DESC LIMIT 10"
 ```
 
 ## Setup
@@ -32,7 +32,7 @@ npx wrangler@4 d1 execute quiet-md-stats --remote --command "SELECT * FROM runs 
 From this directory:
 
 ```sh
-npx wrangler@4 d1 migrations apply quiet-md-stats --remote   # schema changes: add a file to migrations/
+npx wrangler@4 d1 migrations apply otter-stats --remote   # schema changes: add a file to migrations/
 npx wrangler@4 secret put CF_API_TOKEN                       # API token: Zone › Analytics › Read on quiet.md
 npx wrangler@4 secret put GITHUB_TOKEN                       # optional: any token, for GitHub's higher rate limit
 npx wrangler@4 deploy

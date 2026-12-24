@@ -6,10 +6,10 @@ import json,os,subprocess,sys,uuid,tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape
 here=Path(__file__).resolve().parent
-root=Path(tempfile.mkdtemp(prefix='quiet-large-content-'))
-source=root/'source';(source/'.quiet').mkdir(parents=True,exist_ok=True);(source/'Notes').mkdir(exist_ok=True)
-id=str(uuid.uuid5(uuid.NAMESPACE_URL,'quiet-large-content-regression'))
-(source/'.quiet/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':'craft','quick_hotkey':False}))
+root=Path(tempfile.mkdtemp(prefix='otter-large-content-'))
+source=root/'source';(source/'.otter').mkdir(parents=True,exist_ok=True);(source/'Notes').mkdir(exist_ok=True)
+id=str(uuid.uuid5(uuid.NAMESPACE_URL,'otter-large-content-regression'))
+(source/'.otter/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':'craft','quick_hotkey':False}))
 rows=[]
 for r in range(220):
  cells=[]
@@ -22,7 +22,7 @@ for r in range(220):
 code='\n'.join(f'let value_{i:03d} = "中文 code line {i}";' for i in range(300))
 body='<title>Large rendering</title>\n<table><colgroup>'+''.join('<col width="150"/>' for _ in range(4))+'</colgroup><thead><tr>'+''.join(f'<th><p>Column {c}</p></th>' for c in range(4))+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table>\n<pre lang="Rust"><code>'+escape(code)+'</code></pre>\n<p>After code.</p>\n'
 (source/f'Notes/{id}.xml').write_text(body)
-(source/'quiet.json').write_text(json.dumps({'version':5,'notes':[{'id':id,'filename':f'{id}.xml','title':'Large rendering','parentId':None,'options':{'root_order':0}}],'trash':[]}))
+(source/'otter.json').write_text(json.dumps({'version':6,'notes':[{'id':id,'filename':f'{id}.xml','title':'Large rendering','parentId':None,'options':{'root_order':0}}],'trash':[]}))
 script=root/'script.txt';script.write_text('''resize 1280 800
 wait 1400
 move 1230 750
@@ -66,10 +66,10 @@ print(source,script)
 
 baseline=os.environ.get('LARGE_CONTENT_BASELINE')
 for theme in os.environ.get('LARGE_CONTENT_THEMES','craft,feishu').split(','):
- (source/'.quiet/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':theme,'quick_hotkey':False}))
+ (source/'.otter/preferences.json').write_text(json.dumps({'english':True,'appearance':'light','theme':theme,'quick_hotkey':False}))
  output=root/theme
  if baseline:
-  binary=os.environ.get('FDL_BIN') or str(here.parents[1]/'target/release/quiet_md')
+  binary=os.environ.get('FDL_BIN') or str(here.parents[1]/'target/release/otter')
   subprocess.run([sys.executable,str(here/'compare.py'),str(script),baseline,binary,str(output),str(source)],check=True,timeout=180)
   run=output/'b'
  else:

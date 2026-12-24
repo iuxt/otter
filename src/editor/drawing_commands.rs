@@ -121,7 +121,7 @@ impl DrawingEditor {
     }
 
     pub(super) fn fill_at(&mut self, p: World, cx: &mut Context<Self>) {
-        use quiet_excalidraw::render::bucket_fill::{compute_bucket_fill, find_fill_at};
+        use otter_excalidraw::render::bucket_fill::{compute_bucket_fill, find_fill_at};
         let color = if self.style.background_color == "transparent" { "#b2f2bb".to_owned() } else { self.style.background_color.clone() }; // Excalidraw bucket default
         if let Some(i) = find_fill_at(&self.doc.scene.elements, p) {
             if self.doc.scene.elements[i].base().locked { return; }

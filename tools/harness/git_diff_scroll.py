@@ -15,7 +15,7 @@ import tempfile
 
 here = Path(__file__).resolve().parent
 seed = runpy.run_path(str(here / "git_sync.py"))
-work = Path(tempfile.mkdtemp(prefix="quiet-git-diff-scroll-"))
+work = Path(tempfile.mkdtemp(prefix="otter-git-diff-scroll-"))
 source = work / "source"
 shutil.copytree(seed["lib"], source)
 note = Path(f"Notes/{seed['doc_id']}.xml")
@@ -24,11 +24,11 @@ body = "<title>Git regression</title>\n" + "\n".join(
     for i in range(1250)
 ) + "\n"
 (source / note).write_text(body)
-metadata = json.loads((source / "quiet.json").read_text())
+metadata = json.loads((source / "otter.json").read_text())
 second = dict(metadata["notes"][0])
 second.update(id="bbbbbbbb-0000-4000-8000-000000000002", filename="bbbbbbbb-0000-4000-8000-000000000002.xml", title="Long document")
 metadata["notes"].append(second)
-(source / "quiet.json").write_text(json.dumps(metadata))
+(source / "otter.json").write_text(json.dumps(metadata))
 second_note = Path("Notes") / second["filename"]
 second_body = "<title>Long document</title>\n" + "\n".join(
     f"<p>Line {i:04d}: " + ("Long wrapped paragraph with 中文内容 and punctuation. " * 12 if i % 7 == 0 else "Changed text.") + "</p>"
@@ -78,7 +78,7 @@ shot wide-again
 """)
 baseline = os.environ.get("GIT_DIFF_BASELINE")
 if baseline:
-    binary = os.environ.get("FDL_BIN") or str(here.parents[1] / "target/release/quiet_md")
+    binary = os.environ.get("FDL_BIN") or str(here.parents[1] / "target/release/otter")
     subprocess.run([sys.executable, str(here / "compare.py"), str(script), baseline, binary,
                     str(work / "compare"), str(source)], check=True, timeout=180)
     runs = [work / "compare/a", work / "compare/b"]

@@ -14,7 +14,7 @@ w, h = (int(v) for v in (sys.argv[3] if len(sys.argv) > 3 else '4032x3024').spli
 here = os.path.dirname(os.path.abspath(__file__))
 seed = os.path.join(here, '..', '..', 'shared-mock', 'guides', 'assets', 'sample-photo.jpg')
 os.makedirs(os.path.join(out, 'Notes'), exist_ok=True)
-first = str(uuid.uuid5(uuid.NAMESPACE_URL, 'quiet-md-photo-0'))
+first = str(uuid.uuid5(uuid.NAMESPACE_URL, 'otter-photo-0'))
 os.makedirs(os.path.join(out, 'Images', first), exist_ok=True)
 photo = os.path.join(out, 'Images', first, 'photo.jpg')
 try:
@@ -26,7 +26,7 @@ except ImportError:
 notes, t = [], 1794500000
 stamp = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat()
 for i in range(n):
-    id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'quiet-md-photo-{i}'))
+    id = str(uuid.uuid5(uuid.NAMESPACE_URL, f'otter-photo-{i}'))
     if i:
         os.makedirs(os.path.join(out, 'Images', id), exist_ok=True)
         shutil.copy(photo, os.path.join(out, 'Images', id, 'photo.jpg'))
@@ -35,13 +35,13 @@ for i in range(n):
         f'<img src="Images/{id}/photo.jpg" align="center"/>\n<p>Some words after the photo.</p>\n')
     notes.append({"id": id, "title": f"Photo {i + 1}", "filename": f"{id}.xml",
                   "createdAt": stamp(t + i), "updatedAt": stamp(t + i), "options": {"root_order": i}})
-id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'quiet-md-photo-notes'))
+id = str(uuid.uuid5(uuid.NAMESPACE_URL, 'otter-photo-notes'))
 open(os.path.join(out, 'Notes', id + '.xml'), 'w').write('<title>Notes</title>\n<p>Only text here.</p>\n')
 notes.append({"id": id, "title": "Notes", "filename": f"{id}.xml",
               "createdAt": stamp(t + n), "updatedAt": stamp(t + n), "options": {"root_order": n}})
-os.makedirs(os.path.join(out, '.quiet'), exist_ok=True)
-with open(os.path.join(out, 'quiet.json'), 'w') as f:
-    json.dump({"version": 5, "notes": notes, "trash": []}, f, indent=2)
-with open(os.path.join(out, '.quiet', 'preferences.json'), 'w') as f:
+os.makedirs(os.path.join(out, '.otter'), exist_ok=True)
+with open(os.path.join(out, 'otter.json'), 'w') as f:
+    json.dump({"version": 6, "notes": notes, "trash": []}, f, indent=2)
+with open(os.path.join(out, '.otter', 'preferences.json'), 'w') as f:
     f.write('{"english":true,"theme":"craft"}\n')
 print(f'{n} photos of {w}x{h} in {out}')

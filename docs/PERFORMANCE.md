@@ -38,13 +38,13 @@ bench "wheel 900 500 40" x100: step [p50 0.01 p95 0.02 max 0.02] frame [p50 2.08
 
 ## 复现
 
-测试只使用临时文档库，不会碰 `~/Documents/Quiet.md`。
+测试只使用临时文档库，不会碰 `~/Documents/Otter`。
 
 ```sh
 cargo build --release --locked --features devtools
-python3 tools/perf/gen_library.py /tmp/quiet-perf/library
-mkdir -p /tmp/quiet-perf/library/.quiet
-printf '{"english":true,"theme":"craft"}\n' > /tmp/quiet-perf/library/.quiet/preferences.json
-python3 tools/harness/run.py tools/harness/examples/readme-performance.txt /tmp/quiet-perf/library /tmp/quiet-perf/run
-grep -a bench /tmp/quiet-perf/run/log
+python3 tools/perf/gen_library.py /tmp/otter-perf/library
+mkdir -p /tmp/otter-perf/library/.otter
+printf '{"english":true,"theme":"craft"}\n' > /tmp/otter-perf/library/.otter/preferences.json
+python3 tools/harness/run.py tools/harness/examples/readme-performance.txt /tmp/otter-perf/library /tmp/otter-perf/run
+grep -a bench /tmp/otter-perf/run/log
 ```

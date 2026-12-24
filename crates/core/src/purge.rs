@@ -3,7 +3,7 @@ use super::*;
 use crate::git::safe_path;
 use std::{fs, io::ErrorKind};
 
-const PENDING: &str = ".quiet/purge";
+const PENDING: &str = ".otter/purge";
 const COMMITTED: &str = "committed-";
 
 fn purge_paths<'a>(id: &'a str, body: &'a str) -> impl Iterator<Item = (String, String, bool)> + 'a {
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn interrupted_purge_recovers_using_the_published_manifest() {
-        let root = std::env::temp_dir().join(format!("quiet-purge-test-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-purge-test-{}", uuid::Uuid::new_v4()));
         let mut store = Store::open_at(root.clone()).unwrap();
         let id = store.create_from(&Document::default()).unwrap();
         let body = store.file_path(&id).unwrap(); let bytes = fs::read(&body).unwrap();
@@ -155,7 +155,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn purge_rejects_symlinked_owner_without_touching_the_branch() {
-        let root = std::env::temp_dir().join(format!("quiet-purge-links-{}", uuid::Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("otter-purge-links-{}", uuid::Uuid::new_v4()));
         let mut store = Store::open_at(root.clone()).unwrap();
         let id = store.create_from(&Document::default()).unwrap();
         let body = store.file_path(&id).unwrap(); store.delete(&id).unwrap();

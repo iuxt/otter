@@ -1,6 +1,6 @@
 # 内存实验记录
 
-起因：[#173](https://github.com/s1dashu/quiet-md/issues/173)。Windows 上启动约 33MB，看过几篇示例后 400MB 以上；另有人说「打开主页就会出现」。
+Windows 上启动约 33MB，看过几篇示例后 400MB 以上；另有人说「打开主页就会出现」。
 
 ## 结论
 
