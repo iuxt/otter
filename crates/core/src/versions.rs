@@ -1,5 +1,5 @@
-//! Per-document version history. A snapshot is the previous on-disk text of
-//! a document, kept verbatim under `.otter/history/<id>/`. The directory is its own
+//! Per-document version history. A snapshot holds a document's previous
+//! body and title under `.otter/history/<id>/`. The directory is its own
 //! index: no global manifest to merge, back up or corrupt. Older builds do
 //! not read this directory, so the layout needs no FORMAT bump.
 
@@ -116,22 +116,25 @@ pub fn remove(root: &Path, id: &str, name: &str, trashed: bool) -> Result<()> {
 /// Save `previous` as one version and enforce retention.
 /// Returns whether a snapshot was created, even when retention trims another.
 pub fn snapshot(root: &Path, id: &str, previous: &str, ms: u64, limit: u32, force: bool) -> Result<bool> {
-    let created = write_snapshot(root, id, previous, ms, force)?;
+    snapshot_with(root, id, || Ok(previous.into()), ms, limit, force)
+}
+
+pub(super) fn snapshot_with<'a>(root: &Path, id: &str, text: impl FnOnce() -> Result<std::borrow::Cow<'a, str>>, ms: u64, limit: u32, force: bool) -> Result<bool> {
+    let created = write_snapshot(root, id, text, ms, force)?;
     if let Some(version) = created.as_deref() { prune(root, id, version, limit); }
     Ok(created.is_some())
 }
 
 /// Save the previous body without evicting anything until the restore succeeds.
-pub(super) fn write_snapshot(root: &Path, id: &str, previous: &str, ms: u64, force: bool) -> Result<Option<String>> {
+pub(super) fn write_snapshot<'a>(root: &Path, id: &str, text: impl FnOnce() -> Result<std::borrow::Cow<'a, str>>, ms: u64, force: bool) -> Result<Option<String>> {
+    let last = list(root, id, false).into_iter().next();
+    // Check the interval before parsing the previous body on every autosave.
+    if !force && last.as_ref().is_some_and(|v| ms.saturating_sub(v.ms) < MIN_INTERVAL * 1000) { return Ok(None) }
+    let previous = text()?;
     if previous.is_empty() { return Ok(None) }
-    if let Some(last) = list(root, id, false).first() {
-        // The same text never adds a snapshot, forced or not: 保存当前版本
-        // twice in a row leaves one row.
-        if read(root, id, &last.name, false).is_ok_and(|s| s == previous) { return Ok(None) }
-        // Autosave fires on a 500ms debounce; the interval keeps a long
-        // editing session from filling the list.
-        if !force && ms.saturating_sub(last.ms) < MIN_INTERVAL * 1000 { return Ok(None) }
-    }
+    if let Some(last) = &last && read(root, id, &last.name, false).is_ok_and(|s| s == previous) { return Ok(None) }
+    // Consecutive manual snapshots in the same millisecond must sort in write order.
+    let ms = last.map_or(ms, |v| ms.max(v.ms.saturating_add(1)));
     let dir = history_root(root).join(id);
     std::fs::create_dir_all(&dir)?;
     let name = format!("{ms:013}-{}.xml", &uuid::Uuid::new_v4().to_string()[..8]);
@@ -253,6 +256,18 @@ mod tests {
         snapshot(&root, "a", "body 24", base + 26 * MIN_INTERVAL * 1000, 20, true).unwrap();
         assert_eq!(list(&root, "a", false).len(), 20);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn manual_versions_with_the_same_timestamp_stay_in_write_order() {
+        let root = lib();
+        let ms = 1_700_000_000_000;
+        for text in ["one", "two", "three"] { assert!(snapshot(&root, "a", text, ms, 20, true).unwrap()); }
+        assert!(!snapshot(&root, "a", "three", ms, 20, true).unwrap());
+        let versions = list(&root, "a", false);
+        assert_eq!(versions.len(), 3);
+        assert_eq!(read(&root, "a", &versions[0].name, false).unwrap(), "three");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

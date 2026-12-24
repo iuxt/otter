@@ -6,6 +6,28 @@ use std::sync::Arc;
 
 mod body;
 
+// Keeping a live document can split one deletion into several disconnected
+// subtrees. Only follow parent links within the original deletion group.
+fn regroup_trash(trash: &mut [Deleted]) {
+    let ids: HashMap<_, _> = trash.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
+    let mut children = vec![vec![]; trash.len()];
+    let mut roots = vec![];
+    for (i, t) in trash.iter().enumerate() {
+        if let Some(group) = &t.root && let Some(&p) = t.parent.as_deref().and_then(|id| ids.get(id))
+            && trash[p].root.as_ref().unwrap_or(&trash[p].id) == group {
+            children[p].push(i);
+        } else { roots.push(i); }
+    }
+    for i in roots {
+        trash[i].root = None;
+        let mut pending = std::mem::take(&mut children[i]);
+        while let Some(child) = pending.pop() {
+            trash[child].root = Some(trash[i].id.clone());
+            pending.append(&mut children[child]);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Diverged;
 impl std::fmt::Display for Diverged {
@@ -578,6 +600,7 @@ impl MergePlan {
             } else { manifest.notes.push(note); }
         }
         manifest.validate().context("合并后的文档层级无效")?;
+        regroup_trash(&mut manifest.trash);
         // Avoid leaving a formatting-only change when the chosen metadata matches an input.
         for source in self.sources {
             let id = repo.repo.find_tree(source)?.get_name(MANIFEST).context("缺少文档库清单 metadata.json")?.id();

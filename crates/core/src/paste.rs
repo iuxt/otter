@@ -824,7 +824,7 @@ pub struct Off {
     /// Importing a whole file: blank lines only separate blocks, and a line
     /// holding just `![alt](src)` is an image.
     pub file: bool,
-    /// A Markdown file edited as itself: an image keeps its alt text (as its caption).
+    /// Keep image alt text as the caption on file import.
     pub alt: bool,
     /// Keep local Markdown destinations when checking a Git snapshot's resources.
     pub local_links: bool,
@@ -916,15 +916,10 @@ fn display_math(lines: &[&str]) -> Option<(Block, usize)> {
         (first[2..first.len() - 2].to_string(), 1)
     } else {
         let first = first[2..].to_string();
-        let end = lines.iter().skip(1).position(|l| {
-            let l = l.trim();
-            l == "$$" || (l.len() > 4 && l.ends_with("$$"))
-        })? + 1;
+        let end = lines.iter().skip(1).position(|l| l.trim_end().ends_with("$$"))? + 1;
         let mut parts = vec![first];
         parts.extend(lines[1..end].iter().map(|l| tabs(l)));
-        let closing = lines[end - 1].trim();
-        let last = if closing == "$$" { String::new() } else { closing.strip_suffix("$$").unwrap_or(closing).to_string() };
-        *parts.last_mut().unwrap() = last;
+        parts.push(tabs(lines[end].trim_end().strip_suffix("$$")?));
         (parts.join("\n"), end + 1)
     };
     src = markdown_equation_source(src.trim());
@@ -1040,7 +1035,9 @@ fn md_blocks(lines: &[&str], off: Off) -> Vec<Block> {
         let hashes = body.chars().take_while(|&c| c == '#' || c == '＃').count();
         let hlen: usize = body.chars().take(hashes).map(char::len_utf8).sum();
         if (1..=9).contains(&hashes) && body[hlen..].starts_with([' ', '\t']) {
-            let t = body[hlen..].trim().trim_end_matches(['#', '＃']).trim_end();
+            let title = body[hlen..].trim_end();
+            let stem = title.trim_end_matches(['#', '＃']);
+            let t = if stem.ends_with([' ', '\t']) { stem } else { title }.trim();
             out.push(Block::new(BlockKind::Heading { level: hashes as u8, seq_auto: false }, md_inline_with_links(t, off)));
             i += 1;
             continue;
@@ -1057,8 +1054,7 @@ fn md_blocks(lines: &[&str], off: Off) -> Vec<Block> {
                 sub.push(r);
                 i += 1;
             }
-            // Not in a Markdown file edited as itself: saving would rewrite `[!NOTE]`.
-            if let Some(b) = (!off.alt).then(|| md_callout(&sub, off)).flatten() { out.push(b); continue; }
+            if let Some(b) = md_callout(&sub, off) { out.push(b); continue; }
             let kids = md_blocks(&sub, Off { quote: true, ..off });
             if !kids.is_empty() {
                 out.push(Block::new(BlockKind::Quote, RichText::default()).with_children(kids));
@@ -1602,10 +1598,16 @@ mod tests {
         assert!(x.contains("<callout emoji=\"🌰\"") && x.contains("<p>nut</p>"), "{x}");
         // Plain quotes, and `[!x]` that is not a marker, stay quotes.
         for q in ["> just a quote\n", "> [!] x\n", "> [!a b] x\n", "> :) hi\n"] { assert!(md(q).contains("<blockquote>"), "{q}: {}", md(q)); }
-        // A Markdown file edited as itself keeps its text.
-        let off = super::Off { file: true, alt: true, ..Default::default() };
-        let x = docxml::serialize(&Document { blocks: super::markdown_to_blocks("> [!NOTE]\n> x\n", off), ..Default::default() });
-        assert!(x.contains("<blockquote>"), "{x}");
+        let doc = crate::markdown::parse_file("> [!NOTE]\n> x\n\n![alt](p.png)", "", None);
+        assert!(matches!(doc.blocks[0].kind, crate::model::BlockKind::Callout { .. }));
+        assert!(matches!(&doc.blocks[1].kind, crate::model::BlockKind::Image { caption: Some(s), .. } if s == "alt"));
+    }
+
+    #[test]
+    fn heading_hashes_need_a_separator() {
+        for (src, title) in [("# C#", "C#"), ("## C# ###", "C#"), ("＃ 标签＃ ＃＃", "标签＃")] {
+            assert_eq!(crate::markdown::parse_file(src, "", None).blocks[0].text.text, title);
+        }
     }
 
     #[test]
@@ -1638,6 +1640,8 @@ mod tests {
     fn markdown_display_math() {
         for (src, equation) in [
             ("$$V = I R$$", "V = I R"),
+            ("$$\na + b\n+ c$$", "a + b\n+ c"),
+            ("$$x\ny$$", "x\ny"),
             ("$$\nV &= I R \\\\\nQ_c &= 2I\n$$", "V &= I R \\\\\nQ_c &= 2I"),
         ] {
             let blocks = super::markdown_to_blocks(src, Default::default());

@@ -73,6 +73,31 @@ fn opening_a_library_retries_git_after_a_rule_file_error() {
 }
 
 #[test]
+fn failed_commit_keeps_head_and_index_for_retry() {
+    for lock in ["index.lock", "refs/heads/main.lock"] {
+        let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+        let mut note = doc("Note");
+        note.blocks = vec![crate::model::Block::text("version A")];
+        let id = store.create_from(&note).unwrap();
+        let repo = lib.git(); configure(&repo, &Library::new().0);
+        let head = repo.commit("initial").unwrap().unwrap();
+        let indexed = repo.index_tree().unwrap().id();
+        note.blocks = vec![crate::model::Block::text("version B")];
+        store.save(&id, &note).unwrap();
+        let lock = repo.repo.path().join(lock);
+        std::fs::write(&lock, "locked").unwrap();
+        assert!(store.git_commit("next").is_err());
+        std::fs::remove_file(lock).unwrap();
+        assert_eq!(repo.repo.head().unwrap().target().unwrap().to_string(), head);
+        assert_eq!(repo.index_tree().unwrap().id(), indexed);
+        assert_eq!(store.load(&id).unwrap().plain_text(), "version B");
+        let retry = store.git_commit("retry").unwrap().unwrap();
+        assert!(repo.revision(&retry, &id).unwrap().contains("version B"));
+        assert!(repo.status().unwrap().changes.is_empty());
+    }
+}
+
+#[test]
 fn staged_commits_keep_the_snapshot_and_leave_other_changes_uncommitted() {
     let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
     let first = store.create_from(&doc("First")).unwrap(); let second = store.create_from(&doc("Second")).unwrap();
@@ -1828,4 +1853,51 @@ fn upgrade_v5_keeps_git_history_and_allows_a_normal_v6_commit() {
     assert!(head.tree().unwrap().get_name("quiet.json").is_none());
     assert_eq!(repo.history(None, 10).unwrap().len(), 1);
     assert!(repo.status().unwrap().changes.is_empty());
+}
+
+#[test]
+fn unstage_treats_brackets_as_literal_in_added_and_modified_files() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let id = store.create_from(&doc("Invoices")).unwrap();
+    repo.commit("initial").unwrap();
+    let paths = ["invoice[1].pdf", "invoice1.pdf"].map(|name| {
+        let raw = lib.0.join(name);
+        std::fs::write(&raw, b"invoice").unwrap();
+        crate::store::copy_attachment(&lib.0, &id, &raw).unwrap()
+    });
+    for bytes in [b"invoice", b"changed"] {
+        for path in &paths { std::fs::write(lib.0.join(path), bytes).unwrap(); }
+        store.git_stage_all(true).unwrap();
+        store.git_stage(&paths[0], false).unwrap();
+        let changes = repo.status().unwrap().changes;
+        for (i, path) in paths.iter().enumerate() {
+            let change = changes.iter().find(|c| c.path == *path).unwrap();
+            assert_eq!((change.staged, change.unstaged), (i == 1, i == 0));
+            assert_eq!(std::fs::read(lib.0.join(path)).unwrap(), bytes);
+        }
+        repo.commit("save both").unwrap();
+    }
+}
+
+#[test]
+fn working_preview_reads_old_image_from_lfs_after_replacement_and_purge() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let id = store.create_from(&doc("Picture")).unwrap();
+    let path = crate::store::write_image(&lib.0, &id, "thumb.png", b"original").unwrap();
+    let note = crate::docxml::parse(&format!(r#"<title>Picture</title><img path="{path}"/>"#)).unwrap();
+    store.save(&id, &note).unwrap();
+    repo.commit("initial").unwrap();
+    std::fs::write(lib.0.join(&path), b"modified").unwrap();
+    for purge in [false, true] {
+        if purge {
+            store.delete(&id).unwrap();
+            store.permanently_delete(&id).unwrap();
+        }
+        let diff = repo.change_preview(&format!("Notes/{id}.xml")).unwrap().formatted.unwrap();
+        assert_eq!(std::fs::read(lib.0.join(&diff.old.asset_sources()[0])).unwrap(), b"original");
+        if !purge { assert_eq!(diff.new.asset_sources(), std::slice::from_ref(&path)); }
+        assert!(diff.into_rows().any(|r| r.kind == crate::diff::Kind::Removed));
+    }
 }

@@ -257,12 +257,14 @@ impl LibraryRepo {
         Pointer::parse(blob.content()).ok().flatten()
     }
 
-    fn working_drawing(&self, source: &str) -> Result<Option<(Pointer, String)>> {
+    fn working_asset(&self, source: &str, image: bool) -> Result<Option<(Pointer, String)>> {
         if !managed_asset(source) { return Ok(None) }
         let file = safe_path(&self.root, source)?;
         if !file.try_exists()? { return Ok(None) }
         let (pointer, placeholder) = Pointer::inspect(&mut std::fs::File::open(file)?)?;
-        let uri = if placeholder { pointer.drawing_source() } else { source.to_string() };
+        let uri = if !placeholder { source.to_string() }
+            else if image { self.preview_asset(source, &pointer).unwrap_or_default() }
+            else { pointer.drawing_source() };
         Ok(Some((pointer, uri)))
     }
 
@@ -325,7 +327,7 @@ impl LibraryRepo {
             preview.formatted = diff::formatted_with(&old, &new, |previous, block, key| {
                 ensure!(current(), "已取消预览");
                 preview_sources(block, &mut |source, image| {
-                    if image && after.is_none() { return Ok(()) }
+                    if image && after.is_none() && !managed_asset(source) { return Ok(()) }
                     use std::collections::btree_map::Entry;
                     // A save can change only the scene, leaving even the dimensions unchanged.
                     let (oid, resolved) = match assets.entry((previous, image, source.clone())) {
@@ -339,7 +341,7 @@ impl LibraryRepo {
                                     (p.oid, uri)
                                 })
                             } else {
-                                self.working_drawing(source)?.map(|(p, uri)| (p.oid, uri))
+                                self.working_asset(source, image)?.map(|(p, uri)| (p.oid, uri))
                             };
                             e.insert(asset.unwrap_or_default())
                         }

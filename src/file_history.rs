@@ -51,7 +51,7 @@ impl Workspace {
             let a = old.get(&id).map(FileState::of); let b = new.get(&id).map(FileState::of);
             if a == b { continue; }
             entries.push((old.get(&id).cloned(), new.get(&id).cloned()));
-            changes.push(FileDelta { id, before: a, after: b });
+            changes.push(FileDelta { id, before: a, after: b, restored_from: None });
         }
         self.push_file_record(changes, entries, label)
     }
@@ -145,14 +145,15 @@ impl Workspace {
         let task = cx.background_executor().spawn(async move {
             let result = writer.apply_file_history(&changes, redo);
             let entries = writer.list();
-            (result, entries)
+            (result, entries, writer)
         });
         cx.spawn_in(window, async move |this, cx| {
-            let (result, entries) = task.await;
+            let (result, entries, writer) = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
                 w.file_history.busy = false;
                 match result {
                     Ok(()) => {
+                        w.store.receive_tree(writer);
                         w.entries = entries;
                         if redo { w.file_history.redo.pop(); w.file_history.undo.push(record.clone()); }
                         else { w.file_history.undo.pop(); w.file_history.redo.push(record.clone()); }

@@ -253,6 +253,8 @@ impl Workspace {
         let marks_on = h.marks;
         let Some(index) = h.versions.iter().position(|v| v.name == name) else { return };
         let previous = h.versions.get(index + 1).map(|v| v.name.clone());
+        // 返回当前 leaves the drawer open. A second preview can race the live editor's save timer.
+        if self.preview.is_none() && !self.flush(cx) { return }
         let doc = match self.store.version_document(&id, name) {
             Ok(d) => d,
             Err(e) => {

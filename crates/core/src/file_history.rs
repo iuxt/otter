@@ -13,7 +13,7 @@ impl FileState {
 }
 
 #[derive(Clone)]
-pub struct FileDelta { pub id: String, pub before: Option<FileState>, pub after: Option<FileState> }
+pub struct FileDelta { pub id: String, pub before: Option<FileState>, pub after: Option<FileState>, pub restored_from: Option<Trashed> }
 
 /// A scoped journal of successful writes, independent of any window's cached list.
 #[derive(Default)]
@@ -47,10 +47,14 @@ impl Store {
     }
 
     pub(super) fn record_file_change(&self, id: &str, before: Option<FileState>) {
+        self.record_delta(id, before, None);
+    }
+
+    pub(super) fn record_delta(&self, id: &str, before: Option<FileState>, restored_from: Option<Trashed>) {
         if !self.file_changes.iter().any(|w| w.strong_count() > 0) { return; }
         let after = self.file_state(id);
         if before == after { return; }
-        let delta = FileDelta { id: id.to_string(), before, after };
+        let delta = FileDelta { id: id.to_string(), before, after, restored_from };
         for journal in self.file_changes.iter().filter_map(|w| w.upgrade()) { journal.lock().unwrap().push(delta.clone()); }
     }
 
@@ -68,21 +72,14 @@ impl Store {
 }
 
 impl Store {
-    pub fn accept_file_title(&self, id: &str, title: &str) -> Result<()> {
-        if self.index.get(id).and_then(|m| m.name.as_deref()) == Some(title) {
-            let loaded = self.loaded.borrow();
-            if let Some(previous) = loaded.get(id) && std::fs::read_to_string(self.path(id)).is_ok_and(|disk| disk == previous.as_str()) {
-                self.loaded_titles.borrow_mut().insert(id.to_string(), title.to_string());
-            }
-            return Ok(());
+    pub fn accept_file_title(&mut self, id: &str, title: &str) -> Result<()> {
+        // A background writer may have changed only the manifest.
+        let _lock = if self.index.get(id).and_then(|m| m.name.as_deref()) != Some(title) { Some(self.begin_write()?) } else { None };
+        if self.index.get(id).and_then(|m| m.name.as_deref()) == Some(title)
+            && let Some(previous) = self.loaded.borrow().get(id)
+            && std::fs::read_to_string(self.path(id))? == previous.as_str() {
+            self.loaded_titles.borrow_mut().insert(id.to_string(), title.to_string());
         }
-        let mut loaded = self.loaded.borrow_mut();
-        let Some(previous) = loaded.get(id) else { return Ok(()) };
-        let mut expected = docxml::parse(previous)?;
-        expected.title = crate::model::RichText::plain(title);
-        let disk = std::fs::read_to_string(self.path(id))?;
-        // Accept only our title change, never unrelated edits from another instance.
-        if docxml::serialize(&expected) == docxml::serialize(&docxml::parse(&disk)?) { loaded.insert(id.to_string(), disk.into()); }
         Ok(())
     }
 
@@ -112,8 +109,14 @@ impl Store {
                     anyhow::ensure!(!self.index.iter().any(|(id, m)| m.parent.as_deref() == Some(&c.id) && !deleted.contains(id.as_str())),
                         "文档有后来新增的子文档，不能撤销创建");
                     anyhow::ensure!(!trash.contains_key(&c.id), "回收站存在冲突，未覆盖");
-                    let meta = index.remove(&c.id).unwrap();
+                    let mut meta = index.remove(&c.id).unwrap();
                     self.check_body(&meta)?;
+                    if let Some(saved) = &c.restored_from {
+                        meta.parent.clone_from(&saved.meta.parent);
+                        meta.order = saved.meta.order; meta.root_order = saved.meta.root_order;
+                        trash.insert(c.id.clone(), Trashed { meta, deleted: saved.deleted, root: saved.root.clone() });
+                        continue;
+                    }
                     let mut root = None;
                     let mut parent = meta.parent.as_deref();
                     while let Some(p) = parent.filter(|p| deleted.contains(p)) {

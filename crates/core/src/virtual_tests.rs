@@ -619,3 +619,87 @@ fn upgrade_otter_v6_preserves_bytes_and_rechecks_the_confirmed_filename() {
     assert_eq!(std::fs::read(lib.0.join(".otter/otter.json.bak")).unwrap(), original);
     assert_eq!(lib.open().load(&id).unwrap().title.text, "Existing");
 }
+
+#[test]
+fn background_rename_history_updates_only_our_title_baseline() {
+    let lib = Library::new(); let mut s = lib.open();
+    let id = s.create_from(&doc("cat")).unwrap();
+    s.load_for_edit(&id, false).unwrap();
+    let journal = s.track_file_changes();
+    s.rename(&id, "dog").unwrap();
+    let changes = journal.take();
+    for redo in [false, true, false] {
+        let mut writer = s.tree_writer();
+        writer.apply_file_history(&changes, redo).unwrap();
+        let entry = writer.list().remove(0);
+        if redo { s.receive_tree(writer); }
+        s.accept_file_title(&id, &entry.title).unwrap();
+        assert_eq!(s.loaded_titles.borrow()[&id], if redo { "dog" } else { "cat" });
+    }
+    s.save(&id, &doc("catTEST")).unwrap();
+    lib.open().rename(&id, "external").unwrap();
+    assert!(s.save(&id, &doc("stale")).is_err());
+    assert_eq!(lib.open().load(&id).unwrap().title.text, "external");
+}
+
+#[test]
+fn manual_version_uses_manifest_title_without_rewriting_body() {
+    let lib = Library::new(); let mut s = lib.open();
+    let id = s.create_from(&doc("cat")).unwrap();
+    let bytes = std::fs::read(s.path(&id)).unwrap();
+    assert!(s.save_version_now(&id).unwrap());
+    s.rename(&id, "dog").unwrap();
+    assert!(s.save_version_now(&id).unwrap());
+    assert!(!s.save_version_now(&id).unwrap());
+    assert_eq!(std::fs::read(s.path(&id)).unwrap(), bytes);
+    let versions = s.versions(&id);
+    assert_eq!(versions.len(), 2);
+    let name = &versions[0].name;
+    assert_eq!(s.version_document(&id, name).unwrap().title.text, "dog");
+    s.restore_version(&id, name).unwrap();
+    assert_eq!(s.load(&id).unwrap().title.text, "dog");
+    assert_eq!(s.versions(&id).len(), 2);
+
+    let other = s.create_from(&doc("first")).unwrap();
+    s.rename(&other, "second").unwrap();
+    s.save(&other, &doc("third")).unwrap();
+    assert_eq!(s.version_document(&other, &s.versions(&other)[0].name).unwrap().title.text, "second");
+}
+
+#[test]
+fn undo_partial_restore_returns_subtree_to_original_trash_group() {
+    let lib = Library::new(); let mut s = lib.open();
+    let a = s.create_from(&doc("A")).unwrap();
+    let b = s.create_from_in(&doc("B"), Some(&a)).unwrap();
+    let c = s.create_from_in(&doc("C"), Some(&b)).unwrap();
+    s.delete(&a).unwrap();
+    let original = lib.manifest();
+    let journal = s.track_file_changes();
+    assert!(s.restore(&b).unwrap());
+    let changes = journal.take();
+    s.apply_file_history(&changes, false).unwrap();
+    assert_eq!(lib.manifest(), original);
+    s.apply_file_history(&changes, true).unwrap();
+    assert_eq!(s.list().len(), 2);
+    s.apply_file_history(&changes, false).unwrap();
+    assert_eq!(s.list_trash().len(), 1);
+    assert_eq!(s.list_trash_in(Some(&a))[0].id, b);
+    assert_eq!(s.list_trash_in(Some(&b))[0].id, c);
+    s.restore(&a).unwrap();
+    assert_eq!(s.list().len(), 3);
+    assert!(s.list_trash().is_empty());
+}
+
+#[test]
+fn invalid_untracked_note_does_not_block_adoption() {
+    let lib = Library::new(); let mut s = lib.open();
+    let notes = lib.0.join("Notes");
+    for name in ["a.xml", "b.xml", "c.xml"] {
+        std::fs::write(notes.join(name), "<title>ok</title><p>body</p>").unwrap();
+    }
+    let bad = std::fs::read_dir(&notes).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(&bad, [0xff]).unwrap();
+    for _ in 0..2 { assert_eq!(s.list().len(), 2); }
+    assert_eq!(std::fs::read(&bad).unwrap(), [0xff]);
+    assert!(s.warnings.iter().any(|w| w.contains(bad.file_name().unwrap().to_str().unwrap())));
+}

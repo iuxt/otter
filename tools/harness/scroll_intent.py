@@ -88,6 +88,9 @@ def fold(name, selection=False, expand=False, hidden=False):
         # bottom edge. Collapsing must relocate and reveal the hidden caret.
         steps += "click 450 380\nwheel 1100 500 -470\nwait 500\nshot before\n"
         steps += fold_click.replace("339", "809")
+    elif expand:
+        # With the section initially folded the heading sits one row lower.
+        steps += fold_click.replace("339", "374")
     else:
         steps += fold_click
     steps += "shot after\ntype " + marker + "\n" + save + "shot typed\n"
@@ -142,7 +145,8 @@ def grid_resize(name):
 
 def code_wrap(name, theme="craft"):
     source, expected = fixture(name, '<pre lang="rust"><code>let value = 42;</code></pre>', theme)
-    steps = setup() + "move 1000 305\nwait 200\nclick 1000 305\nmove 1150 820\nwait 500\nshot after\ntype " + marker + "\n" + save
+    y = 330 if theme == "feishu" else 377
+    steps = setup() + f"move 1000 {y}\nwait 200\nclick 1000 {y}\nmove 1150 820\nwait 500\nshot after\ntype " + marker + "\n" + save
     folder = run_script(name, source, steps)
     stable(folder)
     expected.find('p').text = marker + "CARET_ANCHOR"

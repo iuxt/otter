@@ -156,7 +156,7 @@ async function github(env, day) {
   const r0 = await repo.json();
   const rows = [['github.stars', '{}', r0.stargazers_count], ['github.forks', '{}', r0.forks_count],
     ['github.watchers', '{}', r0.subscribers_count], ['github.open_issues', '{}', r0.open_issues_count]];
-  const availableSince = new Map();
+  const assetDates = new Map();
   for (let page = 1; page < 10; page++) {
     const res = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/releases?per_page=100&page=${page}`, { headers });
     if (!res.ok) throw new Error(`github ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -168,7 +168,7 @@ async function github(env, day) {
         if (p) {
           const dims = key({ platform: GITHUB_PLATFORMS[p], version: r.tag_name.replace(/^v/, ''), asset: a.name });
           rows.push(['github.downloads_total', dims, a.download_count]);
-          availableSince.set(dims, Math.max(published, Date.parse(a.created_at) || 0));
+          assetDates.set(dims, { published, created: Date.parse(a.created_at) || 0 });
         }
       }
     }
@@ -187,9 +187,12 @@ async function github(env, day) {
     const d = JSON.parse(k);
     // Older assets newly recognized by the collector first establish a baseline.
     if (!consecutive || before.size === 0) continue;
-    if (!before.has(k) && !(availableSince.get(k) >= previousAt)) continue;
+    const { published, created } = assetDates.get(k);
+    if (!before.has(k) && !(Math.max(published, created) >= previousAt)) continue;
+    // A same-name upload has its own counter. An unexplained drop only resets the baseline.
+    const baseline = created > previousAt ? 0 : (before.get(k) ?? 0);
     const k2 = key({ platform: d.platform, version: d.version });
-    delta.set(k2, (delta.get(k2) || 0) + total - (before.get(k) || 0));
+    delta.set(k2, (delta.get(k2) || 0) + Math.max(0, total - baseline));
   }
   for (const [k, n] of delta) rows.push(['github.downloads', k, n]);
   return replace(env, day, 'github', rows);
@@ -201,9 +204,12 @@ async function github(env, day) {
 async function replace(env, day, source, rows) {
   const at = new Date().toISOString();
   const stmts = [env.DB.prepare('DELETE FROM metrics WHERE day = ? AND source = ?').bind(day, source)];
-  const insert = env.DB.prepare('INSERT INTO metrics (day, metric, dims, value, source, collected_at) VALUES (?, ?, ?, ?, ?, ?)');
-  for (const [metric, dims, value] of rows) stmts.push(insert.bind(day, metric, dims, value, source, at));
-  for (let i = 0; i < stmts.length; i += 500) await env.DB.batch(stmts.slice(i, i + 500));
+  // Keep the delete and every chunk in one D1 transaction, even for large days.
+  const insert = env.DB.prepare(`INSERT INTO metrics (day, metric, dims, value, source, collected_at)
+    SELECT ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'), ?, ?
+    FROM json_each(?)`);
+  for (let i = 0; i < rows.length; i += 500) stmts.push(insert.bind(day, source, at, JSON.stringify(rows.slice(i, i + 500))));
+  await env.DB.batch(stmts);
   return rows.length;
 }
 

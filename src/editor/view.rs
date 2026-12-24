@@ -2881,3 +2881,22 @@ fn guard<A: Action, F: Fn(&mut Editor, &A, &mut Window, &mut Context<Editor>) + 
 }
 
 impl Editor { pub(crate) fn refresh_theme(&mut self) { self.items_key = None; self.menu = None; } }
+
+#[cfg(test)]
+mod tests {
+    use super::{Core, Editor, Pos, Selection, docxml};
+
+    #[test]
+    fn peer_fold_collapses_a_hidden_selection_before_typing() {
+        let mut a = Core::new(docxml::parse("<title>T</title><p>before</p><h1>H</h1><p>abc</p><p>def</p><h1>Next</h1>").unwrap());
+        let mut b = a.clone();
+        let heading = a.doc.blocks[1].id;
+        b.sel = Selection { anchor: Pos::new(a.doc.blocks[2].id, 1), head: Pos::new(a.doc.blocks[3].id, 2) };
+        a.toggle_fold(heading);
+        Editor::receive_core(&mut b, &a);
+        b.insert_text("x");
+        assert_eq!(b.doc.plain_text(), "before\nHx\nabc\ndef\nNext");
+        assert_eq!(b.sel, Selection::caret(Pos::new(heading, 2)));
+        assert!(b.doc.blocks[1].folded);
+    }
+}

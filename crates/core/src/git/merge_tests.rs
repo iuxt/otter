@@ -526,3 +526,30 @@ fn drawing_delete_choices_survive_moves_and_preserve_adjacent_edits() {
         }
     }
 }
+
+#[test]
+fn keeping_a_child_in_a_deleted_tree_exposes_the_remaining_trash_subtree() {
+    let p = Pair::new();
+    let mut remote = p.first.store();
+    let child = remote.create_from_in(&doc("Child"), Some(&p.id)).unwrap();
+    let grandchild = remote.create_from_in(&doc("Grandchild"), Some(&child)).unwrap();
+    let leaf = remote.create_from_in(&doc("Leaf"), Some(&grandchild)).unwrap();
+    p.publish();
+    let auth = Auth::default();
+    let mut local = p.second.store();
+    local.git_pull(&auth).unwrap();
+    remote.delete(&p.id).unwrap();
+    local.rename(&child, "Kept").unwrap();
+    let plan = p.plan();
+    let choices: Vec<_> = plan.conflicts().iter().map(|c| if c.kind == MergeKind::Parent {
+        MergeChoice::Parent(None)
+    } else { MergeChoice::Local }).collect();
+    local.git_merge(&plan, &choices, "keep child", &auth).unwrap();
+    let roots = local.list_trash();
+    assert_eq!(roots.len(), 2);
+    assert!(roots.iter().any(|t| t.id == grandchild));
+    assert_eq!(local.list_trash_in(Some(&grandchild))[0].id, leaf);
+    local.restore(&grandchild).unwrap();
+    assert_eq!(local.list().len(), 3);
+    assert_eq!(local.list_trash()[0].id, p.id);
+}

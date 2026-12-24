@@ -471,7 +471,7 @@ impl Workspace {
             // go through `save_before` and ask when the save fails.
             cx.on_app_quit(|this, cx| {
                 crate::quick_note::persist(cx);
-                if !this.store.file_task_busy() && !this.flush(cx) && let Some(ed) = &this.editor
+                if !this.store.file_task_busy() && !this.flush_before_leaving(cx) && let Some(ed) = &this.editor
                     && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc) {
                     crate::logging::write(&format!("Could not preserve unsaved document: {error:#}"));
                 }
@@ -1151,7 +1151,8 @@ impl Workspace {
 
     fn check_reminders(&mut self, from: i64, to: i64, cx: &mut Context<Self>) {
         // The open document's reminders are read live (unsaved edits too).
-        let open = self.editor.as_ref().map(|e| e.read(cx).core.doc.reminders());
+        let open = self.preview.as_ref().map(|p| &p.core.doc)
+            .or_else(|| self.editor.as_ref().map(|e| &e.read(cx).core.doc)).map(|doc| doc.reminders());
         for e in &self.entries {
             let rs = match &open {
                 Some(rs) if self.current.as_deref() == Some(e.id.as_str()) => rs,
@@ -1216,6 +1217,12 @@ impl Workspace {
         self.editor.as_ref().is_some_and(|e| e.read(cx).drawing.is_some())
     }
 
+    fn flush_before_leaving(&mut self, cx: &mut Context<Self>) -> bool {
+        // A sibling can still edit the live document behind this preview.
+        if self.unsaved && self.preview.is_some() { self.exit_preview(cx); }
+        self.flush(cx)
+    }
+
     /// Resolve save failures before replacing the open document.
     pub fn save_before(&mut self, cx: &mut Context<Self>, then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) -> bool {
         if self.store.file_task_busy() { return false; }
@@ -1224,7 +1231,7 @@ impl Workspace {
             self.after_drawing = Some(Box::new(then));
             return false;
         }
-        if self.flush(cx) {
+        if self.flush_before_leaving(cx) {
             return true;
         }
         self.after_save = Some(Box::new(then));
@@ -1962,6 +1969,16 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
                             assert!(find.matches.is_empty());
                         }
                     }
+                }
+                "cells-selected" => assert_eq!(w.editor.as_ref().unwrap().read(cx).core.selected_cells(), [(0, 0), (0, 1)]),
+                "preview-reminders" => {
+                    assert!(w.preview.is_some());
+                    w.check_reminders(1_899_999_999_999, 1_900_000_000_000, cx);
+                }
+                "preview-saved" => {
+                    assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.plain_text(), "过去");
+                    assert_eq!(w.preview.as_ref().unwrap().core.doc.plain_text(), "正文NEW");
+                    assert!(!w.unsaved);
                 }
                 "preview-renamed" => {
                     assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.title.text, "原来");

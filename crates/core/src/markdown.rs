@@ -75,11 +75,12 @@ struct Writer<'a> {
     clipboard: bool,
     opts: &'a Options<'a>,
     files: Vec<(PathBuf, String)>,
+    asset_names: std::collections::HashSet<String>,
     drawings: Vec<DrawingExport>,
 }
 
 impl<'a> Writer<'a> {
-    fn new(opts: &'a Options<'a>) -> Self { Self { opts, files: vec![], drawings: vec![], missing: 0, clipboard: false } }
+    fn new(opts: &'a Options<'a>) -> Self { Self { opts, files: vec![], asset_names: Default::default(), drawings: vec![], missing: 0, clipboard: false } }
 
     /// Blocks separated by blank lines; consecutive list items stay tight.
     fn blocks(&mut self, bs: &[Block]) -> String {
@@ -251,11 +252,11 @@ impl<'a> Writer<'a> {
         rel
     }
 
-    fn asset_name(&self, dir: &str, stem: &str, ext: &str) -> String {
+    fn asset_name(&mut self, dir: &str, stem: &str, ext: &str) -> String {
         for n in 1.. {
             let rel = if n == 1 { format!("{dir}/{stem}{ext}") } else { format!("{dir}/{stem}-{n}{ext}") };
-            if !self.files.iter().any(|(_, r)| *r == rel)
-                && !self.drawings.iter().any(|d| d.png == rel || d.source.as_ref() == Some(&rel)) { return rel }
+            // Export bundles must also work on case-insensitive volumes.
+            if self.asset_names.insert(rel.to_lowercase()) { return rel }
         }
         unreachable!()
     }
@@ -498,7 +499,7 @@ pub fn parse_file(text: &str, title: &str, base: Option<&Path>) -> Document {
 fn table(t: &Table, writer: &mut Writer<'_>) -> String {
     let cols = t.rows.iter().map(|r| r.len()).max().unwrap_or(0).max(1);
     let mut cell = |c: &TableCell| {
-        let parts: Vec<String> = c.blocks.iter().map(|b| inline(&b.text, writer)).filter(|s| !s.is_empty()).collect();
+        let parts: Vec<String> = writer.pieces(&c.blocks).into_iter().map(|p| p.text.replace('\n', "<br>")).collect();
         parts.join("<br>").replace('|', "\\|")
     };
     let mut row = |r: &Vec<TableCell>| {
@@ -674,6 +675,32 @@ fn inline(t: &RichText, writer: &mut Writer<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_export_keeps_nested_blocks_and_distinct_assets() {
+        let root = std::env::temp_dir().join(format!("otter-export-{}", uuid::Uuid::new_v4()));
+        let doc = crate::docxml::parse(r#"<title>T</title><table><tbody><tr><td>
+            <p>a<p>in|ner</p></p><blockquote><p>quote</p></blockquote><img path="Images/x/p.png"/>
+            <figure><source path="Files/x/a/Draft.txt" name="Draft.txt"/></figure>
+            <figure><source path="Files/x/b/draft.txt" name="draft.txt"/></figure>
+            <drawing path="Drawings/x/d.excalidraw"/></td></tr></tbody></table>"#).unwrap();
+        for rel in doc.asset_sources() {
+            let path = root.join(&rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, rel.as_bytes()).unwrap();
+        }
+        let out = export(&doc, &Options { assets: Some("T.assets"), library_root: Some(&root), ..Default::default() });
+        assert!(out.text.contains("in\\|ner") && out.text.contains("quote") && out.text.contains("<br>"), "{}", out.text);
+        assert_eq!((out.files.len(), out.drawings.len(), out.missing), (3, 1, 0));
+        std::fs::create_dir(root.join("T.assets")).unwrap();
+        for (src, rel) in &out.files {
+            assert!(out.text.contains(rel));
+            std::fs::copy(src, root.join(rel)).unwrap();
+        }
+        assert!(out.text.contains("T.assets/draft-2.txt"));
+        for (src, rel) in &out.files { assert_eq!(std::fs::read(src).unwrap(), std::fs::read(root.join(rel)).unwrap()); }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn inline_attachments_export_links_and_copies_including_tables() {

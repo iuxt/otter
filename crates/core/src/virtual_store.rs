@@ -136,8 +136,14 @@ impl Store {
             let stem = Path::new(&name).file_stem().unwrap().to_string_lossy().into_owned();
             let id = uuid::Uuid::parse_str(&stem).map(|u| u.to_string()).unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
             anyhow::ensure!(!self.index.contains_key(&id) && !self.trash.contains_key(&id), "正文 UUID 冲突，未覆盖：{id}");
-            let text = std::fs::read_to_string(entry.path())?;
-            let doc = docxml::parse(&text)?;
+            let doc = match std::fs::read_to_string(entry.path()).map_err(anyhow::Error::from).and_then(|text| docxml::parse(&text)) {
+                Ok(doc) => doc,
+                Err(error) => {
+                    let warning = format!("无法收录正文 {name}：{error}");
+                    if !self.warnings.contains(&warning) { self.warnings.push(warning); }
+                    continue;
+                }
+            };
             let title = doc.title.text.clone();
             let rel = format!("{NOTES}/{id}.xml");
             if let std::borrow::Cow::Owned(doc) = assets::normalize_assets(&self.root, &id, &doc, false)? {

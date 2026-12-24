@@ -91,7 +91,11 @@ test('unsigned macOS packages count without attributing older downloads to today
         run: async () => {},
       }; } };
     },
-    async batch(stmts) { rows.push(...stmts.filter(s => s.sql.startsWith('INSERT INTO metrics')).map(s => s.args)); },
+    async batch(stmts) {
+      for (const { args: [day, source, at, chunk] } of stmts.slice(1)) {
+        for (const row of JSON.parse(chunk)) rows.push([day, ...row, source, at]);
+      }
+    },
   };
   const originalFetch = globalThis.fetch;
   let downloads = [70, 100, 20];
@@ -116,4 +120,87 @@ test('unsigned macOS packages count without attributing older downloads to today
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+async function metricsDb(t) {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  db.exec(await readFile(new URL('../migrations/0001_metrics.sql', import.meta.url), 'utf8'));
+  const DB = {
+    prepare(sql) {
+      const statement = db.prepare(sql);
+      return { bind: (...args) => ({
+        all: () => ({ results: statement.all(...args) }),
+        first: column => statement.get(...args)[column],
+        run: () => statement.run(...args),
+      }) };
+    },
+    async batch(stmts) {
+      db.exec('BEGIN');
+      try {
+        for (const s of stmts) s.run();
+        db.exec('COMMIT');
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+  return { db, DB };
+}
+
+test('reuploaded GitHub assets start fresh counters and an unexplained drop cannot cancel other downloads', async t => {
+  const { db, DB } = await metricsDb(t);
+  const assets = ['macos-arm64.zip', 'macos-arm64-unsigned.zip', 'windows-x64-setup.exe', 'x86_64.AppImage']
+    .map(name => ({ name: 'otter-2-' + name, download_count: 100 }));
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: true,
+    json: async () => url.includes('/releases?') ? [{ tag_name: 'v2', assets }]
+      : { stargazers_count: 1, forks_count: 1, subscribers_count: 1, open_issues_count: 1 },
+  }));
+  const run = day => collect({ DB, MAX_DAYS: '0' }, new Date(day));
+  const delta = day => Object.fromEntries(db.prepare("SELECT dims, value FROM metrics WHERE day = ? AND metric = 'github.downloads'")
+    .all(day).map(r => [JSON.parse(r.dims).platform, r.value]));
+  await run('2026-11-02');
+  db.exec("UPDATE metrics SET collected_at = '2026-11-02T00:30:00Z'");
+  for (const i of [0, 2]) assets[i].created_at = '2026-11-02T11:00:00Z';
+  // Replacements can already exceed the original total. Two arm64 files share a platform.
+  [2, 105, 110, 3].forEach((value, i) => { assets[i].download_count = value; });
+  await run('2026-11-03');
+  assert.deepEqual(delta('2026-11-02'), { 'macos-arm64': 7, 'windows-x64': 110, 'linux-x86_64': 0 });
+  db.exec("UPDATE metrics SET collected_at = '2026-11-03T00:30:00Z' WHERE day = '2026-11-02'");
+  for (const asset of assets) asset.download_count++;
+  await run('2026-11-04');
+  assert.deepEqual(delta('2026-11-03'), { 'macos-arm64': 2, 'windows-x64': 1, 'linux-x86_64': 1 });
+});
+
+test('failed late chunk preserves the complete GitHub snapshot, retry and next-day baseline', async t => {
+  const { db, DB } = await metricsDb(t);
+  let total = 10;
+  const assets = Array.from({ length: 500 }, (_, i) => ({ name: 'otter-' + i + '-macos-arm64.zip' }));
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: true,
+    json: async () => url.includes('/releases?')
+      ? [{ tag_name: 'v2', assets: assets.map(a => ({ ...a, download_count: total })) }]
+      : { stargazers_count: 1, forks_count: 1, subscribers_count: 1, open_issues_count: 1 },
+  }));
+  const run = day => collect({ DB, MAX_DAYS: '0' }, new Date(day));
+  const snapshot = () => db.prepare("SELECT * FROM metrics WHERE day = '2026-11-01' ORDER BY metric, dims").all();
+  await run('2026-11-02');
+  const before = snapshot();
+  assert.equal(before.length, 504);
+  db.exec(`CREATE TRIGGER late_failure BEFORE INSERT ON metrics
+    WHEN NEW.dims LIKE '%otter-499-%' BEGIN SELECT RAISE(ABORT, 'late failure'); END`);
+  total = 20;
+  await run('2026-11-02');
+  assert.match(db.prepare('SELECT error FROM runs ORDER BY id DESC LIMIT 1').get().error, /late failure/);
+  assert.deepEqual(snapshot(), before);
+  db.exec('DROP TRIGGER late_failure');
+  total = 12;
+  await run('2026-11-02');
+  assert.equal(snapshot().filter(r => r.metric === 'github.downloads_total' && r.value === 12).length, 500);
+  total = 15;
+  await run('2026-11-03');
+  assert.equal(db.prepare("SELECT value FROM metrics WHERE day = '2026-11-02' AND metric = 'github.downloads'").get().value, 1500);
 });

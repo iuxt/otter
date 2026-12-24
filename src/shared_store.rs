@@ -62,7 +62,7 @@ impl SharedStore {
     pub fn rename(&mut self, id: &str, title: &str) -> Result<Meta> { self.0.borrow_mut().rename(id, title) }
     pub fn touch(&mut self, id: &str) -> Option<Meta> { self.0.borrow_mut().touch(id) }
     pub fn create_from_in(&mut self, doc: &Document, parent: Option<&str>) -> Result<String> { self.0.borrow_mut().create_from_in(doc, parent) }
-    pub fn accept_file_title(&self, id: &str, title: &str) -> Result<()> { self.0.borrow().accept_file_title(id, title) }
+    pub fn accept_file_title(&self, id: &str, title: &str) -> Result<()> { self.0.borrow_mut().accept_file_title(id, title) }
     pub fn initialize_manual_order(&mut self) -> Result<()> { self.0.borrow_mut().initialize_manual_order() }
     pub fn track_file_changes(&mut self) -> FileChanges { self.0.borrow_mut().track_file_changes() }
     pub fn tree_writer(&self) -> Store { self.0.borrow().tree_writer() }

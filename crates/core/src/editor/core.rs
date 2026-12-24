@@ -710,9 +710,23 @@ impl Core {
         true
     }
 
-    /// Clamp the selection to existing blocks / valid char boundaries.
+    /// Clamp the selection to visible units and valid char boundaries.
     pub fn fix_selection(&mut self) {
         let us = self.units();
+        let anchor = us.iter().find(|u| u.id == self.sel.anchor.block);
+        let head = us.iter().find(|u| u.id == self.sel.head.block);
+        if anchor.is_none() || head.is_none() {
+            // A peer can fold or remove either end. Never stretch the remaining
+            // selection from a fallback position across unrelated paragraphs.
+            let fold = self.hiding_fold(self.sel.head.block).or_else(|| self.hiding_fold(self.sel.anchor.block));
+            let pos = if let Some(id) = fold { Pos::new(id, self.len_of(id)) }
+                else if head.is_some() { self.sel.head }
+                else if anchor.is_some() { self.sel.anchor }
+                else { Pos::new(us.get(1).map(|u| u.id).unwrap_or(TITLE), 0) };
+            self.sel = Selection::caret(pos);
+        } else if anchor.map(|u| u.scope) != head.map(|u| u.scope) {
+            self.sel = Selection::caret(self.sel.head);
+        }
         let fix = |core: &Core, p: Pos| -> Pos {
             match core.text_of(p.block) {
                 Some(t) => {
@@ -722,8 +736,7 @@ impl Core {
                     }
                     Pos::new(p.block, o)
                 }
-                None if us.iter().any(|u| u.id == p.block) => Pos::new(p.block, 0),
-                None => Pos::new(us.get(1).map(|u| u.id).unwrap_or(TITLE), 0),
+                None => Pos::new(p.block, 0),
             }
         };
         self.sel = Selection { anchor: fix(self, self.sel.anchor), head: fix(self, self.sel.head) };
@@ -838,8 +851,10 @@ impl Core {
             return s;
         }
         let us = self.units();
-        let si = self.unit_index(&us, s.block).unwrap_or(0);
-        let ei = self.unit_index(&us, e.block).unwrap_or(0);
+        let (Some(si), Some(ei)) = (self.unit_index(&us, s.block), self.unit_index(&us, e.block)) else {
+            self.fix_selection();
+            return self.sel.head;
+        };
         let start_unit = us[si];
         let end_unit = us[ei];
         // Tail of the end block survives and joins the start block.
@@ -1722,9 +1737,10 @@ impl Core {
         for id in ids {
             let Some(p) = self.path(id) else { continue };
             let adjacent = last.as_ref().is_some_and(|l| {
+                let prev = *l.last().unwrap();
                 l.len() == p.len()
                     && l[..l.len() - 1] == p[..p.len() - 1]
-                    && seg_index(*l.last().unwrap()) + 1 == seg_index(*p.last().unwrap())
+                    && with_index(prev, seg_index(prev) + 1) == *p.last().unwrap()
             });
             if adjacent {
                 groups.last_mut().unwrap().push(id);
@@ -1990,12 +2006,14 @@ impl Core {
     /// whole document): a folded ancestor, or a folded heading above it or
     /// above an ancestor with no heading at its level or higher in between.
     pub fn is_hidden(&self, id: BlockId) -> bool {
-        let Some(p) = self.path(id) else { return false };
+        self.hiding_fold(id).is_some()
+    }
+
+    fn hiding_fold(&self, id: BlockId) -> Option<BlockId> {
+        let p = self.path(id)?;
         for n in 1..=p.len() {
-            let Some((list, i)) = siblings_at(&self.doc.blocks, &p[..n]) else { return false };
-            if n < p.len() && list[i].folded {
-                return true;
-            }
+            let (list, i) = siblings_at(&self.doc.blocks, &p[..n])?;
+            let mut fold = (n < p.len() && list[i].folded).then_some(list[i].id);
             let mut stop = match list[i].kind {
                 BlockKind::Heading { level, .. } => level,
                 _ => u8::MAX,
@@ -2004,14 +2022,13 @@ impl Core {
                 if let BlockKind::Heading { level, .. } = b.kind
                     && level < stop
                 {
-                    if b.folded {
-                        return true;
-                    }
+                    if b.folded { fold = Some(b.id); }
                     stop = level;
                 }
             }
+            if fold.is_some() { return fold }
         }
-        false
+        None
     }
 
     /// Unfolds whatever hides either end of the (block) selection, so no
@@ -2943,8 +2960,8 @@ impl Core {
         if in_callout || !matches!(head, "---" | "***") {
             return false;
         }
-        let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
         self.checkpoint(EditKind::Other);
+        let tail = self.text_mut(p.block).unwrap().split_off(p.offset);
         self.break_coalescing();
         let id = p.block;
         let path = self.path(id).unwrap();
@@ -2966,7 +2983,7 @@ impl Core {
         }
         let Some(t) = self.text_of(p.block) else { return false };
         let Some(before) = t.text[..p.offset].strip_suffix(' ') else { return false };
-        let start = before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        let start = before.rmatch_indices(char::is_whitespace).next().map_or(0, |(i, space)| i + space.len());
         let word = before[start..].trim_end_matches(|c: char| ".,;:!?)]}'\"。，；：！？）】、".contains(c));
         let lower = word.to_ascii_lowercase();
         let rest = ["https://", "http://", "www."].iter().find_map(|s| lower.strip_prefix(s));
@@ -3118,6 +3135,12 @@ impl Core {
             // starts the body.
             let first = blocks.remove(0);
             let text = first.text.plain_text().replace('\n', " ");
+            // A cut across the title joined the body's unselected suffix onto it.
+            let tail = if blocks.is_empty() { RichText::default() } else { self.doc.title.split_off(p.offset) };
+            // Reuse the placeholder paragraph left when the whole body was cut.
+            if !blocks.is_empty() && matches!(self.doc.blocks.as_slice(), [b] if is_plain(b) && b.text.is_empty() && b.bg.is_none() && b.align == Align::Left) {
+                self.doc.blocks.clear();
+            }
             self.text_mut(TITLE).unwrap().insert_plain(p.offset, &text, Marks::default());
             self.sel = Selection::caret(Pos::new(TITLE, p.offset + text.len()));
             let mut prev = TITLE;
@@ -3129,6 +3152,10 @@ impl Core {
             if prev != TITLE {
                 self.normalize();
                 self.caret_to_end_of(prev);
+                if !tail.is_empty() {
+                    if !self.is_code(prev) && let Some(t) = self.text_mut(prev) { t.append(&tail); }
+                    else { self.insert_after(prev, Block::new(BlockKind::Text, tail)); }
+                }
             }
             return;
         }
@@ -3306,6 +3333,10 @@ impl Core {
             return out;
         }
         let (si, ei) = (pos.get(&s.block).copied().unwrap_or(0), pos.get(&e.block).copied().unwrap_or(0));
+        // The title has no block in the tree. Keep its selected line even when empty.
+        if s.block == TITLE {
+            out.push(Block::new(BlockKind::Text, self.doc.title.slice(s.offset..self.doc.title.len())));
+        }
         // Selected part of a block's own text (cf. `range_in`).
         let range = |id: BlockId, len: usize| {
             let i = *pos.get(&id)?;
@@ -3915,6 +3946,19 @@ mod tests {
     }
 
     #[test]
+    fn typing_space_after_unicode_whitespace() {
+        for space in ['\u{3000}', '\u{a0}', ' '] {
+            let mut c = doc(&format!("<title>T</title><p>甲{space}乙</p>"));
+            c.caret_to_end_of(id(&c, 1));
+            c.insert_text(" ");
+            assert!(!c.autolink());
+            c.insert_text(&format!("丙{space}www.a.com "));
+            assert!(c.autolink());
+            assert!(xml(&c).contains(&format!("甲{space}乙 丙{space}<a href=\"https://www.a.com\">www.a.com</a> ")));
+        }
+    }
+
+    #[test]
     fn typed_url_becomes_link() {
         let mut c = doc("<title>T</title><p></p>");
         let b = id(&c, 1);
@@ -4117,6 +4161,45 @@ mod tests {
     }
 
     #[test]
+    fn undo_divider_keeps_paragraph_suffix() {
+        let mut c = doc("<title>T</title><p><b>原文</b>不能丢<p>child</p></p>");
+        c.insert_text("---");
+        let before = (xml(&c), c.sel);
+        assert!(c.markdown_divider());
+        let after = (xml(&c), c.sel);
+        assert!(after.0.contains("<b>原文</b>不能丢") && after.0.contains("child"));
+        assert!(c.undo());
+        assert_eq!((xml(&c), c.sel), before);
+        assert!(c.redo());
+        assert_eq!((xml(&c), c.sel), after);
+    }
+
+    #[test]
+    fn internal_cut_across_title_preserves_both_lines() {
+        for (start, extra) in [(0, ""), ("标".len(), "<p>next</p>"), ("标题1".len(), "")] {
+            let mut c = doc(&format!("<title>标题1</title><p><b>段落</b>1</p>{extra}"));
+            let before = xml(&c);
+            let (a, b) = (Pos::new(TITLE, start), Pos::new(id(&c, 1), "段落".len()));
+            c.sel = if start == 0 { Selection { anchor: a, head: b } } else { Selection { anchor: b, head: a } };
+            let clip = Document { blocks: c.selected_blocks_content(), ..Default::default() };
+            c.delete_selection();
+            c.paste_blocks(crate::docxml::parse(&crate::docxml::serialize(&clip)).unwrap().blocks);
+            assert_eq!(xml(&c), before);
+        }
+    }
+
+    #[test]
+    fn matrix_paste_rejects_covered_destinations_before_editing() {
+        let mut c = doc(r#"<title>T</title><table><tbody><tr><td colspan="2"><p>original</p></td></tr></tbody></table>"#);
+        let before = xml(&c);
+        c.caret_in_cell(c.doc.blocks[0].id, 0, 0);
+        c.paste_blocks(doc("<table><tbody><tr><td><p>A</p></td><td><p>B</p></td></tr></tbody></table>").doc.blocks);
+        assert!(c.notice.is_some());
+        assert_eq!(xml(&c), before);
+        assert!(!c.undo());
+    }
+
+    #[test]
     fn paste_table_into_table() {
         let mut c = doc("<title>T</title><table><tbody><tr><td><p>1</p></td><td><p>2</p></td></tr></tbody></table>");
         let cell = id(&c, 2);
@@ -4211,6 +4294,24 @@ mod tests {
             typed(&mut c, input);
             assert!(xml(&c).contains(want), "{input:?} -> {}", xml(&c));
         }
+    }
+
+    #[test]
+    fn quoting_cells_keeps_adjacent_runs_in_their_own_cell() {
+        use crate::editor::table_ops::{CellSel, CellSelKind};
+        let mut c = doc("<title>T</title><table><tbody><tr><td><p>A</p></td><td><blockquote><p>B</p></blockquote><p>C</p><p>D</p></td></tr></tbody></table>");
+        let original = xml(&c);
+        let table = c.doc.blocks[0].id;
+        c.select_cells(CellSel { table, anchor: (0, 0), head: (0, 1), kind: CellSelKind::Range });
+        c.turn_selection(BlockKind::Quote, true);
+        let row = &c.table(table).unwrap().rows[0];
+        assert_eq!((row[0].blocks.len(), row[1].blocks.len()), (1, 2));
+        assert!(row.iter().flat_map(|cell| &cell.blocks).all(|b| matches!(b.kind, BlockKind::Quote)));
+        assert_eq!(row[0].blocks[0].children[0].text.text, "A");
+        assert_eq!(row[1].blocks[0].children[0].text.text, "B");
+        assert_eq!(row[1].blocks[1].children.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["C", "D"]);
+        assert!(c.undo());
+        assert_eq!(xml(&c), original);
     }
 
     #[test]

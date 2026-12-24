@@ -940,6 +940,14 @@ impl Store {
         r
     }
 
+    // A sidebar rename updates the manifest without rewriting the body.
+    fn snapshot_text<'a>(&self, id: &str, text: &'a str) -> Result<std::borrow::Cow<'a, str>> {
+        let mut doc = docxml::parse(text)?;
+        if self.index.get(id).and_then(|m| m.name.as_deref()) == Some(&doc.title.text) { return Ok(text.into()); }
+        self.manifest_title(id, &mut doc);
+        Ok(docxml::serialize(&doc).into())
+    }
+
     fn write_doc(&mut self, id: &str, doc: &Document, mode: DocWrite<'_>) -> Result<(Meta, Option<Document>)> {
         crate::model::Table::check_blocks(&doc.blocks)?;
         if let Some(meta) = self.index.get(id)
@@ -963,17 +971,18 @@ impl Store {
                 let live = self.with_owned_assets(id, live)?;
                 Some(self.serialize_doc(id, live.as_ref()))
             } else { None };
-            let previous = live.as_deref().filter(|s| *s != xml).or_else(|| disk.as_deref().filter(|_| !same));
+            let saved = disk.as_deref().map(|text| self.snapshot_text(id, text)).transpose()?;
+            let previous = live.as_deref().filter(|s| *s != xml).or_else(|| saved.as_deref().filter(|s| *s != xml));
             if let Some(previous) = previous {
                 anyhow::ensure!(previous.len() as u64 <= crate::versions::LIBRARY_BUDGET, "正文超过版本历史大小限制，无法备份当前版本");
-                crate::versions::write_snapshot(&self.history_base(), id, previous, crate::time::now_ms(), true)?
+                crate::versions::write_snapshot(&self.history_base(), id, || Ok(previous.into()), crate::time::now_ms(), true)?
             } else { None }
         } else { None };
         if !same {
             self.write_file(&self.path(id), xml.as_bytes())?;
             if matches!(mode, DocWrite::Save) && let Some(previous) = disk.as_deref() {
                 let limit = self.settings().history_limit();
-                if let Err(e) = crate::versions::snapshot(&self.history_base(), id, previous, crate::time::now_ms(), limit, false) {
+                if let Err(e) = crate::versions::snapshot_with(&self.history_base(), id, || self.snapshot_text(id, previous), crate::time::now_ms(), limit, false) {
                     self.warnings.push(format!("保存版本历史失败：{e}"));
                 }
             }
@@ -1115,16 +1124,18 @@ impl Store {
         let moved = self.trash[id].meta.parent.as_ref().is_some_and(|p| !self.index_has(p));
         let mut index = self.index.clone();
         let mut trash = self.trash.clone();
+        let mut originals = Vec::with_capacity(group.len());
         for key in &group {
             let mut saved = trash.remove(key).unwrap();
+            originals.push(saved.clone());
             if key == id && moved { saved.meta.parent = None; }
             self.check_body(&saved.meta)?;
             index.insert(key.clone(), saved.meta);
         }
         self.commit_virtual_metadata(index, trash)?;
-        for key in group {
+        for (key, saved) in group.into_iter().zip(originals) {
             crate::versions::restore_from_trash(&self.history_base(), &key);
-            self.record_file_change(&key, None);
+            self.record_delta(&key, None, Some(saved));
         }
         Ok(moved)
     }
@@ -1290,8 +1301,8 @@ impl Store {
         let _lock = self.begin_write()?;
         anyhow::ensure!(!self.trash.contains_key(id), "回收站文档恢复后才能编辑");
         anyhow::ensure!(self.index.contains_key(id), "文档不存在");
-        let text = std::fs::read_to_string(self.path(id))?;
-        crate::versions::snapshot(&self.history_base(), id, &text, crate::time::now_ms(), self.settings().history_limit(), true)
+        let text = self.read_doc_text(id)?;
+        crate::versions::snapshot_with(&self.history_base(), id, || self.snapshot_text(id, &text), crate::time::now_ms(), self.settings().history_limit(), true)
     }
 
     pub fn settings(&self) -> Settings {

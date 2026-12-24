@@ -18,6 +18,8 @@ Every number is a row of `metrics`: `(day, metric, dims, value, source)`, `day` 
 | `site.visitors` | distinct IPs that loaded quiet.md's home page, crawlers left out | country |
 | `site.pageviews` | home page loads, crawlers left out | none |
 
+If a same-name GitHub asset was created after the previous snapshot, its entire counter counts toward the new day. If a counter drops without evidence of a new upload, that asset contributes zero for the day and the lower count becomes the next baseline.
+
 `channel` is `cdn` for download.quiet.md links from the site, README and release notes opened in a browser. The free plan's analytics have no query string or referer, so those links are not told apart.
 
 `downloads_daily` sums `cdn.downloads` and `github.downloads` per day, platform and channel (`cdn`, `github`). `runs` logs every collection with its row count or error.

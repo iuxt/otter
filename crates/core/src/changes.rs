@@ -45,6 +45,9 @@ fn rows(blocks: &[Block], out: &mut Vec<Row>) {
             out.push(Row { id: b.id, kind: kind_tag(&b.kind), text });
         }
         rows(&b.children, out);
+        if let BlockKind::Table(table) = &b.kind {
+            for (_, _, cell) in table.cells() { rows(&cell.blocks, out); }
+        }
     }
 }
 
@@ -152,6 +155,21 @@ mod tests {
         let a = doc(&[("one", "p")]);
         let b = doc(&[("one", "h")]);
         assert_eq!(block_changes(&a, &b), vec![(b.blocks[0].id, Change::Added)]);
+    }
+
+    #[test]
+    fn table_changes_mark_only_the_new_cell_blocks_in_reading_order() {
+        let note = |text: &str, extra: &str| crate::docxml::parse(&format!(r#"<title>T</title><p>start</p>
+            <table><tbody><tr><td colspan="2"><p>{text}</p></td></tr>
+            <tr><td><p>same</p></td><td><blockquote><p>nested</p>{extra}</blockquote></td></tr></tbody></table>
+            <p>end</p>"#)).unwrap();
+        let old = note("before", "");
+        let new = note("after", "<p>added</p>");
+        let BlockKind::Table(table) = &new.blocks[1].kind else { panic!() };
+        let changed = table.rows[0][0].blocks[0].id;
+        let added = table.rows[1][1].blocks[0].children[1].id;
+        assert_eq!(block_changes(&old, &new), [(changed, Change::Changed), (added, Change::Added)]);
+        assert!(block_changes(&new, &note("after", "<p>added</p>")).is_empty());
     }
 
     #[test]

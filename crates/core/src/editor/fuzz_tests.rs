@@ -32,7 +32,7 @@ b</code></pre></td></tr></tbody></table>
 <p></p>
 "#;
 
-const TEXTS: &[&str] = &["a", "中文", "😀", " ", "ab cd", "é", "👍🏽", "x"];
+const TEXTS: &[&str] = &["a", "中文", "😀", " ", "ab cd", "é", "👍🏽", "x", "甲\u{3000}乙", "\u{a0}www.a.com"];
 const PASTES: &[&str] = &["一\n二", "a\n\nb\nc", "\n", "😀\n中", "line"];
 
 struct Rng(u64);
@@ -122,6 +122,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
+            if s == " " { c.autolink(); }
             format!("insert_text({s:?})")
         }
         3 => {
@@ -304,7 +305,7 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
     let kind = *rng.pick(&[CellSelKind::Range, CellSelKind::Rows, CellSelKind::Cols]);
     let s = CellSel { table, anchor: slot(rng), head: slot(rng), kind };
     c.select_cells(s);
-    let what = match rng.below(7) {
+    let what = match rng.below(8) {
         0 => {
             c.table_merge();
             "merge"
@@ -329,6 +330,10 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
         5 => {
             c.table_align_columns(*rng.pick(&[Align::Left, Align::Center, Align::Right]));
             "align_columns"
+        }
+        6 => {
+            c.turn_selection(BlockKind::Quote, true);
+            "quote"
         }
         _ => {
             c.table_clear_cells();

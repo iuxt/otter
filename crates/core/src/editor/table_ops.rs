@@ -193,6 +193,10 @@ impl Core {
             self.notice = Some(Table::SIZE_ERROR);
             return true;
         }
+        if src.cells().any(|(r, c, _)| target.rows.get(r0 + r).and_then(|row| row.get(c0 + c)).is_some_and(TableCell::is_covered)) {
+            self.notice = Some("当前位置不支持粘贴表格");
+            return true;
+        }
         let src = src.clone();
         self.edit_table(table, |t| {
             while t.rows.len() < r0 + h {
@@ -203,9 +207,6 @@ impl Core {
             }
             for (r, c, cell) in src.cells() {
                 let slot = &mut t.rows[r0 + r][c0 + c];
-                if slot.is_covered() {
-                    continue;
-                }
                 slot.blocks = cell.blocks.iter().map(|b| b.fresh_ids()).collect();
                 if slot.blocks.is_empty() {
                     slot.blocks.push(Block::text(""));

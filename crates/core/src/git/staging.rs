@@ -17,9 +17,7 @@ impl LibraryRepo {
         let mut index = self.repo.index()?; index.read(true)?;
         ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
         if let Ok(entry) = working.get_path(Path::new(path)) {
-            let blob = self.repo.find_blob(entry.id())?;
-            index.add(&IndexEntry { ctime: IndexTime::new(0, 0), mtime: IndexTime::new(0, 0), dev: 0, ino: 0,
-                mode: 0o100644, uid: 0, gid: 0, file_size: blob.size() as u32, id: entry.id(), flags: 0, flags_extended: 0, path: path.as_bytes().to_vec() })?;
+            self.index_blob(&mut index, path, &entry)?;
         } else {
             ensure!(index.get_path(Path::new(path), 0).is_some() || head.as_ref().is_some_and(|t| t.get_path(Path::new(path)).is_ok()), "这个文件不在 Git 管理的文档库中");
             index.remove_path(Path::new(path))?;
@@ -28,11 +26,29 @@ impl LibraryRepo {
         Ok(())
     }
 
+    fn index_blob(&self, index: &mut git2::Index, path: &str, entry: &git2::TreeEntry<'_>) -> Result<()> {
+        let blob = self.repo.find_blob(entry.id())?;
+        index.add(&IndexEntry { ctime: IndexTime::new(0, 0), mtime: IndexTime::new(0, 0), dev: 0, ino: 0,
+            mode: entry.filemode() as u32, uid: 0, gid: 0, file_size: blob.size() as u32, id: entry.id(), flags: 0, flags_extended: 0, path: path.as_bytes().to_vec() })?;
+        Ok(())
+    }
+
     pub fn unstage(&self, path: &str) -> Result<()> {
         safe_path(&self.root, path)?;
-        self.repo.index()?.read(true)?;
-        let head = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
-        self.repo.reset_default(head.as_ref().map(|c| c.as_object()), [Path::new(path)])?;
+        let mut index = self.repo.index()?; index.read(true)?;
+        ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
+        // reset_default interprets filenames such as invoice[1].pdf as pathspecs.
+        let head = match self.repo.head() {
+            Ok(head) => Some(head.peel_to_tree()?),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
+            Err(e) => return Err(e.into()),
+        };
+        match head.as_ref().map(|tree| tree.get_path(Path::new(path))).transpose() {
+            Ok(Some(entry)) => self.index_blob(&mut index, path, &entry)?,
+            Err(e) if e.code() != git2::ErrorCode::NotFound => return Err(e.into()),
+            _ => index.remove_path(Path::new(path))?,
+        }
+        index.write()?;
         Ok(())
     }
 
@@ -134,13 +150,29 @@ impl LibraryRepo {
                 Ok(())
             })?;
         }
-        let parents: Vec<_> = parent.iter().collect();
-        let commit = if changed { Some(self.repo.commit(Some("HEAD"), &author, &author, message.trim(), &tree, &parents)?.to_string()) } else { None };
         let update_index = staged || changed || changes.iter().filter(|c| c.staged).all(|c| c.auto_restore);
-        if update_index && tree.id() != indexed.id() {
+        let write_index = update_index && tree.id() != indexed.id();
+        // Publish HEAD last. An old index against a new HEAD looks like a staged revert on retry.
+        if write_index {
             let mut index = self.repo.index()?; index.read_tree(&tree)?; index.write()?;
         }
-        Ok(commit)
+        if !changed { return Ok(None) }
+        let parents: Vec<_> = parent.iter().collect();
+        match self.repo.commit(Some("HEAD"), &author, &author, message.trim(), &tree, &parents) {
+            Ok(id) => Ok(Some(id.to_string())),
+            Err(error) => {
+                if write_index {
+                    let mut index = self.repo.index()?;
+                    index.read(true)?;
+                    // Don't roll back an index another Git client has since changed.
+                    if !index.has_conflicts() && index.write_tree()? == tree.id() {
+                        index.read_tree(&indexed)?;
+                        index.write().with_context(|| format!("提交失败，无法恢复暂存区：{error}"))?;
+                    }
+                }
+                Err(error.into())
+            }
+        }
     }
 
     /// Like checkout -- <path>: restore the index snapshot, leaving staged changes intact.

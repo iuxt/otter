@@ -1,7 +1,7 @@
 //! 查找和替换 (⌘F / ⌘⇧H): the floating box at the top right of the page,
 //! match search over every visible text line and the replace commands.
 
-use super::core::{Pos, Selection};
+use super::core::Pos;
 use super::view::Editor;
 use crate::input::TextField;
 use crate::model::*;
@@ -80,7 +80,8 @@ impl Editor {
         // Leave the current hit selected.
         if let Some((id, r)) = f.current.and_then(|i| f.matches.get(i).cloned()) {
             self.core.block_sel = None;
-            self.core.sel = Selection { anchor: Pos::new(id, r.start), head: Pos::new(id, r.end) };
+            self.set_caret(Pos::new(id, r.start), false);
+            self.core.sel.head = Pos::new(id, r.end);
             self.toolbar_hidden = true;
         }
         window.focus(&self.focus);
