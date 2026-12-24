@@ -7,7 +7,7 @@ pub(super) use merge::MergeReview;
 pub(super) use history::GitHistory;
 
 use crate::{app::{View, Workspace}, git::{Action, GitPanel, GitView}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};
-use fdl_core::{diff::{DiffChange, Kind}, git::{Change, ChangePreview, LibraryRepo, CommitRange, SourceDiff, Status}, manifest::NOTES, store::{DRAWING, FILES, IMAGE}};
+use fdl_core::{diff::{DiffChange, Kind}, git::{Change, ChangePreview, LibraryRepo, MANIFEST, CommitRange, SourceDiff, Status}, manifest::NOTES, store::{DRAWING, FILES, IMAGE, ManifestUpgrade}};
 use gpui::{prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
 
@@ -173,7 +173,8 @@ fn labels(changes: &[Change]) -> impl Iterator<Item = (&Change, String, String)>
             IMAGE => tr("图片", "Image"),
             FILES => tr("附件", "Attachment"),
             NOTES => "DocxXML",
-            "otter.json" => tr("文档库清单", "Library manifest"),
+            MANIFEST => tr("文档库清单", "Library manifest"),
+            _ if ManifestUpgrade::is_previous(path) => tr("旧版文档库清单", "Previous library manifest"),
             ".gitattributes" => tr("Git 属性", "Git attributes"),
             ".gitignore" => tr("Git 忽略规则", "Git ignore rules"),
             _ => tr("文件", "File"),
@@ -409,8 +410,8 @@ impl Workspace {
             _ => (tr("修改", "Modified"), Theme::primary()),
         };
         let stage_path = path.clone(); let unstage_path = path.clone(); let discard_path = path.clone();
-        let can_discard = change.unstaged && !fdl_core::git::is_internal_path(&path) && (change.kind != 'A'
-            || !matches!(path.as_str(), "otter.json" | ".gitattributes" | ".gitignore"));
+        let can_discard = change.unstaged && !ManifestUpgrade::is_previous(&path) && !fdl_core::git::is_internal_path(&path) && (change.kind != 'A'
+            || !matches!(path.as_str(), MANIFEST | ".gitattributes" | ".gitignore"));
         div().id(("git-file", i)).w_full().min_h(px(58.)).px(px(10.)).py(px(9.)).flex().items_center().gap(px(9.))
             .rounded(px(7.)).cursor_pointer().when(selected, |d| d.bg(Theme::block_selected()))
             .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))
@@ -671,13 +672,13 @@ fn tool(id: impl Into<ElementId>, tool: Tool, label: &'static str, enabled: bool
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, Status, labels};
+    use super::{Change, Status, labels, MANIFEST};
     use fdl_core::git::ChangeDocument;
 
     #[test]
     fn deleted_resources_have_distinct_labels_without_filenames() {
-        let changes = ["Drawings/id/a.excalidraw", "Drawings/id/b.excalidraw", "Notes/id.xml", "otter.json"]
-            .into_iter().map(|path| Change { path: path.into(), document: (path != "otter.json").then(|| {
+        let changes = ["Drawings/id/a.excalidraw", "Drawings/id/b.excalidraw", "Notes/id.xml", MANIFEST]
+            .into_iter().map(|path| Change { path: path.into(), document: (path != MANIFEST).then(|| {
                 ChangeDocument { id: "id".into(), title: "Sketches".into(), parents: vec![] }.into()
             }),
                 kind: 'D', staged: true, unstaged: false, auto_restore: false }).collect();

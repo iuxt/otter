@@ -45,7 +45,7 @@
 
 **⚡ 快，原生的那种快。** 整个界面由 Rust 和 [GPUI](https://www.gpui.rs/) 直接用 GPU 绘制，没有 WebView、没有 Electron。百万字文档实测中，输入、删除和滚动的帧处理 P95 均低于 6 ms。
 
-**🔒 本地优先，文件归你。** 没有账号，没有云端，默认不联网。文档库就是电脑上的一个普通文件夹：`otter.json` 管理文档层级和显示标题，正文固定存放在 `Notes/<UUID>.xml`。图片、文件附件和画板源文件分别存放在库根目录的 `Images/`、`Files/` 和 `Drawings/`。移动、重命名只修改元数据。用 Git、iCloud、坚果云或任何同步工具管理都可以，哪天不用了，文件也还在。
+**🔒 本地优先，文件归你。** 没有账号，没有云端，默认不联网。文档库就是电脑上的一个普通文件夹：`metadata.json` 管理文档层级和显示标题，正文固定存放在 `Notes/<UUID>.xml`。图片、文件附件和画板源文件分别存放在库根目录的 `Images/`、`Files/` 和 `Drawings/`。移动、重命名只修改元数据。用 Git、iCloud、坚果云或任何同步工具管理都可以，哪天不用了，文件也还在。
 
 **📝 兼容飞书 DocxXML，完整的富文本编辑器。** 笔记直接以飞书文档的 DocxXML 格式保存，从飞书复制粘贴、导入导出都能保留结构。标题、待办、表格、分栏、高亮块、代码、公式、图片和附件，写文档常用的块都有。
 
@@ -72,7 +72,7 @@
 
 当前提供 [Otter Releases](https://github.com/iuxt/quiet-md/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
 
-> Otter 默认在 `~/Documents/Otter` 创建新文档库，只支持[第 6 版文档库格式](docs/FORMAT.md)。旧库保留在原处，需单独迁移。
+> Otter 默认在 `~/Documents/Otter` 创建新文档库。选择本地第 5 版文档库并确认后，Otter 会在原目录[升级到第 6 版](docs/FORMAT.md)，并备份原清单 `quiet.json`。
 
 首次启动时可以选择界面语言、文档库位置和随手记快捷键，也可以手动选择文件夹，将其中的 Markdown 笔记导入为 DocxXML 文档。
 

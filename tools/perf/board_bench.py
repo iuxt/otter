@@ -26,7 +26,7 @@ def library(root, count):
         (root / path).mkdir(parents=True)
     (root / ".otter/preferences.json").write_text(json.dumps(
         dict(theme="craft", appearance="light", english=True, quick_hotkey=False)))
-    (root / "otter.json").write_text(json.dumps(dict(version=6, trash=[], notes=[
+    (root / "metadata.json").write_text(json.dumps(dict(version=6, trash=[], notes=[
         dict(id=NOTE, title="Drawing benchmark", filename=f"{NOTE}.xml", parentId=None, options=dict(opened=1))])))
     (root / f"Notes/{NOTE}.xml").write_text(
         f'<title>Drawing benchmark</title>\n<p>Generated drawing</p>\n'

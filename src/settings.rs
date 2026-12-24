@@ -974,7 +974,7 @@ impl Workspace {
         self.pick_settings_path(false, cx, |w, dir, cx| {
             let root = crate::onboarding::library_in(dir);
             if root == crate::store::Store::root_dir() { return }
-            w.confirm = Some(crate::app::Confirm::SwitchLibrary(root));
+            w.confirm = Some(crate::app::Confirm::SwitchLibrary { upgrade: crate::store::ManifestUpgrade::detect(&root).ok().flatten(), root });
             cx.notify();
         });
     }
@@ -1503,9 +1503,16 @@ fn diagnostic_for(message: &str, english: bool) -> String {
         ("LFS 客户端证书文件中没有 PEM 证书", "No PEM certificate found in the LFS client certificate file."),
         ("LFS 客户端私钥需要未加密的 PEM 文件: {}", "The LFS client key must be an unencrypted PEM file: {}"),
         ("请检查 LFS 客户端证书和私钥是否有效且匹配: {}", "Check that the LFS client certificate and private key are valid and match: {}"),
-        ("缺少文档库清单 otter.json", "The library is missing its otter.json manifest."),
+        ("缺少文档库清单 metadata.json", "The library is missing its metadata.json manifest."),
         ("不支持的文档库清单版本（当前为 {}，需要 {}）", "Unsupported library manifest version (found {}, expected {})."),
-        ("otter.json 清单无效", "The otter.json manifest is invalid."),
+        ("不能恢复旧版文档库清单", "The previous library manifest cannot be restored."),
+        ("旧版文档库清单无效", "The old library manifest is invalid."),
+        ("只能升级第 5 版 quiet.json 清单", "Only version 5 of quiet.json can be upgraded."),
+        ("请先升级文档库清单", "Upgrade this library manifest first."),
+        ("存在多份旧清单，无法确定要升级的文档库", "Multiple old manifests were found. Otter cannot determine which one to upgrade."),
+        ("清单备份已存在，未覆盖", "A manifest backup already exists. It was left in place."),
+        ("升级期间清单已更改，请重试", "The manifest changed during the upgrade. Try again."),
+        ("metadata.json 清单无效", "The metadata.json manifest is invalid."),
         ("远端文档库格式不兼容", "The remote library uses an unsupported format."),
         ("同步冲突：{} ({}) 的父文档已被移除", "Sync conflict: the parent of {} ({}) was removed."),
         ("同步冲突：{}", "Sync conflict: {}"),
@@ -1602,9 +1609,9 @@ mod localization_tests {
 
     #[test]
     fn diagnostics_preserve_paths_and_identifiers() {
-        let source = "无法载入文档库清单 /tmp/我的笔记/otter.json";
+        let source = "无法载入文档库清单 /tmp/我的笔记/metadata.json";
         assert_eq!(diagnostic_for(source, false), source);
-        assert_eq!(diagnostic_for(source, true), "Could not load the library manifest /tmp/我的笔记/otter.json");
+        assert_eq!(diagnostic_for(source, true), "Could not load the library manifest /tmp/我的笔记/metadata.json");
         assert_eq!(diagnostic_for("不支持的文档库清单版本（当前为 5，需要 6）", true), "Unsupported library manifest version (found 5, expected 6).");
         assert_eq!(diagnostic_for("unknown OS error", true), "unknown OS error");
     }

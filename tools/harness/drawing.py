@@ -46,7 +46,7 @@ def source(name, elements, files=None, *, english=True):
     for part in [".otter", "Notes", f"Drawings/{note}"]:
         (lib / part).mkdir(parents=True)
     (lib / ".otter/preferences.json").write_text(json.dumps(dict(theme="craft", appearance="light", english=english, quick_hotkey=False)))
-    (lib / "otter.json").write_text(json.dumps(dict(version=6, trash=[], notes=[dict(
+    (lib / "metadata.json").write_text(json.dumps(dict(version=6, trash=[], notes=[dict(
         id=note, title="Drawing regression", filename=note + ".xml", parentId=None, options=dict(opened=1))])))
     (lib / f"Notes/{note}.xml").write_text('<title>Drawing regression</title>\n<p>Local drawing</p>\n'
         f'<drawing path="Drawings/{note}/test.excalidraw" width="1200" height="600"/>\n<p>End</p>\n')

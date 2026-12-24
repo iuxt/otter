@@ -24,7 +24,7 @@ def fixture(name, target, theme="craft"):
     source = work / (name + "-source")
     (source / "Notes").mkdir(parents=True)
     (source / ".otter").mkdir()
-    (source / "otter.json").write_text(json.dumps({
+    (source / "metadata.json").write_text(json.dumps({
         "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Scroll intent regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))

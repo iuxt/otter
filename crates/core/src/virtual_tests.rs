@@ -5,7 +5,7 @@ struct Library(PathBuf);
 impl Library {
     fn new() -> Self { Self(std::env::temp_dir().join(format!("otter-virtual-test-{}", uuid::Uuid::new_v4()))) }
     fn open(&self) -> Store { Store::open_at(self.0.clone()).unwrap() }
-    fn manifest(&self) -> Manifest { Manifest::parse(&std::fs::read(self.0.join("otter.json")).unwrap()).unwrap() }
+    fn manifest(&self) -> Manifest { Manifest::parse(&std::fs::read(self.0.join("metadata.json")).unwrap()).unwrap() }
 }
 impl Drop for Library { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 fn doc(title: &str) -> Document { Document { title: crate::model::RichText::plain(title), ..Default::default() } }
@@ -25,7 +25,7 @@ fn default_library_uses_nested_documents_and_fixed_body_files_without_git() {
     s.set_parent(&a, Some(&b)).unwrap_err();
     s.set_parent(&b, None).unwrap(); s.set_parent(&id, Some(&a)).unwrap();
     s.rename(&a, "Renamed folder").unwrap(); s.rename(&id, "New title").unwrap(); s.rename(&second, "New child title").unwrap();
-    assert!(!lib.0.join("otter.json.bak").exists());
+    assert!(!lib.0.join("metadata.json.bak").exists());
     assert_eq!(std::fs::read(&path).unwrap(), bytes); assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamp);
     assert_eq!(std::fs::read(&second_path).unwrap(), second_bytes); assert_eq!(s.file_path(&id).unwrap(), path);
     assert!(!lib.0.join("Projects").exists()); assert!(!lib.0.join("Renamed folder").exists());
@@ -68,7 +68,7 @@ fn virtual_tree_delete_restore_and_undo_preserve_structure_and_bytes() {
     s.apply_file_history(&changes, false).unwrap(); assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(s.index[&id].parent.as_deref(), Some(child.as_str())); assert_eq!(s.index[&child].parent.as_deref(), Some(root.as_str()));
     s.apply_file_history(&changes, true).unwrap(); s.restore(&root).unwrap(); assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    assert!(!lib.0.join("otter.json.bak").exists());
+    assert!(!lib.0.join("metadata.json.bak").exists());
     s.delete(&root).unwrap(); assert_eq!(lib.manifest().trash.len(), 3);
     assert!(s.list().is_empty()); assert!(path.is_file());
     assert_eq!(std::fs::read(s.trash_path(&id)).unwrap(), bytes);
@@ -87,7 +87,7 @@ fn trash_opens_parent_and_child_documents_and_history_without_writing_bodies() {
     let bodies: Vec<_> = ids.iter().map(|id| (s.file_path(id).unwrap(), std::fs::read(s.file_path(id).unwrap()).unwrap())).collect();
     for id in ids { assert!(s.save_version_now(id).unwrap()); }
     s.delete(&folder).unwrap();
-    let manifest = std::fs::read(lib.0.join("otter.json")).unwrap();
+    let manifest = std::fs::read(lib.0.join("metadata.json")).unwrap();
     let mut reopened = lib.open();
     assert!(reopened.list().is_empty()); assert_eq!(reopened.list_trash()[0].id, folder);
     assert_eq!(reopened.list_trash_in(Some(&folder))[0].id, nested);
@@ -110,7 +110,7 @@ fn trash_opens_parent_and_child_documents_and_history_without_writing_bodies() {
         assert!(reopened.save_version_now(id).is_err()); assert!(reopened.restore_version(id, name).is_err());
         assert!(reopened.save(id, &doc("Must not write")).is_err());
     }
-    assert_eq!(std::fs::read(lib.0.join("otter.json")).unwrap(), manifest);
+    assert_eq!(std::fs::read(lib.0.join("metadata.json")).unwrap(), manifest);
     for (path, bytes) in bodies { assert_eq!(std::fs::read(path).unwrap(), bytes); }
     let name = reopened.versions(&second)[0].name.clone(); reopened.delete_version(&second, &name).unwrap();
     assert!(reopened.versions(&second).is_empty());
@@ -138,8 +138,8 @@ fn invalid_manifests_are_rejected_and_unknown_fields_survive_writes() {
     let id = s.create_from_in(&doc("Note"), Some(&folder)).unwrap();
     let mut manifest = lib.manifest(); manifest.extra.insert("custom".into(), serde_json::json!({"keep": true}));
     manifest.notes.iter_mut().find(|n| n.id == id).unwrap().extra.insert("sourcePath".into(), "old/path.md".into());
-    let path = lib.0.join("otter.json");
-    let backup = lib.0.join("otter.json.bak");
+    let path = lib.0.join("metadata.json");
+    let backup = lib.0.join("metadata.json.bak");
     save_json(&path, &manifest).unwrap();
     let previous = std::fs::read(&path).unwrap(); std::fs::write(&backup, &previous).unwrap();
     s.rename(&id, "Edited").unwrap();
@@ -202,7 +202,7 @@ fn virtual_assets_stay_relative_and_git_moves_only_change_manifest() {
     repo.commit("initial").unwrap(); let bytes = std::fs::read(&path).unwrap();
     s.set_parent(&id, Some(&folder)).unwrap(); s.rename(&folder, "Changed").unwrap(); s.rename(&id, "New title").unwrap();
     assert_eq!(std::fs::read(path).unwrap(), bytes);
-    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "otter.json");
+    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "metadata.json");
     repo.commit("metadata").unwrap(); assert_eq!(s.git_versions(&id).unwrap().len(), 2);
 }
 
@@ -386,12 +386,12 @@ fn trash_keeps_bodies_metadata_and_history_until_restored() {
     let bodies: Vec<_> = [&xml, &second].into_iter().map(|id| (id.clone(), s.file_path(id).unwrap(), std::fs::read(s.file_path(id).unwrap()).unwrap())).collect();
     s.delete(&root).unwrap();
     let mut manifest = lib.manifest(); for t in &mut manifest.trash { t.deleted = 1; }
-    save_json(&lib.0.join("otter.json"), &manifest).unwrap();
-    let metadata = std::fs::read(lib.0.join("otter.json")).unwrap();
+    save_json(&lib.0.join("metadata.json"), &manifest).unwrap();
+    let metadata = std::fs::read(lib.0.join("metadata.json")).unwrap();
     let mut s = lib.open();
     for _ in 0..2 {
         let trash = s.list_trash(); assert_eq!(trash.len(), 1); assert_eq!(trash[0].id, root); assert_eq!(trash[0].deleted, 1);
-        assert!(s.list().is_empty()); assert_eq!(std::fs::read(lib.0.join("otter.json")).unwrap(), metadata);
+        assert!(s.list().is_empty()); assert_eq!(std::fs::read(lib.0.join("metadata.json")).unwrap(), metadata);
         for (id, path, bytes) in &bodies { assert!(path.is_file()); assert_eq!(std::fs::read(s.trash_path(id)).unwrap(), *bytes); }
     }
     assert_eq!(crate::versions::list(&s.history_base(), &xml, true).len(), 1);
@@ -527,4 +527,95 @@ fn restoring_a_deleted_branch_keeps_independent_deletions_in_trash() {
     assert_eq!(s.list_trash().len(), 2);
     s.restore(&root).unwrap();
     assert_eq!(s.list_trash()[0].id, separate);
+}
+
+#[test]
+fn upgrade_v5_requires_confirmation_and_only_changes_the_version_byte() {
+    let lib = Library::new(); let mut store = lib.open();
+    let parent = store.create_from(&doc("Parent")).unwrap();
+    let child = store.create_from_in(&doc("Child"), Some(&parent)).unwrap();
+    let deleted = store.create_from(&doc("Trash")).unwrap();
+    store.delete(&deleted).unwrap();
+    let body = store.path(&child);
+    let original = std::fs::read(&body).unwrap();
+    let timestamp = body.metadata().unwrap().modified().unwrap();
+    let path = lib.0.join(FILE);
+    let old = lib.0.join("quiet.json");
+    let v6 = std::fs::read_to_string(&path).unwrap().replacen('{', "{\r\n  \"unknown\": {\"version\": 5},", 1);
+    let v5 = v6.replacen("\"version\": 6", "\"version\": 5", 1);
+    std::fs::write(&old, &v5).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    assert!(Store::is_library(&lib.0) && ManifestUpgrade::detect(&lib.0).unwrap() == Some(ManifestUpgrade::QuietV5));
+    assert!(Store::open_at(lib.0.clone()).is_err());
+    assert!(!path.exists() && store.rename(&parent, "No").is_err());
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), v5);
+    ManifestUpgrade::QuietV5.apply(&lib.0).unwrap();
+    assert!(!old.exists() && ManifestUpgrade::detect(&lib.0).ok().flatten().is_none());
+    assert_eq!(std::fs::read_to_string(lib.0.join(".otter/quiet.json.bak")).unwrap(), v5);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), v6);
+    assert!(ManifestUpgrade::QuietV5.apply(&lib.0).is_err());
+    let mut reopened = lib.open();
+    assert_eq!(reopened.index[&child].parent.as_deref(), Some(parent.as_str()));
+    assert_eq!(reopened.load_trash(&deleted).unwrap().title.text, "Trash");
+    assert_eq!(std::fs::read(&body).unwrap(), original);
+    assert_eq!(body.metadata().unwrap().modified().unwrap(), timestamp);
+    reopened.rename(&child, "After").unwrap();
+    assert_eq!(lib.manifest().extra["unknown"]["version"], 5);
+}
+
+#[test]
+fn upgrade_v5_rejects_invalid_sources_and_never_overwrites_existing_files() {
+    let lib = Library::new(); std::fs::create_dir_all(lib.0.join(".otter")).unwrap();
+    let old = lib.0.join("quiet.json"); let target = lib.0.join(FILE);
+    for invalid in ["{", r#"{"version":4,"notes":[]}"#, r#"{"version":6,"notes":[]}"#,
+        r#"{"version":5,"notes":[],"folders":[]}"#, r#"{"version":5,"version":5,"notes":[]}"#] {
+        std::fs::write(&old, invalid).unwrap();
+        assert!(ManifestUpgrade::detect(&lib.0).ok().flatten().is_none());
+        assert!(ManifestUpgrade::QuietV5.apply(&lib.0).is_err());
+        assert!(Store::open_at(lib.0.clone()).is_err());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), invalid);
+    }
+    let valid = r#"{"notes":[],"version":5}"#;
+    std::fs::write(&old, valid).unwrap();
+    for path in [target, lib.0.join(".otter/quiet.json.bak")] {
+        std::fs::write(&path, "do not overwrite").unwrap();
+        assert!(ManifestUpgrade::QuietV5.apply(&lib.0).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "do not overwrite");
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), valid);
+        std::fs::remove_file(path).unwrap();
+    }
+    #[cfg(unix)] {
+        let other = lib.0.join("other");
+        std::fs::rename(&old, &other).unwrap();
+        std::os::unix::fs::symlink(&other, &old).unwrap();
+        assert!(ManifestUpgrade::detect(&lib.0).ok().flatten().is_none());
+        assert!(ManifestUpgrade::QuietV5.apply(&lib.0).is_err());
+        assert!(!lib.0.join(FILE).exists());
+    }
+}
+
+#[test]
+fn upgrade_otter_v6_preserves_bytes_and_rechecks_the_confirmed_filename() {
+    let lib = Library::new();
+    let mut store = lib.open();
+    let id = store.create_from(&doc("Existing")).unwrap();
+    let path = lib.0.join(FILE);
+    let original = std::fs::read(&path).unwrap();
+    let previous = lib.0.join("otter.json");
+    std::fs::rename(&path, &previous).unwrap();
+    let upgrade = ManifestUpgrade::detect(&lib.0).unwrap().unwrap();
+    assert_eq!(upgrade, ManifestUpgrade::OtterV6);
+    assert!(Store::is_library(&lib.0));
+    let other = lib.0.join("quiet.json");
+    std::fs::write(&other, r#"{"version":5,"notes":[]}"#).unwrap();
+    assert!(ManifestUpgrade::detect(&lib.0).is_err());
+    assert!(upgrade.apply(&lib.0).is_err());
+    assert!(!path.exists());
+    std::fs::remove_file(other).unwrap();
+    upgrade.apply(&lib.0).unwrap();
+    assert!(!previous.exists());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    assert_eq!(std::fs::read(lib.0.join(".otter/otter.json.bak")).unwrap(), original);
+    assert_eq!(lib.open().load(&id).unwrap().title.text, "Existing");
 }

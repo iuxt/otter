@@ -26,7 +26,7 @@ for pinned in (False, True):
         (source / f"Notes/{key}.xml").write_text(f"<title>{title}</title>\n<p>Body</p>\n")
         notes.append({"id": key, "title": title, "filename": f"{key}.xml", "parentId": None,
                       "options": {"root_order": i, "pinned": pinned and i < 2}})
-    (source / "otter.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
+    (source / "metadata.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
     # Small steps repeatedly cross row boundaries; large steps exercise stale bounds.
     deltas = [8] * 12 + [180, -180] + [-8] * 12
     steps = ["resize 1200 700", "wait 1600", "click 100 67", "move 1100 650", "wait 300", "shot initial"]

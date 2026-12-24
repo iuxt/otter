@@ -9,9 +9,11 @@ Otter 是一个单进程 GPUI 应用（Rust，约 4 万行）。一篇文档在�
 
 依赖只能从应用指向 core。core 里的模块只引用 core 里的模块。
 
-文档库布局由共享清单的版本定义。`manifest.rs` 定义根目录 `otter.json`（version 6，`notes` / `trash`），每篇文档都可以通过 `parentId` 组织子文档。`virtual_store.rs` 管理共享元数据、正文收录和回收站。正文固定在 `Notes/<UUID>.xml`。移动、重命名及移入回收站只更新清单。`assets.rs` 在粘贴和写入正文时将本地图片、附件和画板图源分别归入 `Images/<UUID>/`、`Files/<UUID>/` 和 `Drawings/<UUID>/`。本机状态单独保存。见 [FORMAT.md](FORMAT.md)。
+文档库布局由共享清单的版本定义。`manifest.rs` 定义根目录 `metadata.json`（version 6，`notes` / `trash`），每篇文档都可以通过 `parentId` 组织子文档。`virtual_store.rs` 管理共享元数据、正文收录和回收站。正文固定在 `Notes/<UUID>.xml`。移动、重命名及移入回收站只更新清单。`assets.rs` 在粘贴和写入正文时将本地图片、附件和画板图源分别归入 `Images/<UUID>/`、`Files/<UUID>/` 和 `Drawings/<UUID>/`。本机状态单独保存。见 [FORMAT.md](FORMAT.md)。
 
-打开文档库时，`Store::open_library_at` 在存储布局就绪后，用 Store 写锁初始化缺失的本地 Git 仓库。`git.rs` 通过内嵌 libgit2 完成提交、历史、推送、克隆和快进拉取；`git/lfs.rs` 实现资源的 LFS 指针、对象缓存与 HTTP 传输，`git/transport.rs` 处理 SSH 私钥认证、LFS SSH 认证与按 URL 匹配的 CA 配置；`git_store.rs` 负责 Store 写锁和历史文档读取。打开文档库和同步 Git 时校验 `otter.json` 的 `version` 字段。配置界面在 `src/git.rs`，变更列表与只读对比在 `src/git_panel.rs`（XML 按块保留格式，文本与源码按行）。Git 操作在后台执行，无需系统 Git / Git LFS。`src/git/auto_pull.rs` 为文档库维护一个定时器。下载期间编辑照常进行，应用远端版本前检查各窗口的编辑状态，并在 Store 写锁内重新核对 Git 配置、HEAD 和工作区。详见 [GIT.md](GIT.md)。
+`upgrade.rs` 中的 `ManifestUpgrade` 只负责用户确认的本地清单迁移。首次启动、切换文档库和直接启动共用检测和升级逻辑。写入时重新校验旧清单，写入 `metadata.json` 后备份原文件。Git 可以在升级后的工作区创建第一次提交，克隆、拉取和应用内历史仍按当前清单校验。
+
+打开文档库时，`Store::open_library_at` 在存储布局就绪后，用 Store 写锁初始化缺失的本地 Git 仓库。`git.rs` 通过内嵌 libgit2 完成提交、历史、推送、克隆和快进拉取；`git/lfs.rs` 实现资源的 LFS 指针、对象缓存与 HTTP 传输，`git/transport.rs` 处理 SSH 私钥认证、LFS SSH 认证与按 URL 匹配的 CA 配置；`git_store.rs` 负责 Store 写锁和历史文档读取。打开文档库和同步 Git 时校验 `metadata.json` 的 `version` 字段。配置界面在 `src/git.rs`，变更列表与只读对比在 `src/git_panel.rs`（XML 按块保留格式，文本与源码按行）。Git 操作在后台执行，无需系统 Git / Git LFS。`src/git/auto_pull.rs` 为文档库维护一个定时器。下载期间编辑照常进行，应用远端版本前检查各窗口的编辑状态，并在 Store 写锁内重新核对 Git 配置、HEAD 和工作区。详见 [GIT.md](GIT.md)。
 
 Git 变更页比较本地分支和远端跟踪引用，分别显示待推送、待拉取的提交数。刷新状态只获取 Git 对象和远端分支引用，拉取时才下载 LFS 对象和更新文档。远程文件列表与预览固定使用同一对提交，分叉时以共同祖先为基线。没有待拉取提交时，从当前分支 reflog 中读取 Otter 最近一次拉取的前后提交，手动和自动拉取共用这条路径。
 
@@ -25,7 +27,7 @@ Git 变更页比较本地分支和远端跟踪引用，分别显示待推送、�
 main.rs ─ 窗口
   ├─ onboarding.rs  首次启动的引导页；选定文档库后，同一个窗口换成 Workspace
   └─ app.rs  Workspace（窗口根视图）
-       ├─ store.rs        文档库：文档树 + otter.json（见 FORMAT.md）           [core]
+       ├─ store.rs        文档库：文档树 + metadata.json（见 FORMAT.md）           [core]
        ├─ sidebar / home / search / trash / tree / docmenu / docinfo / modes
        ├─ tabs.rs         主窗口的文档标签页
        └─ editor::Editor（view.rs）   当前文档
@@ -59,7 +61,7 @@ main.rs ─ 窗口
 
 主窗口打开最近编辑的文档，没有文档时显示新建标签页。文档、主页和新建标签页均显示标签栏。标签页有独立的窗口内 ID。新建标签先显示最近编辑的文档，常规导航会在这个标签里打开所选文档。已打开的文档按文档 ID 去重。切换时先保存当前文档，后台标签保留 Core、阅读位置和磁盘正文基线。重新激活时重建编辑视图，正文仍匹配基线就沿用原 Core。若同一文档在兄弟窗口中打开，则沿用兄弟窗口的当前正文。兄弟窗口保存成功后也更新后台标签，切回去可以继续编辑最新版本。
 
-保存内容与磁盘正文相同时，不替换正文，也不更新修改时间、索引和历史。共享清单 `otter.json` 只在内容变化时原子替换。清单缺失、无法读取或校验失败时，文档库报告错误并停止写入。
+保存内容与磁盘正文相同时，不替换正文，也不更新修改时间、索引和历史。共享清单 `metadata.json` 只在内容变化时原子替换。清单缺失、无法读取或校验失败时，文档库报告错误并停止写入。
 
 版本历史的界面沿用 Google Docs / 飞书那一套：抽屉在右、正文就地变成所选快照的只读预览、改动是可关掉的高亮层。为此 `Workspace` 多一个 `preview: Option<Preview>`，它持有当前文档的完整 `Core`（文档、光标、选区、撤销栈），返回时整体放回去；兄弟窗口编辑时更新这份 Core，屏幕上的历史正文保持不变。预览期间 `flush`、`schedule_save`、`sync_document` 全部短路：编辑器里装的是历史正文，写盘或同步给兄弟窗口都会把它当成当前文档。
 

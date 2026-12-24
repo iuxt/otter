@@ -22,7 +22,7 @@ for r in range(220):
 code='\n'.join(f'let value_{i:03d} = "中文 code line {i}";' for i in range(300))
 body='<title>Large rendering</title>\n<table><colgroup>'+''.join('<col width="150"/>' for _ in range(4))+'</colgroup><thead><tr>'+''.join(f'<th><p>Column {c}</p></th>' for c in range(4))+'</tr></thead><tbody>'+''.join(rows)+'</tbody></table>\n<pre lang="Rust"><code>'+escape(code)+'</code></pre>\n<p>After code.</p>\n'
 (source/f'Notes/{id}.xml').write_text(body)
-(source/'otter.json').write_text(json.dumps({'version':6,'notes':[{'id':id,'filename':f'{id}.xml','title':'Large rendering','parentId':None,'options':{'root_order':0}}],'trash':[]}))
+(source/'metadata.json').write_text(json.dumps({'version':6,'notes':[{'id':id,'filename':f'{id}.xml','title':'Large rendering','parentId':None,'options':{'root_order':0}}],'trash':[]}))
 script=root/'script.txt';script.write_text('''resize 1280 800
 wait 1400
 move 1230 750

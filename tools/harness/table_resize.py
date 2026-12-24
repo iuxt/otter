@@ -19,7 +19,7 @@ source = work / "source"
 (source / "Notes").mkdir(parents=True)
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 (source / ".otter").mkdir()
-(source / "otter.json").write_text(json.dumps({
+(source / "metadata.json").write_text(json.dumps({
     "version": 6, "trash": [],
     "notes": [{"id": doc_id, "title": "Table resize regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
 }))

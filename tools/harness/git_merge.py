@@ -14,7 +14,7 @@ source = work / "source"
 server = work / "upstream.git"
 (source / "Notes").mkdir(parents=True)
 (source / ".otter").mkdir()
-version = json.loads((here / "lib_clean/otter.json").read_text())["version"]
+version = json.loads((here / "lib_clean/metadata.json").read_text())["version"]
 
 
 def git(*args, cwd=source):
@@ -30,14 +30,14 @@ def note(i, title):
 
 def save(revision, title, time):
     notes = [note(1, "发布计划"), note(2, title), note(3, "会议记录")]
-    (source / "otter.json").write_text(json.dumps(dict(version=version, notes=notes, trash=[]), ensure_ascii=False, indent=2))
+    (source / "metadata.json").write_text(json.dumps(dict(version=version, notes=notes, trash=[]), ensure_ascii=False, indent=2))
     for i, item in enumerate(notes):
         content = f"<h2>上线安排</h2>\n<p>周五{time}发布。</p>\n<p>提前一天完成测试。</p>" if i == 0 else "<p>示例正文</p>"
         name = "说明" if i == 1 else item["title"]
         (source / "Notes" / item["filename"]).write_text(f"<title>{name}</title>\n{content}\n")
     if revision is None:
         return
-    git("add", "Notes", "otter.json", ".gitignore", ".gitattributes")
+    git("add", "Notes", "metadata.json", ".gitignore", ".gitattributes")
     git("commit", "-m", revision)
     return git("rev-parse", "HEAD")
 
@@ -125,7 +125,7 @@ if draft or automatic:
 else:
     assert git("show", "-s", "--format=%P", "HEAD", cwd=lib) == f"{local} {remote}"
     assert not git("status", "--porcelain", "--untracked-files=no", cwd=lib)
-notes = json.loads((lib / "otter.json").read_text())["notes"]
+notes = json.loads((lib / "metadata.json").read_text())["notes"]
 assert notes[1]["title"] == "产品使用指南"
 body = (lib / "Notes" / notes[0]["filename"]).read_text()
 if automatic and not draft:

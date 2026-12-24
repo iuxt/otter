@@ -22,7 +22,7 @@ body = "<title>Stored body title</title>\n<p>Original body.</p>\n"
 }))
 (source / f"Notes/{folder}.xml").write_text("<title>Projects</title>\n<p></p>\n")
 (source / f"Notes/{child}.xml").write_text("<title>Archive</title>\n<p></p>\n")
-(source / "otter.json").write_text(json.dumps({"version": 6, "notes": [
+(source / "metadata.json").write_text(json.dumps({"version": 6, "notes": [
     {"id": folder, "title": "Projects", "filename": f"{folder}.xml", "parentId": None, "options": {"root_order": 1}},
     {"id": child, "title": "Archive", "filename": f"{child}.xml", "parentId": folder, "options": {"order": 1}},
     {"id": note, "title": "Planning", "filename": f"{note}.xml", "parentId": folder, "options": {"order": 2}},
@@ -66,7 +66,7 @@ wait 750
 shot created
 """)
 lib = run / "lib"
-manifest = json.loads((lib / "otter.json").read_text())
+manifest = json.loads((lib / "metadata.json").read_text())
 assert manifest["version"] == 6 and "folders" not in manifest, manifest
 notes = {n["id"]: n for n in manifest["notes"]}
 assert notes[folder]["title"] == "Projects", notes
@@ -94,7 +94,7 @@ wait 900
 shot deleted-branch
 """)
 deleted_lib = deleted_run / "lib"
-deleted = json.loads((deleted_lib / "otter.json").read_text())
+deleted = json.loads((deleted_lib / "metadata.json").read_text())
 assert not deleted["notes"] and {t["id"] for t in deleted["trash"]} == set(notes), deleted
 assert {t["rootId"] for t in deleted["trash"] if t["id"] != folder} == {folder}, deleted
 
@@ -111,7 +111,7 @@ wait 750
 shot restored-branch
 """)
 restored_lib = restored_run / "lib"
-restored = json.loads((restored_lib / "otter.json").read_text())
+restored = json.loads((restored_lib / "metadata.json").read_text())
 assert not restored["trash"] and {n["id"]: n for n in restored["notes"]} == notes, restored
 for n in notes.values():
     assert (restored_lib / "Notes" / n["filename"]).read_bytes() == (lib / "Notes" / n["filename"]).read_bytes()

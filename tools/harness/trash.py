@@ -25,7 +25,7 @@ def deleted(id, title, parent=None, filename=None, root=None):
 trash = [deleted(folder, "Deleted parent"), deleted(nested, "Nested", folder, root=folder),
          deleted(xml, "Deleted XML", nested, xml + ".xml", folder),
          deleted(second, "Deleted second note", nested, second + ".xml", folder)]
-(source / "otter.json").write_text(json.dumps(dict(version=6, notes=[], trash=trash)))
+(source / "metadata.json").write_text(json.dumps(dict(version=6, notes=[], trash=trash)))
 xml_body = "<title>Old stored title</title>\n<p>Current deleted document.</p>\n"
 second_body = "<title>Second note in Trash</title>\n<p>Current second body.</p>\n"
 (source / "Notes" / f"{xml}.xml").write_text(xml_body)
@@ -88,7 +88,7 @@ run = work / "run"
 subprocess.run([sys.executable, str(here / "run.py"), str(script), str(source), str(run)],
                check=True, timeout=60, env=dict(os.environ, FDL_NOBLINK="1"))
 lib = run / "lib"
-manifest = json.loads((lib / "otter.json").read_text())
+manifest = json.loads((lib / "metadata.json").read_text())
 assert {t["id"] for t in manifest["trash"]} == {folder, nested, xml}, manifest
 assert (lib / "Notes" / f"{xml}.xml").read_text() == xml_body, "Viewing Trash must not write the original"
 copies = [n for n in manifest["notes"] if n["id"] != second]
@@ -109,7 +109,7 @@ keep_body = "<title>Keep in Trash</title>\n<p>Cancel permanent deletion.</p>\n"
 (source / "Notes" / f"{keep}.xml").write_text(keep_body)
 kept = deleted(keep, "Keep in Trash")
 kept["deletedAt"] = "2026-11-15T03:33:20Z"
-(source / "otter.json").write_text(json.dumps(dict(version=6, notes=[], trash=[*trash, kept])))
+(source / "metadata.json").write_text(json.dumps(dict(version=6, notes=[], trash=[*trash, kept])))
 for id in [folder, nested, xml, second, keep]:
     for directory in ["Images", "Files", "Drawings"]:
         owned = source / directory / id
@@ -151,7 +151,7 @@ purged = work / "purged"
 subprocess.run([sys.executable, str(here / "run.py"), str(script), str(source), str(purged)],
                check=True, timeout=60, env=dict(os.environ, FDL_NOBLINK="1"))
 lib = purged / "lib"
-manifest = json.loads((lib / "otter.json").read_text())
+manifest = json.loads((lib / "metadata.json").read_text())
 assert not manifest["notes"] and [t["id"] for t in manifest["trash"]] == [keep], manifest
 assert list((lib / "Notes").iterdir()) == [lib / "Notes" / f"{keep}.xml"]
 assert (lib / "Notes" / f"{keep}.xml").read_text() == keep_body

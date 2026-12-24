@@ -30,7 +30,7 @@ def fixture(name, target):
     Image.new("RGB", (300, 120), (70, 140, 180)).save(source / f"Images/{doc_id}/sample.png")
     (source / f"Files/{doc_id}/sample.txt").write_text("ATTACHMENT PREVIEW\nSecond line\nThird line\n")
     (source / ".otter").mkdir()
-    (source / "otter.json").write_text(json.dumps({
+    (source / "metadata.json").write_text(json.dumps({
         "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Pointer property regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))

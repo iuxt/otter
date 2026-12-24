@@ -41,7 +41,7 @@ def run(name, steps):
         "language": "zh", "english": False, "quick_hotkey": False, "appearance": "light", "onboarding_done": True,
     }))
     entry = {"id": note, "title": title, "filename": f"{note}.xml", "options": {"reading": reading}}
-    (source / "otter.json").write_text(json.dumps({"version": 6, "notes": [entry], "trash": []}))
+    (source / "metadata.json").write_text(json.dumps({"version": 6, "notes": [entry], "trash": []}))
     xml = Path("Notes") / entry["filename"]
     (source / xml).write_text(f"<title>{title}</title><p>{body}</p>\n")
     if name == "preview":
@@ -58,7 +58,7 @@ def run(name, steps):
         if line.startswith("check-document-safety "):
             assert f"document-safety: {line.split()[1]} checked" in log, log
     lib = out / "lib"
-    assert json.loads((lib / "otter.json").read_text())["notes"][0]["title"] == (title if reading else "dog")
+    assert json.loads((lib / "metadata.json").read_text())["notes"][0]["title"] == (title if reading else "dog")
     if name == "preview":
         assert (lib / snapshot).read_text() == old
         assert "正文NEW" in (lib / xml).read_text()

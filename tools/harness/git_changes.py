@@ -21,11 +21,11 @@ shutil.copytree(seed["lib"], source)
 doc_id = seed["doc_id"]
 body = "<title>Git regression</title>\n<p>Review this updated body.</p>\n<p>A new paragraph.</p>\n"
 (source / f"Notes/{doc_id}.xml").write_text(body)
-metadata = json.loads((source / "otter.json").read_text())
+metadata = json.loads((source / "metadata.json").read_text())
 new = dict(metadata["notes"][0])
 new.update(id="bbbbbbbb-0000-4000-8000-000000000002", filename="bbbbbbbb-0000-4000-8000-000000000002.xml", title="发布检查清单")
 metadata["notes"].append(new)
-(source / "otter.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2))
+(source / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2))
 (source / "Notes" / new["filename"]).write_text("<title>发布检查清单</title>\n<ul><li>检查文档和资源</li><li>验证 Git 文件对比</li></ul>\n")
 (source / "Files").mkdir(exist_ok=True)
 (source / "Files/attachment.bin").write_bytes(b"\0binary attachment")
@@ -147,7 +147,7 @@ files = committed_files(selected / "lib/.git")
 assert files[f"Notes/{doc_id}.xml"].decode() == body, "The + button must stage the selected body"
 assert f"Notes/{new['filename']}" not in files, "Unstaged document must stay uncommitted"
 assert "Files/attachment.bin" not in files, "Unstaged attachment must stay uncommitted"
-assert len(json.loads(files["otter.json"])["notes"]) == 1, "Unstaged metadata must stay uncommitted"
+assert len(json.loads(files["metadata.json"])["notes"]) == 1, "Unstaged metadata must stay uncommitted"
 print(f"Git staging: +, unstage and selected-file commit verified; screenshots: {selected}")
 
 discarded = replay("discard-tracked", """click 504 267
@@ -175,6 +175,6 @@ wait 900
 shot removed-new-note
 """)
 assert not (removed / f"lib/Notes/{new['filename']}").exists(), "Discard must delete an untracked note"
-assert len(json.loads((removed / "lib/otter.json").read_text())["notes"]) == 1, "Discard must remove the new manifest entry"
+assert len(json.loads((removed / "lib/metadata.json").read_text())["notes"]) == 1, "Discard must remove the new manifest entry"
 assert (removed / f"lib/Notes/{doc_id}.xml").read_text() == body, "Discard must preserve other edits"
 print(f"Git discard: confirmation, tracked restore and new-note removal verified; screenshots: {discarded}, {removed}")

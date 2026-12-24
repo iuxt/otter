@@ -1028,13 +1028,13 @@ fn discarding_manifest_moves_snapshots_and_labels_in_both_directions() {
         assert_eq!(s.version_document(&id, &name).unwrap().title.text, "Active");
     };
     store.delete(&id).unwrap();
-    store.git_discard("otter.json").unwrap();
+    store.git_discard("metadata.json").unwrap();
     assert!(store.load(&id).is_ok());
     check(&store);
     store.delete(&id).unwrap();
     repo.commit("trash").unwrap();
     store.restore(&id).unwrap();
-    store.git_discard("otter.json").unwrap();
+    store.git_discard("metadata.json").unwrap();
     assert_eq!(store.list_trash().len(), 1);
     check(&store);
 }
@@ -1055,7 +1055,7 @@ fn reopening_after_an_external_manifest_checkout_recovers_snapshots_and_labels()
             s.restore(&id).unwrap();
         } else { s.delete(&id).unwrap(); }
         drop(s);
-        repo.discard("otter.json").unwrap();
+        repo.discard("metadata.json").unwrap();
         s = lib.store();
         assert_eq!(!s.list_trash().is_empty(), trashed);
         assert_eq!(s.versions(&id).len(), 1);
@@ -1690,7 +1690,7 @@ fn trash_is_committed_synced_and_restored_with_original_bytes_and_folders() {
     let mut b = second.store();
     a.delete(&folder).unwrap();
     let repo = first.git();
-    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "otter.json");
+    let changes = repo.status().unwrap().changes; assert_eq!(changes.len(), 1); assert_eq!(changes[0].path, "metadata.json");
     let commit = repo.commit("move to trash").unwrap().unwrap(); repo.push(&Auth::default()).unwrap();
     let tree = repo.repo.find_commit(Oid::from_str(&commit).unwrap()).unwrap().tree().unwrap();
     for (id, ext, bytes) in &bodies {
@@ -1790,3 +1790,42 @@ fn a_current_worktree_can_commit_on_top_of_older_git_history() {
 }
 
 #[path = "merge_tests.rs"] mod merge_tests;
+
+#[test]
+fn upgrade_v5_keeps_git_history_and_allows_a_normal_v6_commit() {
+    let lib = Library::new();
+    let mut store = lib.store();
+    let id = store.create_from(&doc("Existing note")).unwrap();
+    store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let mut old = Manifest::parse(&std::fs::read(lib.0.join(MANIFEST)).unwrap()).unwrap();
+    old.version = 5;
+    std::fs::write(lib.0.join("quiet.json"), serde_json::to_vec(&old).unwrap()).unwrap();
+    std::fs::remove_file(lib.0.join(MANIFEST)).unwrap();
+    std::fs::write(lib.0.join(".gitignore"), ".quiet/\n/custom\n").unwrap();
+    let mut index = repo.repo.index().unwrap();
+    for path in ["quiet.json", ".gitattributes", ".gitignore", &format!("Notes/{id}.xml")] { index.add_path(Path::new(path)).unwrap(); }
+    index.write().unwrap();
+    let tree = repo.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let author = Signature::now("Test", "test@example.invalid").unwrap();
+    let original = repo.repo.commit(Some("HEAD"), &author, &author, "v5", &tree, &[]).unwrap();
+    ManifestUpgrade::QuietV5.apply(&lib.0).unwrap();
+    let mut store = Store::open_library_at(lib.0.clone()).unwrap();
+    assert!(store.warnings.is_empty(), "{:?}", store.warnings);
+    let repo = lib.git();
+    assert_eq!(repo.repo.head().unwrap().target(), Some(original));
+    assert!(repo.history(None, 10).unwrap().is_empty());
+    assert!(repo.repo.status_should_ignore(Path::new(".otter/quiet.json.bak")).unwrap());
+    assert!(std::fs::read_to_string(lib.0.join(".gitignore")).unwrap().contains("/custom"));
+    let changes = repo.status().unwrap().changes;
+    assert!(changes.iter().any(|c| c.path == "quiet.json" && c.kind == 'D'));
+    assert!(changes.iter().any(|c| c.path == MANIFEST && c.kind == 'A'));
+    assert!(store.git_discard("quiet.json").is_err());
+    assert!(!lib.0.join("quiet.json").exists());
+    store.git_commit("Upgrade to v6").unwrap().unwrap();
+    let head = repo.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(head.parent_id(0).unwrap(), original);
+    assert!(head.tree().unwrap().get_name("quiet.json").is_none());
+    assert_eq!(repo.history(None, 10).unwrap().len(), 1);
+    assert!(repo.status().unwrap().changes.is_empty());
+}

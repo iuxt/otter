@@ -45,7 +45,7 @@
 
 **⚡ Rapide, nativement rapide.** Toute l'interface est dessinée sur le GPU par Rust et [GPUI](https://www.gpui.rs/). Pas de WebView, pas d'Electron. Dans un document d'un million de caractères, la frappe, la suppression et le défilement restent sous 6 ms par image à P95.
 
-**🔒 Local d'abord. Vos fichiers vous appartiennent.** Aucun compte, aucun cloud, et rien ne passe par le réseau par défaut. Votre bibliothèque est un dossier ordinaire sur votre ordinateur : `otter.json` gère la hiérarchie des documents et leurs titres, tandis que le contenu reste dans des fichiers fixes `Notes/<UUID>.xml`. Déplacer ou renommer une entrée modifie uniquement les métadonnées. Gérez-la avec Git, iCloud ou l'outil de synchronisation de votre choix. Si vous cessez un jour d'utiliser Otter, vos fichiers seront toujours là.
+**🔒 Local d'abord. Vos fichiers vous appartiennent.** Aucun compte, aucun cloud, et rien ne passe par le réseau par défaut. Votre bibliothèque est un dossier ordinaire sur votre ordinateur : `metadata.json` gère la hiérarchie des documents et leurs titres, tandis que le contenu reste dans des fichiers fixes `Notes/<UUID>.xml`. Déplacer ou renommer une entrée modifie uniquement les métadonnées. Gérez-la avec Git, iCloud ou l'outil de synchronisation de votre choix. Si vous cessez un jour d'utiliser Otter, vos fichiers seront toujours là.
 
 **📝 Un éditeur de texte enrichi complet qui parle le DocxXML de Feishu (Lark).** Les notes sont enregistrées au format DocxXML utilisé par les documents Feishu (Lark), pour que copier-coller, import et export conservent leur structure. Titres, tâches, tableaux, colonnes, encadrés, code, math, images et pièces jointes : tous les blocs utiles à l'écriture de documents sont là.
 
@@ -72,7 +72,7 @@
 
 Les téléchargements actuels sont des **versions stables** sur [Otter Releases](https://github.com/iuxt/quiet-md/releases). macOS utilise une signature ad-hoc sans notarisation ; l’installateur Windows n’est pas signé. Téléchargez et installez manuellement. Chaque paquet inclut une somme SHA-256. Voir le [guide de publication](docs/RELEASES.md).
 
-> Par défaut, Otter crée les bibliothèques dans `~/Documents/Otter` et ouvre uniquement les bibliothèques au [format de version 6](docs/FORMAT.md). Les anciennes bibliothèques restent à leur emplacement et nécessitent une migration séparée.
+> Par défaut, Otter crée les bibliothèques dans `~/Documents/Otter`. Sélectionnez une bibliothèque locale de version 5 et confirmez la [mise à niveau vers la version 6](docs/FORMAT.md). Otter conserve son emplacement et sauvegarde le fichier `quiet.json` d’origine.
 
 Au premier lancement, Otter vous demande de choisir la langue de l’interface, l’emplacement de la bibliothèque et le raccourci de note rapide. Vous pouvez aussi choisir un dossier pour importer des copies de ses notes Markdown.
 

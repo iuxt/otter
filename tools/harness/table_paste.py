@@ -17,7 +17,7 @@ source = work / "source"
 (source / "Notes").mkdir(parents=True)
 doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 (source / ".otter").mkdir()
-(source / "otter.json").write_text(json.dumps({
+(source / "metadata.json").write_text(json.dumps({
     "version": 6, "trash": [],
     "notes": [{"id": doc_id, "title": "Markdown table widths", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
 }))
@@ -94,7 +94,7 @@ assert all(not "".join(p.itertext()) for p in doc.findall("p"))
 print("undo: restored empty paste target", flush=True)
 verify(run("redo", paste + "key cmd-z\nwait 200\nkey cmd-shift-z"), expected)
 imported = run("import", f"pick {clipboard}\nkey cmd-shift-i")
-notes = json.loads((imported / "lib/otter.json").read_text())["notes"]
+notes = json.loads((imported / "lib/metadata.json").read_text())["notes"]
 entry = next(note for note in notes if note["id"] != doc_id)
 assert entry["filename"] == f'{entry["id"]}.xml'
 body = (imported / "lib/Notes" / entry["filename"]).read_text()

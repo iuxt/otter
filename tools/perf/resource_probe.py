@@ -97,7 +97,7 @@ def main():
     phase = "startup"
     roots = [library, output / "otter-local"]
     files_before = snapshot_files(roots)
-    watch = [library / "otter.json"]
+    watch = [library / "metadata.json"]
     watch += [library / name for name in args.watch] if args.watch else sorted((library / "Notes").glob("*"))[:4]
     stamps, hashes, writes = {}, {}, []
     for path in watch:

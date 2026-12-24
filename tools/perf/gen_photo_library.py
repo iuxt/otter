@@ -40,7 +40,7 @@ open(os.path.join(out, 'Notes', id + '.xml'), 'w').write('<title>Notes</title>\n
 notes.append({"id": id, "title": "Notes", "filename": f"{id}.xml",
               "createdAt": stamp(t + n), "updatedAt": stamp(t + n), "options": {"root_order": n}})
 os.makedirs(os.path.join(out, '.otter'), exist_ok=True)
-with open(os.path.join(out, 'otter.json'), 'w') as f:
+with open(os.path.join(out, 'metadata.json'), 'w') as f:
     json.dump({"version": 6, "notes": notes, "trash": []}, f, indent=2)
 with open(os.path.join(out, '.otter', 'preferences.json'), 'w') as f:
     f.write('{"english":true,"theme":"craft"}\n')

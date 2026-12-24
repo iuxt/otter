@@ -12,7 +12,7 @@ import tempfile
 import zlib
 
 here = Path(__file__).resolve().parent
-library_version = json.loads((here / "lib_clean/otter.json").read_text(encoding="utf-8"))["version"]
+library_version = json.loads((here / "lib_clean/metadata.json").read_text(encoding="utf-8"))["version"]
 work = Path(tempfile.mkdtemp(prefix="otter-git-ui-"))
 source = work / "source"
 (source / ".otter").mkdir(parents=True)
@@ -20,7 +20,7 @@ doc_id = "aaaaaaaa-0000-4000-8000-000000000001"
 body = "<title>Git regression</title>\n<p>Keep this body.</p>\n"
 (source / "Notes").mkdir()
 (source / f"Notes/{doc_id}.xml").write_text(body)
-(source / "otter.json").write_text(json.dumps({
+(source / "metadata.json").write_text(json.dumps({
     "version": library_version, "trash": [],
     "notes": [{"id": doc_id, "title": "Git regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
 }))
@@ -122,7 +122,7 @@ run = work / "native-git-integration"
 subprocess.run([sys.executable, str(here / "run.py"), str(script), str(source), str(run)],
                check=True, timeout=60, env=dict(os.environ, FDL_NOBLINK="1"))
 lib = run / "lib"
-metadata = json.loads((lib / "otter.json").read_text())
+metadata = json.loads((lib / "metadata.json").read_text())
 assert metadata["version"] == library_version and len(metadata["notes"]) == 1, metadata
 assert metadata["notes"][0]["filename"] == f"{doc_id}.xml"
 assert metadata["notes"][0]["title"] == "Git regression"

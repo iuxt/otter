@@ -168,11 +168,11 @@ pub fn quit(cx: &mut App) {
 /// set up as a library if it isn't one, the current preferences go with
 /// it when it has none, and the app restarts into it. The old library
 /// stays where it is. Call it outside any window update (`cx.defer`).
-pub fn switch_library(root: std::path::PathBuf, cx: &mut App) {
+pub fn switch_library(root: std::path::PathBuf, upgrade: Option<crate::store::ManifestUpgrade>, cx: &mut App) {
     if let Some(pending) = crate::git::pending_settings(cx) {
         cx.spawn(async move |cx| {
             drop(pending.lock().await);
-            let _ = cx.update(|cx| switch_library(root, cx));
+            let _ = cx.update(|cx| switch_library(root, upgrade, cx));
         }).detach();
         return;
     }
@@ -180,11 +180,12 @@ pub fn switch_library(root: std::path::PathBuf, cx: &mut App) {
         .windows()
         .into_iter()
         .filter_map(|w| w.downcast::<Workspace>())
-        .map(|w| { let again = root.clone(); w.update(cx, |ws, _, cx| ws.save_before(cx, move |_, _, cx| cx.defer(move |cx| switch_library(again, cx)))).unwrap_or(false) })
+        .map(|w| { let again = root.clone(); w.update(cx, |ws, _, cx| ws.save_before(cx, move |_, _, cx| cx.defer(move |cx| switch_library(again, upgrade, cx)))).unwrap_or(false) })
         .fold(true, |ready, saved| ready & saved);
     if !ready { return }
     let prefs = crate::store::Store::internal_dir().join("preferences.json");
-    if let Err(e) = crate::store::Store::set_root_dir(root) {
+    let prepared = upgrade.map_or(Ok(()), |u| u.apply(&root));
+    if let Err(e) = prepared.and_then(|_| crate::store::Store::set_root_dir(root)) {
         let msg = format!("{}{}", crate::settings::tr("无法在这里创建文档库：", "Couldn't create the library here: "), crate::settings::diagnostic(&e.to_string()));
         if let Some(ws) = cx.windows().into_iter().find_map(|w| w.downcast::<Workspace>()) { let _ = ws.update(cx, |w, _, cx| w.show_toast(&msg, cx)); }
         return;
@@ -242,7 +243,7 @@ pub enum Confirm {
     /// (another document, 新建, 退出): 重试 / 放弃修改, then carry on.
     SaveFailed,
     /// 设置 › 文档库 › 更改…: open this folder as the library (#94), after a restart.
-    SwitchLibrary(std::path::PathBuf),
+    SwitchLibrary { root: std::path::PathBuf, upgrade: Option<crate::store::ManifestUpgrade> },
     /// Dropped on the sidebar from outside: import it into the library there?
     Import { paths: Vec<std::path::PathBuf>, target: crate::sidebar_drop::SidebarDropAt },
 }

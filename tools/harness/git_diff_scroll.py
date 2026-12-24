@@ -24,11 +24,11 @@ body = "<title>Git regression</title>\n" + "\n".join(
     for i in range(1250)
 ) + "\n"
 (source / note).write_text(body)
-metadata = json.loads((source / "otter.json").read_text())
+metadata = json.loads((source / "metadata.json").read_text())
 second = dict(metadata["notes"][0])
 second.update(id="bbbbbbbb-0000-4000-8000-000000000002", filename="bbbbbbbb-0000-4000-8000-000000000002.xml", title="Long document")
 metadata["notes"].append(second)
-(source / "otter.json").write_text(json.dumps(metadata))
+(source / "metadata.json").write_text(json.dumps(metadata))
 second_note = Path("Notes") / second["filename"]
 second_body = "<title>Long document</title>\n" + "\n".join(
     f"<p>Line {i:04d}: " + ("Long wrapped paragraph with 中文内容 and punctuation. " * 12 if i % 7 == 0 else "Changed text.") + "</p>"

@@ -85,7 +85,7 @@ def run(name, theme="craft", context="body", selection=False, below=False, finis
     source = work / f"source-{name}"
     (source / "Notes").mkdir(parents=True)
     (source / ".otter").mkdir()
-    (source / "otter.json").write_text(json.dumps({
+    (source / "metadata.json").write_text(json.dumps({
         "version": 6, "trash": [],
         "notes": [{"id": doc_id, "title": "Task click regression", "filename": f"{doc_id}.xml", "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],
     }))

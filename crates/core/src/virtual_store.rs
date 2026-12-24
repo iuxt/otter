@@ -23,7 +23,7 @@ impl Store {
         let reading = || format!("无法载入文档库清单 {}", path.display());
         let bytes = std::fs::read(&path).with_context(reading)?;
         let mut cache = self.manifest_cache.borrow_mut();
-        // Other instances and external editors can change otter.json. Compare the
+        // Other instances and external editors can change metadata.json. Compare the
         // current bytes under the write lock before reusing a validated manifest.
         let manifest = if let Some(cached) = cache.as_ref().filter(|cached| cached.bytes == bytes) {
             cached.manifest.clone()

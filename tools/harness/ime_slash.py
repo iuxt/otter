@@ -14,7 +14,7 @@ doc_id = "aaaaaaaa-0000-0000-0000-000000000001"
 note = Path("Notes") / f"{doc_id}.xml"
 (library / note).parent.mkdir(parents=True)
 (library / note).write_text("<title>IME slash commands</title>\n<p>TARGET</p>\n")
-(library / "otter.json").write_text(json.dumps({
+(library / "metadata.json").write_text(json.dumps({
     "version": 6, "trash": [],
     "notes": [{"id": doc_id, "title": "IME slash commands", "filename": note.name,
                "createdAt": "1970-01-01T00:00:01Z", "updatedAt": "1970-01-01T00:00:01Z"}],

@@ -404,6 +404,23 @@ impl Onboarding {
             if let Some((_, t)) = self.film_tex.take() { let _ = window.drop_image(t); }
             return cx.emit(Done);
         }
+        if let Ok(Some(upgrade)) = crate::store::ManifestUpgrade::detect(&self.root) {
+            let root = self.root.clone();
+            let answer = window.prompt(PromptLevel::Warning, tr("升级文档库？", "Upgrade library?"), Some(&crate::upgrade_detail(&root, upgrade)),
+                &[PromptButton::ok(tr("升级并打开", "Upgrade and Open")), PromptButton::cancel(tr("取消", "Cancel"))], cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if answer.await != Ok(0) { return }
+                let _ = this.update_in(cx, |w, window, cx| {
+                    if w.root != root { return }
+                    if let Err(e) = upgrade.apply(&root) {
+                        w.error = Some(crate::settings::diagnostic(&e.to_string()));
+                        return cx.notify();
+                    }
+                    w.finish(window, cx);
+                });
+            }).detach();
+            return
+        }
         if let Err(e) = crate::store::Store::set_root_dir(self.root.clone()) {
             self.error = Some(format!("{}{}", tr("无法在这里创建文档库：", "Couldn't create the library here: "), crate::settings::diagnostic(&e.to_string())));
             return cx.notify();

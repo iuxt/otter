@@ -109,7 +109,7 @@ impl LibraryRepo {
         let remote_notes = take_notes(&remote.manifest, &mut remote.files);
         let local_notes = take_notes(&local.manifest, &mut local.files);
         let ids: BTreeSet<_> = base_notes.keys().chain(remote_notes.keys()).chain(local_notes.keys()).copied().collect();
-        let extra = merge_value(&base.manifest.extra, &remote.manifest.extra, &local.manifest.extra).context("同步冲突：otter.json")?;
+        let extra = merge_value(&base.manifest.extra, &remote.manifest.extra, &local.manifest.extra).context("同步冲突：metadata.json")?;
         let mut merged = Manifest::default();
         merged.extra.clone_from(extra);
         let mut files = BTreeMap::new();
@@ -165,7 +165,7 @@ struct LibraryTree { manifest: Manifest, manifest_oid: Oid, files: BTreeMap<Stri
 impl LibraryTree {
     fn read(repo: &Repository, tree: &git2::Tree<'_>) -> Result<Self> {
         let mut files = tree_files(repo, tree)?;
-        let manifest_oid = files.remove(MANIFEST).context("缺少文档库清单 otter.json")?;
+        let manifest_oid = files.remove(MANIFEST).context("缺少文档库清单 metadata.json")?;
         let manifest = Manifest::parse(repo.find_blob(manifest_oid)?.content()).context("文档库清单无法自动合并")?;
         files.retain(|path, _| !is_internal_path(path));
         Ok(Self { manifest, manifest_oid, files })

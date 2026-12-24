@@ -4,7 +4,7 @@ use git2::{Index, IndexEntry, IndexTime, Oid, Repository, Signature};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, path::{Component, Path, PathBuf}};
 use crate::manifest::{Manifest, NOTES};
-use crate::store::{DRAWING, INTERNAL, RESOURCE_DIRS, Store};
+use crate::store::{ManifestUpgrade, DRAWING, INTERNAL, RESOURCE_DIRS, Store};
 
 mod lfs;
 mod transport;
@@ -40,7 +40,7 @@ fn is_xml_note(path: &str) -> bool {
 
 fn with_rules(name: &str, mut text: String) -> String {
     let additions = if name == ".gitattributes" { asset_attributes().collect::<Vec<_>>().join("\n") }
-        else { ".DS_Store\n.otter/\n.*.tmp\notter.json.bak\n".into() };
+        else { ".DS_Store\n.otter/\n.*.tmp\nmetadata.json.bak\n".into() };
     for line in additions.lines() {
         if text.lines().any(|existing| existing == line) { continue }
         if !text.is_empty() && !text.ends_with('\n') { text.push('\n'); }
@@ -49,8 +49,8 @@ fn with_rules(name: &str, mut text: String) -> String {
     text
 }
 
-fn write_rules(root: &Path) -> Result<()> {
-    for name in RULE_FILES {
+pub(crate) fn write_rules(root: &Path, names: &[&str]) -> Result<()> {
+    for &name in names {
         let path = safe_path(root, name)?;
         let text = if path.exists() { std::fs::read_to_string(&path)? } else { String::new() };
         let updated = with_rules(name, text.clone());
@@ -132,7 +132,18 @@ impl LibraryRepo {
         let root = root.canonicalize()?;
         if let Ok(repo) = Repository::discover(&root) {
             ensure!(repo.workdir().and_then(|p| p.canonicalize().ok()).as_ref() == Some(&root), "文档库不能位于另一个 Git 仓库中");
-            ensure!(repo.head().is_err() || repo.head().ok().and_then(|h| h.peel_to_tree().ok()).is_some_and(|t| t.get_name(MANIFEST).is_some()), "已有 Git 仓库没有 otter.json，请选择独立文档库");
+            if let Ok(head) = repo.head() {
+                let tree = head.peel_to_tree()?;
+                // Before the first post-upgrade commit only HEAD still uses the old name.
+                if tree.get_name(MANIFEST).is_none() {
+                    let upgraded = safe_path(&root, MANIFEST)?.is_file() && ManifestUpgrade::SOURCES.iter().any(|source| {
+                        tree.get_name(source.filename()).filter(|e| e.filemode() == 0o100644)
+                            .and_then(|e| repo.find_blob(e.id()).ok()).is_some_and(|b| b.size() <= crate::manifest::MAX_BYTES
+                                && source.convert(b.content().to_vec()).is_ok())
+                    });
+                    ensure!(upgraded, "已有 Git 仓库没有 metadata.json，请选择独立文档库");
+                }
+            }
         }
         if let Ok(meta) = root.join(".git").symlink_metadata() { ensure!(meta.is_dir() && !meta.file_type().is_symlink(), "文档库需要独立的 .git 目录"); }
         Ok(())
@@ -142,7 +153,7 @@ impl LibraryRepo {
         let root = root.canonicalize()?;
         Self::check_location(&root)?;
         let existing = root.join(".git").is_dir().then(|| Repository::open(&root)).transpose()?;
-        write_rules(&root)?;
+        write_rules(&root, &RULE_FILES)?;
         let repo = if let Some(repo) = existing { repo } else {
             let mut options = git2::RepositoryInitOptions::new();
             options.initial_head("main").no_reinit(true).external_template(false);
@@ -633,7 +644,7 @@ impl LibraryRepo {
     }
 
     fn tree_manifest(&self, tree: &git2::Tree<'_>) -> Result<BTreeMap<String, Metadata>> {
-        let entry = tree.get_name(MANIFEST).context("提交中缺少 otter.json")?;
+        let entry = tree.get_name(MANIFEST).context("提交中缺少 metadata.json")?;
         Ok(manifest_entries(Manifest::parse(self.repo.find_blob(entry.id())?.content())?))
     }
 
@@ -888,7 +899,7 @@ fn tree_files(repo: &Repository, tree: &git2::Tree<'_>) -> Result<BTreeMap<Strin
 }
 
 fn validate_tree(repo: &Repository, files: &BTreeMap<String, Oid>) -> Result<()> {
-    let bytes = repo.find_blob(*files.get(MANIFEST).context("远端缺少 otter.json")?)?;
+    let bytes = repo.find_blob(*files.get(MANIFEST).context("远端缺少 metadata.json")?)?;
     let shared = Manifest::parse(bytes.content())
         .context("远端文档库格式不兼容")?;
     let entries = manifest_entries(shared);

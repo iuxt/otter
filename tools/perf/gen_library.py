@@ -186,6 +186,6 @@ for i, (title, body) in enumerate(docs):
         f.write(f"<title>{esc(title)}</title>\n{body}\n")
     t = t0 - i * 5400
     notes.append({"id": did, "title": title, "filename": f"{did}.xml", "createdAt": stamp(t - 86400 * 3), "updatedAt": stamp(t)})
-with open(f"{out}/otter.json", "w") as f:
+with open(f"{out}/metadata.json", "w") as f:
     json.dump({"version": 6, "notes": notes, "trash": []}, f, indent=2)
 print(f"{len(docs)} docs; big doc {n:,} chars in {ch} chapters")

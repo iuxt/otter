@@ -1,4 +1,4 @@
-//! Library storage: a document tree in otter.json, fixed Notes/<UUID> bodies.
+//! Library storage: a document tree in metadata.json, fixed Notes/<UUID> bodies.
 
 use crate::docxml;
 use crate::model::Document;
@@ -21,6 +21,8 @@ use crate::manifest::{FILE, Manifest, NOTES};
 pub use assets::{copy_attachment, linked_asset_path, markdown_asset_dir, write_image};
 pub(crate) use assets::{absolute_asset_suffix, explicit_owner, relative_asset_path};
 #[path = "virtual_store.rs"] mod virtual_store;
+#[path = "upgrade.rs"] mod upgrade;
+pub use upgrade::ManifestUpgrade;
 #[path = "purge.rs"] mod purge;
 #[cfg(test)] #[path = "virtual_tests.rs"] mod virtual_tests;
 
@@ -180,7 +182,7 @@ impl Settings {
     pub fn set_history_limit(&mut self, n: u32) { self.history_limit = Some(crate::versions::clamp_limit(n)); }
 }
 
-/// A document in the 回收站, as kept in otter.json.
+/// A document in the 回收站, as kept in metadata.json.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Trashed {
     pub meta: Meta,
@@ -228,7 +230,7 @@ pub struct Store {
     parsed: HashMap<String, (std::time::SystemTime, u64, Parsed)>,
     parsed_disk: ParsedDisk,
     root: PathBuf,
-    /// Every document by its stable UUID; otter.json
+    /// Every document by its stable UUID; metadata.json
     /// stores the tree while document links remain relative file paths.
     index: HashMap<String, Meta>,
     trash: HashMap<String, Trashed>,
@@ -497,7 +499,7 @@ impl Store {
 
     /// Recognize library directories so an unsupported format can be reported.
     pub fn is_library(dir: &Path) -> bool {
-        dir.join(FILE).symlink_metadata().is_ok()
+        dir.join(FILE).symlink_metadata().is_ok() || ManifestUpgrade::SOURCES.iter().any(|s| dir.join(s.filename()).symlink_metadata().is_ok())
     }
 
     /// The pointer to a library outside Documents; per user, never synced.
@@ -552,7 +554,11 @@ impl Store {
     }
 
     pub(crate) fn lock(root: &Path) -> Result<WriteLock> {
-        let path = crate::git::safe_path(root, ".otter/.lock")?;
+        Self::lock_at(root, ".otter/.lock")
+    }
+
+    fn lock_at(root: &Path, name: &str) -> Result<WriteLock> {
+        let path = crate::git::safe_path(root, name)?;
         std::fs::create_dir_all(path.parent().unwrap())?;
         let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         file.lock()?;
@@ -565,10 +571,11 @@ impl Store {
         let manifest = crate::git::safe_path(root, FILE)?;
         if let Err(e) = manifest.symlink_metadata() {
             if e.kind() != std::io::ErrorKind::NotFound { return Err(e.into()); }
+            anyhow::ensure!(ManifestUpgrade::detect(root)?.is_none(), "请先升级文档库清单");
             // A missing manifest must not initialize over existing library data.
             let existing = [NOTES, IMAGE, FILES, DRAWING, ".otter/index.json", "index.json"].iter()
                 .any(|p| root.join(p).symlink_metadata().is_ok());
-            anyhow::ensure!(!existing, "缺少文档库清单 otter.json");
+            anyhow::ensure!(!existing, "缺少文档库清单 metadata.json");
             save_json(&manifest, &Manifest::default())?;
         }
         Ok(lock)
@@ -1742,7 +1749,7 @@ mod tests {
         assert!(list[0].meta.pinned);
         assert!(!lib.0.join(".otter/format.json").exists());
         let names: Vec<String> = std::fs::read_dir(&lib.0).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        assert_eq!({ let mut n = names; n.sort(); n }, [".otter", "Notes", "otter.json"]);
+        assert_eq!({ let mut n = names; n.sort(); n }, [".otter", "Notes", "metadata.json"]);
     }
 
     #[test]

@@ -580,7 +580,7 @@ impl MergePlan {
         manifest.validate().context("合并后的文档层级无效")?;
         // Avoid leaving a formatting-only change when the chosen metadata matches an input.
         for source in self.sources {
-            let id = repo.repo.find_tree(source)?.get_name(MANIFEST).context("缺少文档库清单 otter.json")?.id();
+            let id = repo.repo.find_tree(source)?.get_name(MANIFEST).context("缺少文档库清单 metadata.json")?.id();
             let mut original = Manifest::parse(repo.repo.find_blob(id)?.content())?;
             original.notes.sort_by(|a, b| a.id.cmp(&b.id));
             original.trash.sort_by(|a, b| a.id.cmp(&b.id));

@@ -499,7 +499,7 @@ fn drawing_delete_choices_survive_moves_and_preserve_adjacent_edits() {
         let mut doc = local.load(&p.id).unwrap();
         if moved {
             doc.blocks.rotate_right(1);
-            // Isolate the move from a timestamp change in otter.json.
+            // Isolate the move from a timestamp change in metadata.json.
             fs::write(local.file_path(&p.id).unwrap(), crate::docxml::serialize(&doc)).unwrap();
         }
         fs::write(p.second.0.join(path), b"new scene").unwrap();

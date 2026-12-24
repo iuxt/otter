@@ -144,11 +144,34 @@ pub(crate) fn start(scripted: bool, into: Option<&mut Window>, cx: &mut App) -> 
     Ok(took)
 }
 
-struct LibraryOpenError { root: String, causes: Vec<String>, focus: FocusHandle }
+fn upgrade_detail(root: &std::path::Path, upgrade: store::ManifestUpgrade) -> String {
+    localized_format!("将 {} 的 {} 升级为第 6 版 metadata.json，原清单备份到 .otter/{}.bak。请先关闭旧版应用，升级后旧版将无法打开此库。",
+        "Upgrade the manifest in {} from {} to version 6 as metadata.json. The original will be saved in .otter/{}.bak. Close the old app first. It cannot open the upgraded library.",
+        root.display(), upgrade.filename(), upgrade.filename())
+}
+
+struct LibraryOpenError { root: std::path::PathBuf, causes: Vec<String>, focus: FocusHandle, upgrade: Option<store::ManifestUpgrade>, scripted: bool }
 
 impl Render for LibraryOpenError {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use theme::Theme;
+        use settings::tr;
+        let mut buttons = div().flex().gap(px(8.)).justify_end();
+        if let Some(upgrade) = self.upgrade {
+            buttons = buttons.child(ui::secondary_button("library-error-close", "取消").on_click(|_, window, _| window.remove_window()))
+                .child(ui::primary_button("library-upgrade", tr("升级并打开", "Upgrade and Open")).on_click(cx.listener(move |w, _, window, cx| {
+                    match upgrade.apply(&w.root).and_then(|_| start(w.scripted, None, cx)) {
+                        Ok(_) => window.remove_window(),
+                        Err(e) => {
+                            w.upgrade = None;
+                            w.causes = e.chain().map(|cause| settings::diagnostic(&cause.to_string())).collect();
+                            cx.notify();
+                        }
+                    }
+                })));
+        } else {
+            buttons = buttons.child(ui::primary_button("library-error-close", "确定").on_click(|_, window, _| window.remove_window()));
+        }
         div().size_full().flex().flex_col().gap(px(14.)).p(px(24.))
             .bg(Theme::bg_body()).text_color(Theme::text()).font_family(theme::UI_FONT)
             .track_focus(&self.focus)
@@ -156,19 +179,20 @@ impl Render for LibraryOpenError {
                 if matches!(ev.keystroke.key.as_str(), "enter" | "escape") { window.remove_window(); }
             })
             .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD)
-                .child(settings::tr("无法打开文档库", "Could not open the library")))
+                .child(if self.upgrade.is_some() { tr("升级文档库？", "Upgrade library?") } else { tr("无法打开文档库", "Could not open the library") }))
             .child(div().id("library-error-detail").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(8.))
                 .text_size(px(13.)).text_color(Theme::text_caption())
-                .child(self.root.clone()).children(self.causes.iter().cloned().map(|cause| div().child(cause))))
-            .child(div().flex().justify_end().child(ui::primary_button("library-error-close", "确定")
-                .on_click(|_, window, _| window.remove_window())))
+                .child(if let Some(upgrade) = self.upgrade { upgrade_detail(&self.root, upgrade) } else { self.root.display().to_string() })
+                .children(self.causes.iter().cloned().map(|cause| div().child(cause))))
+            .child(buttons)
     }
 }
 
 fn show_library_open_error(root: &std::path::Path, err: &anyhow::Error, scripted: bool, cx: &mut App) {
-    logging::write(&format!("ERROR 无法打开文档库 / Could not open the library: {err:#} (log: {})", logging::path().display()));
-    let root = root.display().to_string();
-    let causes = err.chain().map(|cause| settings::diagnostic(&cause.to_string())).collect();
+    let upgrade = store::ManifestUpgrade::detect(root).ok().flatten();
+    if upgrade.is_none() { logging::write(&format!("ERROR 无法打开文档库 / Could not open the library: {err:#} (log: {})", logging::path().display())); }
+    let root = root.to_owned();
+    let causes = if upgrade.is_some() { vec![] } else { err.chain().map(|cause| settings::diagnostic(&cause.to_string())).collect() };
     let bounds = Bounds::centered(None, size(px(520.), px(270.)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -183,7 +207,7 @@ fn show_library_open_error(root: &std::path::Path, err: &anyhow::Error, scripted
         cx.new(|cx| {
             let focus = cx.focus_handle();
             focus.focus(window);
-            LibraryOpenError { root, causes, focus }
+            LibraryOpenError { root, causes, focus, upgrade, scripted }
         })
     }) {
         logging::write(&format!("ERROR could not show the library error: {e:#}"));

@@ -414,7 +414,11 @@ impl Workspace {
                 false,
             ),
             Confirm::Refs { show: true, .. } => (crate::settings::text("是否显示引用列表？").to_string(), crate::settings::text("选择显示后，协作者可再次查看本文的引用列表。").to_string(), crate::settings::text("显示"), false),
-            Confirm::SwitchLibrary(root) => (
+            Confirm::SwitchLibrary { root, upgrade: Some(upgrade) } => (
+                crate::settings::tr("升级并换用这个文档库？", "Upgrade and switch to this library?").to_string(),
+                crate::upgrade_detail(root, *upgrade), crate::settings::tr("升级并重启", "Upgrade and Restart"), false,
+            ),
+            Confirm::SwitchLibrary { root, upgrade: None } => (
                 crate::settings::tr("换用这个文档库？", "Switch to this library?").to_string(),
                 crate::localized_format!("Otter 会保存当前文档并重启，然后打开 {}。原来的文档库留在原处，不会移动或删除，之后可以再换回来。", "Otter saves the open document, restarts and opens {}. The current library stays where it is, nothing is moved or deleted, and you can switch back later.", root.display()),
                 crate::settings::tr("切换并重启", "Switch and Restart"),
@@ -446,7 +450,7 @@ impl Workspace {
         let ok = primary_button("confirm-ok", action);
         let ok = if danger { ok.bg(Theme::danger()).hover(|s| s.bg(theme::c(craft::R600))).active(|s| s.bg(theme::c(craft::R700))) } else { ok };
         let dialog = dialog("confirm-dialog")
-            .w(px(if matches!(c, Confirm::SaveFailed | Confirm::SwitchLibrary(_)) { 520. } else { 400. }))
+            .w(px(if matches!(c, Confirm::SaveFailed | Confirm::SwitchLibrary { .. }) { 520. } else { 400. }))
             .px(px(24.))
             .pt(px(20.))
             .pb(px(24.))
@@ -512,7 +516,7 @@ impl Workspace {
                                 w.set_refs_hidden(!show, cx);
                             }
                             Confirm::SaveFailed => w.resolve_save_failed(true, window, cx),
-                            Confirm::SwitchLibrary(root) => cx.defer(move |cx| crate::app::switch_library(root, cx)),
+                            Confirm::SwitchLibrary { root, upgrade } => cx.defer(move |cx| crate::app::switch_library(root, upgrade, cx)),
                             Confirm::Import { paths, target } => w.import_dropped(paths, target, window, cx),
                         }
                         cx.notify();

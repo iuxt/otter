@@ -41,7 +41,7 @@ def library(root, docs):
         (root / f"Notes/{key}.{ext}").write_text(text)
         notes.append({"id": key, "title": title, "filename": f"{key}.{ext}", "parentId": None,
                       "options": {"root_order": i, "created": 1794900000, "modified": 1794900000}})
-    (root / "otter.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
+    (root / "metadata.json").write_text(json.dumps({"version": 6, "notes": notes, "trash": []}))
 
 
 def main():
@@ -54,7 +54,7 @@ def main():
     if (root / "results.json").exists():
         parser.error("results.json already exists; choose a fresh output directory")
     seed = root / "million-seed"
-    if not (seed / "otter.json").is_file():
+    if not (seed / "metadata.json").is_file():
         subprocess.run([sys.executable, str(HERE / "gen_library.py"), str(seed)], check=True)
     million = max((seed / "Notes").glob("*.xml"), key=lambda p: p.stat().st_size).read_text()
     million = re.sub(r"^<title>.*?</title>\s*", "", million)

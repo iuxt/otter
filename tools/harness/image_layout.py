@@ -20,7 +20,7 @@ source = work / "source"
 (source / ".otter/preferences.json").write_text(json.dumps({
     "theme": "craft", "appearance": "light", "english": True, "quick_hotkey": False,
 }))
-(source / "otter.json").write_text(json.dumps({"version": 6, "notes": [{
+(source / "metadata.json").write_text(json.dumps({"version": 6, "notes": [{
     "id": note, "title": "Image layout", "filename": f"{note}.xml", "parentId": None,
     "options": {"opened": 1},
 }], "trash": []}))
