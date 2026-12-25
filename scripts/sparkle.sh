@@ -13,10 +13,16 @@ fi
 echo "$sha  $archive" | shasum -a 256 -c - >&2
 # Keep the SDK path stable so repeated builds can reuse Cargo's LTO output.
 sdk="$PWD/sdk-$version"
-if [[ ! -x "$sdk/bin/sign_update" || ! -d "$sdk/Sparkle.framework" || ! -f "$sdk/LICENSE" ]]; then
+sdk_ready() {
+  [[ -f "$1/bin/sign_update" && -x "$1/bin/sign_update" && -f "$1/Sparkle.framework/Sparkle" && -f "$1/LICENSE" ]]
+}
+if ! sdk_ready "$sdk"; then
   stage=$(mktemp -d "$PWD/sdk.XXXXXXXX")
   trap 'rm -rf "$stage"' EXIT
   tar -xf "$archive" -C "$stage" ./Sparkle.framework ./bin ./LICENSE
+  sdk_ready "$stage" || { echo "Incomplete Sparkle SDK in $archive" >&2; exit 1; }
+  # A partial cache would make mv nest the new SDK inside the old one.
+  rm -rf "$sdk"
   mv "$stage" "$sdk"
 fi
 printf '%s\n' "$sdk"

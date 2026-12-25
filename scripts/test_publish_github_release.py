@@ -89,6 +89,30 @@ class ReleaseTests(unittest.TestCase):
         self.assertFalse((self.root / "out").exists())
 
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("SPARKLE_DIR"), "requires Sparkle SDK")
+    def test_sparkle_repairs_partial_cache(self):
+        sdk = Path(os.environ["SPARKLE_DIR"])
+        archive = sdk.with_name(sdk.name.replace("sdk-", "Sparkle-") + ".tar.xz")
+        if not archive.is_file():
+            self.skipTest("requires the cached Sparkle archive")
+        cache = self.root / "sparkle"
+        cache.mkdir()
+        shutil.copyfile(archive, cache / archive.name)
+
+        def install():
+            result = subprocess.run([release.ROOT / "scripts/sparkle.sh"], check=True, capture_output=True,
+                                    text=True, env={**os.environ, "CARGO_TARGET_DIR": str(self.root)})
+            return Path(result.stdout.strip())
+
+        installed = install()
+        self.assertEqual(installed.resolve(), (cache / sdk.name).resolve())
+        tool = installed / "bin/sign_update"
+        tool.unlink()
+        self.assertEqual(install(), installed)
+        self.assertTrue(os.access(tool, os.X_OK))
+        self.assertTrue((installed / "Sparkle.framework/Sparkle").is_file())
+        self.assertTrue((installed / "LICENSE").is_file())
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("SPARKLE_DIR"), "requires Sparkle SDK")
     def test_signed_feeds_and_archive_integrity(self):
         from sparkle_feed import Signer
         keys = subprocess.run(["swift", "-e", """
