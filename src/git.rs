@@ -1,11 +1,13 @@
 //! Library Git settings. All repository and network work runs off the UI thread.
-use crate::{app::Workspace, editor::core::Core, input::{TextField, TextFieldEvent}, settings::tr, theme::{self, Theme}, ui};
+use crate::{app::Workspace, editor::core::Core, input::{TextField, TextFieldEvent}, settings::tr, shared_store::{FileTaskGuard, SharedStore}, theme::{self, Theme}, ui};
 use async_lock::Mutex;
-use fdl_core::git::{Auth, Config, LibraryRepo, Status, StatusCache, MergePlan, MergeChoice, PullResult};
+use fdl_core::git::{Auth, Config, LibraryRepo, Status, StatusCache, MergePlan, MergeChoice};
 use gpui::{prelude::FluentBuilder, *};
 use std::{collections::{BTreeMap, BTreeSet, HashMap}, sync::Arc, time::Duration};
 
 mod auto_pull;
+mod sync;
+pub(crate) use sync::SyncAction;
 pub(crate) use auto_pull::{start_auto_pull, pull_pending, pull_hint};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,7 +31,7 @@ pub(crate) struct GitPanel {
 }
 
 #[derive(Clone)]
-pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, Push, Pull, Merge(Arc<MergePlan>, Vec<MergeChoice>, String), StageAll, UnstageAll, Stage(String), Unstage(String), Discard(String) }
+pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, StageAll, UnstageAll, Stage(String), Unstage(String), Discard(String) }
 
 #[derive(Default)]
 struct SettingsWrite {
@@ -41,6 +43,28 @@ impl Global for SettingsWrite {}
 pub(crate) fn pending_settings(cx: &App) -> Option<Arc<Mutex<()>>> {
     let tail = cx.try_global::<SettingsWrite>()?.tail.as_ref()?;
     tail.try_lock().is_none().then(|| tail.clone())
+}
+
+type Baselines = HashMap<String, Arc<String>>;
+
+// Recheck every open window after the download, including tabs opened mid-transfer.
+fn begin_pull(manual: bool, cx: &mut App) -> Option<(FileTaskGuard, Baselines, crate::store::Store)> {
+    let store = cx.global::<SharedStore>().clone();
+    if store.file_task_busy() { return None }
+    let mut baselines = HashMap::new();
+    for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) {
+        handle.update(cx, |w, _, cx| {
+            if w.unsaved || (!manual && w.git.as_ref().is_some_and(|p| p.merge.is_some())) || w.history.is_some() || w.drawing_open(cx) || w.tree_writes_pending() || w.file_history.busy
+                || w.rename.is_some() || w.move_dlg.is_some() || w.confirm.is_some()
+                || w.editor.as_ref().is_some_and(|e| e.read(cx).marked.is_some()) { return None }
+            if let Some(id) = &w.current && let Some(body) = store.edit_baseline(id) { baselines.insert(id.clone(), body); }
+            Some(())
+        }).ok().flatten()?;
+    }
+    let guard = store.begin_file_task()?;
+    let writer = store.tree_writer();
+    cx.refresh_windows();
+    Some((guard, baselines, writer))
 }
 
 impl GitPanel {
@@ -143,35 +167,47 @@ impl Workspace {
         }).detach();
     }
 
-    pub(crate) fn git_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn git_busy(&self, cx: &App) -> bool {
+        sync::sync_busy(cx) || self.store.file_task_busy() || self.tree_writes_pending()
+    }
+
+    fn when_git_ready(&mut self, window: &mut Window, cx: &mut Context<Self>,
+        run: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static) {
+        if self.git_busy(cx) { return }
         if let Some(pending) = pending_settings(cx) {
             cx.spawn_in(window, async move |this, cx| {
                 drop(pending.lock().await);
-                let _ = this.update_in(cx, |w, window, cx| w.git_action(action, window, cx));
+                let _ = this.update_in(cx, |w, window, cx| w.when_git_ready(window, cx, run));
             }).detach();
             return;
         }
-        if self.store.file_task_busy() || self.tree_writes_pending() { return }
-        if matches!(action, Action::Pull) && let Some(panel) = &mut self.git && panel.merge.is_some() {
-            panel.switch_git_view(GitView::Remote);
-            cx.notify();
-            return
-        }
+        self.init_git_panel(cx);
+        run(self, window, cx);
+    }
+
+    fn flush_git_windows(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<Vec<String>> {
         self.close_history(cx);
-        if !self.flush(cx) { return }
+        if !self.flush(cx) { return None }
         // Save all same-library windows before the worker takes the write lock.
         let mut open_ids: Vec<_> = self.current.iter().cloned().collect();
         for handle in cx.windows().into_iter().filter(|h| h.window_id() != window.window_handle().window_id()).filter_map(|h| h.downcast::<Workspace>()) {
             let Ok((true, id)) = handle.update(cx, |w, _, cx| { w.close_history(cx); (w.flush(cx), w.current.clone()) }) else {
-                self.show_toast_kind(ui::ToastKind::Error, tr("其他窗口有未保存的修改", "Another window has unsaved changes"), cx); return;
+                self.show_toast_kind(ui::ToastKind::Error, tr("其他窗口有未保存的修改", "Another window has unsaved changes"), cx); return None;
             };
             open_ids.extend(id);
         }
+        Some(open_ids)
+    }
+
+    pub(crate) fn git_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        self.when_git_ready(window, cx, move |w, window, cx| w.run_local_git(action, window, cx));
+    }
+
+    fn run_local_git(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(open_ids) = self.flush_git_windows(window, cx) else { return };
         let baselines = open_ids.into_iter().filter_map(|id| self.store.edit_baseline(&id).map(|body| (id, body))).collect::<HashMap<_, _>>();
-        self.init_git_panel(cx);
         let saved_minutes = auto_pull::settings(cx).0;
         let panel = self.git.as_mut().unwrap();
-        let pulling = matches!(action, Action::Pull | Action::Merge(..));
         let enabling = matches!(action, Action::Enable);
         if enabling { panel.settings_errors.remove("repository"); }
         let refresh = if let Action::Refresh { report_error } = action { Some(report_error) } else { None };
@@ -193,8 +229,6 @@ impl Workspace {
             let mut restored = BTreeSet::new();
             let mut refresh_all = false;
             let mut adopt_tree = false;
-            let mut sync_error = None;
-            let mut plan = None;
             let result = (|| -> anyhow::Result<_> {
                 if enabling { writer.enable_git()?; }
                 let repo = LibraryRepo::open(writer.library_root())?;
@@ -210,23 +244,6 @@ impl Workspace {
                         else { tr("内容没有变化，无需新增提交", "No changes; no commit needed").to_string() }
                     },
                     Action::Refresh { .. } => String::new(),
-                    Action::Push => { repo.push(&auth)?; tr("已推送到远端", "Pushed to remote").to_string() },
-                    Action::Pull => match writer.git_pull_or_plan(&auth) {
-                        Ok(PullResult::Review(review)) => { plan = Some(review); String::new() },
-                        Ok(PullResult::Updated(changed)) => {
-                            refresh_all = changed;
-                            adopt_tree = changed;
-                            tr("已与远端同步", "Up to date with remote").to_string()
-                        },
-                        Err(error) => { sync_error = Some(format!("{error:#}")); String::new() },
-                    },
-                    Action::Merge(review, choices, message) => {
-                        writer.git_merge(&review, &choices, &message, &auth)?;
-                        refresh_all = true;
-                        adopt_tree = true;
-                        if review.is_draft() { tr("已拉取远程更新", "Pulled remote changes").to_string() }
-                        else { tr("已合并并提交到本地", "Merged and committed locally").to_string() }
-                    },
                     Action::StageAll => { writer.git_stage_all(true)?; String::new() },
                     Action::UnstageAll => { writer.git_stage_all(false)?; String::new() },
                     Action::Stage(path) => { writer.git_stage(&path, true)?; String::new() },
@@ -240,14 +257,14 @@ impl Workspace {
                     },
                 };
                 let status = if let Some(cache) = &mut status_cache { Some(repo.status_cached(cache)?) }
-                    else if sync_error.is_some() || refresh_all { repo.status().ok() } else { Some(repo.status()?) };
+                    else if refresh_all { repo.status().ok() } else { Some(repo.status()?) };
                 Ok((status, notice))
             })().map_err(|e| format!("{e:#}"));
-            (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache, plan)
+            (writer, result, restored, adopt_tree, refresh_all, saved, status_cache)
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (writer, result, restored, adopt_tree, refresh_all, saved, sync_error, status_cache, plan) = task.await;
+            let (writer, result, restored, adopt_tree, refresh_all, saved, status_cache) = task.await;
             if let Some((config, auth)) = saved {
                 let _ = AsyncApp::update(cx, |cx| auto_pull::configure(&config, auth, cx));
                 let _ = this.update(cx, |w, _| { if let Some(panel) = &mut w.git { panel.auto_pull_minutes = None; } });
@@ -258,14 +275,7 @@ impl Workspace {
                 let status_loaded = result.is_ok();
                 match result {
                     Ok((status, notice)) => {
-                        if let Some(panel) = w.git.as_mut() {
-                            panel.set_status(status);
-                            if pulling && sync_error.is_none() {
-                                auto_pull::mark_pending(plan.is_some(), cx);
-                                panel.merge = plan.map(|plan| crate::git_panel::MergeReview::new(plan, cx));
-                                panel.switch_git_view(GitView::Remote);
-                            }
-                        }
+                        if let Some(panel) = w.git.as_mut() { panel.set_status(status); }
                         if !notice.is_empty() { w.show_toast(&notice, cx); }
                     },
                     Err(error) => {
@@ -277,21 +287,11 @@ impl Workspace {
                         }
                     },
                 }
-                if let Some(error) = sync_error {
-                    w.show_toast_kind(ui::ToastKind::Error, &crate::settings::diagnostic(&error), cx);
-                }
                 if refresh_all || !restored.is_empty() {
                     let paths = (!refresh_all).then_some(&restored);
                     w.refresh_after_git(paths, &baselines, window, cx);
                     for handle in cx.windows().into_iter().filter(|h| h.window_id() != window.window_handle().window_id()).filter_map(|h| h.downcast::<Workspace>()) {
-                        let _ = handle.update(cx, |other, window, cx| {
-                            other.refresh_after_git(paths, &baselines, window, cx);
-                            if pulling && let Some(panel) = &mut other.git {
-                                panel.merge = None;
-                                panel.set_status(w.git.as_ref().and_then(|p| p.status.clone()));
-                                other.reload_git_preview(window, cx);
-                            }
-                        });
+                        let _ = handle.update(cx, |other, window, cx| other.refresh_after_git(paths, &baselines, window, cx));
                     }
                 }
                 w.reload_git_preview(window, cx);
@@ -340,7 +340,7 @@ impl Workspace {
         }).detach();
     }
 
-    fn refresh_after_git(&mut self, restored: Option<&BTreeSet<String>>, baselines: &HashMap<String, Arc<String>>, window: &mut Window, cx: &mut Context<Self>) {
+    fn refresh_after_git(&mut self, restored: Option<&BTreeSet<String>>, baselines: &Baselines, window: &mut Window, cx: &mut Context<Self>) {
         self.entries = self.store.list(); self.sort();
         if !self.unsaved && let Some(id) = self.current.clone() {
             if let Some(entry) = self.entries.iter().find(|e| e.id == id) {

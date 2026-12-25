@@ -167,7 +167,7 @@ impl Workspace {
     pub(super) fn render_merge(&self, m: &MergeReview, cx: &mut Context<Self>) -> Div {
         let items = m.plan.conflicts();
         let done = m.confirmed.iter().filter(|&&b| b).count();
-        let busy = self.store.file_task_busy() || self.tree_writes_pending();
+        let busy = self.git_busy(cx);
         let mut list = div().id("git-merge-list").flex_1().min_h_0().overflow_y_scroll().px(px(8.));
         for (i, item) in items.iter().enumerate() {
             let selected = m.step == Step::Edit(i);
@@ -232,8 +232,8 @@ impl Workspace {
                             .when(!enabled, |d| d.opacity(0.45)).when(enabled, |d| d.on_click(cx.listener(|w, _, window, cx| {
                                 let Some(m) = w.merge_mut() else { return };
                                 let Some(choices) = m.choices.iter().cloned().collect::<Option<Vec<_>>>() else { return };
-                                let action = Action::Merge(m.plan.clone(), choices, m.message.read(cx).text.clone());
-                                w.git_action(action, window, cx);
+                                let action = SyncAction::Merge(m.plan.clone(), choices, m.message.read(cx).text.clone());
+                                w.git_sync(action, window, cx);
                             }))));
                 } else {
                     footer = footer.child(div()).child(ui::primary_button("merge-resolve", tr("解决冲突", "Resolve conflicts"))

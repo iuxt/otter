@@ -1,5 +1,5 @@
 use super::*;
-use crate::shared_store::SharedStore;
+use super::sync::sync_busy;
 use fdl_core::git::{Diverged, DraftConflict, PreparedPull};
 use std::time::Duration;
 
@@ -82,7 +82,7 @@ fn schedule(cx: &mut App) {
 
 fn start_attempt(cx: &mut App) {
     let store = cx.global::<SharedStore>();
-    if store.file_task_busy() { return schedule(cx) }
+    if sync_busy(cx) || store.file_task_busy() { return schedule(cx) }
     let root = store.library_root();
     let state = cx.global_mut::<AutoPull>();
     state.running = true;
@@ -92,7 +92,7 @@ fn start_attempt(cx: &mut App) {
         let result: anyhow::Result<bool> = async {
             let Some(pull) = task.await? else { return Ok(true) };
             let Some(task) = cx.update(|cx| {
-                if cx.global::<AutoPull>().revision != revision { return None }
+                if sync_busy(cx) || cx.global::<AutoPull>().revision != revision { return None }
                 apply_when_idle(pull, cx)
             })? else { return Ok(false) };
             let (guard, baselines, writer, status, result) = task.await;
@@ -109,21 +109,7 @@ fn start_attempt(cx: &mut App) {
 }
 
 fn apply_when_idle(pull: PreparedPull, cx: &mut App) -> Option<Task<ApplyResult>> {
-    let store = cx.global::<SharedStore>().clone();
-    if store.file_task_busy() { return None }
-    let mut baselines = HashMap::new();
-    for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) {
-        handle.update(cx, |w, _, cx| {
-            if w.unsaved || w.git.as_ref().is_some_and(|p| p.merge.is_some()) || w.history.is_some() || w.drawing_open(cx) || w.tree_writes_pending() || w.file_history.busy
-                || w.rename.is_some() || w.move_dlg.is_some() || w.confirm.is_some()
-                || w.editor.as_ref().is_some_and(|e| e.read(cx).marked.is_some()) { return None }
-            if let Some(id) = &w.current && let Some(body) = store.edit_baseline(id) { baselines.insert(id.clone(), body); }
-            Some(())
-        }).ok().flatten()?;
-    }
-    let guard = store.begin_file_task()?;
-    let mut writer = store.tree_writer();
-    cx.refresh_windows();
+    let (guard, baselines, mut writer) = begin_pull(false, cx)?;
     Some(cx.background_executor().spawn(async move {
         let result = writer.git_apply_auto_pull(pull);
         let status = if matches!(result, Ok(true)) || result.as_ref().is_err_and(|e| e.is::<DraftConflict>()) {
@@ -133,9 +119,9 @@ fn apply_when_idle(pull: PreparedPull, cx: &mut App) -> Option<Task<ApplyResult>
     }))
 }
 
-type ApplyResult = (crate::shared_store::FileTaskGuard, HashMap<String, Arc<String>>, crate::store::Store, Option<Status>, anyhow::Result<bool>);
+type ApplyResult = (FileTaskGuard, Baselines, crate::store::Store, Option<Status>, anyhow::Result<bool>);
 
-fn refresh_windows(writer: Option<crate::store::Store>, status: Option<Status>, baselines: &HashMap<String, Arc<String>>, cx: &mut App) {
+fn refresh_windows(writer: Option<crate::store::Store>, status: Option<Status>, baselines: &Baselines, cx: &mut App) {
     let changed = writer.is_some();
     if let Some(writer) = writer { cx.global::<SharedStore>().receive_tree(writer); }
     for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) {

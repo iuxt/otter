@@ -48,6 +48,11 @@ impl std::fmt::Display for DraftConflict {
 }
 impl std::error::Error for DraftConflict {}
 
+/// Only Apply needs exclusive access to the working tree.
+pub enum PullPlan { Current, Review(Arc<MergePlan>), Apply(Box<PullUpdate>) }
+
+pub struct PullUpdate { pull: PreparedPull, remote: Oid, index: Oid, next: Oid }
+
 pub enum PullResult { Updated(bool), Review(Arc<MergePlan>) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,21 +131,22 @@ impl LibraryRepo {
         Ok(Snapshot { notes, files, extra: manifest.extra })
     }
 
-    pub(crate) fn pull_or_plan(&self, auth: &Auth) -> Result<PullResult> {
-        let (config, target, trees) = self.fetch_pull(auth)?;
+    pub fn prepare_manual_pull(&self, auth: &Auth) -> Result<PullPlan> {
+        let (config, target) = self.fetch_pull(auth)?;
         let previous = self.head_oid();
         if previous == Oid::ZERO_SHA1 || previous == target.id() || self.repo.graph_descendant_of(target.id(), previous)?
             || self.repo.graph_descendant_of(previous, target.id())? {
-            return self.finish_pull(config, target, trees, auth, PULL_REFLOG)
+            let Some(pull) = self.prepare_pull(config, target, None, auth)? else { return Ok(PullPlan::Current) };
+            return self.plan_drafts(pull)
         }
         let ancestor = self.repo.merge_base(previous, target.id()).context("本地和远端没有可用于同步的共同历史")?;
         let base = self.repo.find_commit(ancestor)?.tree_id();
         let local = self.repo.find_commit(previous)?.tree_id();
         let remote = target.tree_id();
         self.download_assets(&config, auth, &target)?;
-        let pull = PreparedPull { root: self.root.clone(), config, previous, target: target.id(), local: trees };
+        let pull = PreparedPull { root: self.root.clone(), config, previous, target: target.id(), local: self.local_trees()? };
         let plan = self.merge_plan(&pull, MergeMode::Commits, base, local, remote)?;
-        Ok(PullResult::Review(Arc::new(plan)))
+        Ok(PullPlan::Review(Arc::new(plan)))
     }
 
     pub(super) fn local_trees(&self) -> Result<LocalTrees> {
@@ -156,31 +162,33 @@ impl LibraryRepo {
 
     // Replay the staged changes first, then the edits made since staging. Neither
     // tree becomes a commit, and no intermediate version is checked out.
-    pub(super) fn pull_with_drafts(&self, pull: &PreparedPull, reflog: &str) -> Result<PullResult> {
-        let base = self.repo.find_commit(pull.previous)?.tree_id();
+    pub(super) fn plan_drafts(&self, pull: PreparedPull) -> Result<PullPlan> {
         let target = self.repo.find_commit(pull.target)?.tree_id();
+        if pull.previous == Oid::ZERO_SHA1 {
+            return Ok(PullPlan::Apply(Box::new(PullUpdate { remote: pull.target, pull, index: target, next: target })))
+        }
+        let base = self.repo.find_commit(pull.previous)?.tree_id();
         let LocalTrees { index, working } = pull.local;
         let (index, next) = if base == target { (index, working) }
         else if base == index && base == working { (target, target) }
         else {
             self.cache_draft_assets(base, working)?;
             let plan = if index == working {
-                self.merge_plan(pull, MergeMode::Staged, base, index, target)?
+                self.merge_plan(&pull, MergeMode::Staged, base, index, target)?
             } else {
                 let staged = if index == base { target } else {
-                    let plan = self.merge_plan(pull, MergeMode::Staged, base, index, target)
+                    let plan = self.merge_plan(&pull, MergeMode::Staged, base, index, target)
                         .context(DraftConflict::IncompleteIndex)?;
                     ensure!(plan.conflicts.is_empty(), DraftConflict::Staged);
                     self.resolved_tree(&plan, &[])?
                 };
-                self.merge_plan(pull, MergeMode::Working { index: staged }, index, working, staged)?
+                self.merge_plan(&pull, MergeMode::Working { index: staged }, index, working, staged)?
             };
-            if !plan.conflicts.is_empty() { return Ok(PullResult::Review(Arc::new(plan))) }
+            if !plan.conflicts.is_empty() { return Ok(PullPlan::Review(Arc::new(plan))) }
             let next = self.resolved_tree(&plan, &[])?;
             (plan.result_index(next), next)
         };
-        self.apply_drafts(pull, index, next, reflog)?;
-        Ok(PullResult::Updated(true))
+        Ok(PullPlan::Apply(Box::new(PullUpdate { remote: pull.target, pull, index, next })))
     }
 
     // A conflict preview or a retained copy may need the original local bytes.
@@ -206,15 +214,24 @@ impl LibraryRepo {
         self.write_library_tree(files)
     }
 
-    fn apply_drafts(&self, pull: &PreparedPull, index: Oid, next: Oid, reflog: &str) -> Result<()> {
-        let working = self.read_worktree(false, None)?;
-        self.check_sync_branch()?;
-        ensure!(self.config()? == pull.config && self.head_oid() == pull.previous && self.index_tree()?.id() == pull.local.index
-            && working.id == pull.local.working, "同步期间本地文档库发生变化，请重试");
-        self.apply_pull_trees(pull, working, &self.repo.find_tree(index)?, &self.repo.find_tree(next)?, reflog)
+    pub(crate) fn apply_manual_update(&self, update: &PullUpdate) -> Result<()> {
+        ensure!(self.upstream(&format!("refs/remotes/origin/{}", update.pull.config.branch))? == Some(update.remote),
+            "同步期间本地文档库发生变化，请重试");
+        self.apply_update(update, PULL_REFLOG)
     }
 
-    pub(crate) fn apply_merge(&self, plan: &MergePlan, choices: &[MergeChoice], message: &str, auth: &Auth) -> Result<()> {
+    pub(super) fn apply_update(&self, update: &PullUpdate, reflog: &str) -> Result<()> {
+        let pull = &update.pull;
+        let working = if pull.previous == Oid::ZERO_SHA1 {
+            self.bootstrap_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?
+        } else { self.read_worktree(false, None)? };
+        self.check_sync_branch()?;
+        ensure!(self.root == pull.root && self.config()? == pull.config && self.head_oid() == pull.previous && self.index_tree()?.id() == pull.local.index
+            && working.id == pull.local.working, "同步期间本地文档库发生变化，请重试");
+        self.apply_pull_trees(pull, working, &self.repo.find_tree(update.index)?, &self.repo.find_tree(update.next)?, reflog)
+    }
+
+    pub fn prepare_merge(&self, plan: &MergePlan, choices: &[MergeChoice], message: &str, auth: &Auth) -> Result<Box<PullUpdate>> {
         let pull = &plan.pull;
         ensure!(choices.len() == plan.conflicts.len(), "请先确认所有冲突");
         let config = self.config()?;
@@ -238,16 +255,18 @@ impl LibraryRepo {
         ensure!(self.download_branch(&config, auth)? == Some(pull.target), "合并期间版本已变化，请重新拉取");
         check()?;
         if plan.is_draft() {
-            return self.apply_drafts(&PreparedPull { config, ..pull.clone() }, plan.result_index(tree.id()), tree.id(), PULL_REFLOG)
+            return Ok(Box::new(PullUpdate { pull: PreparedPull { config, ..pull.clone() }, remote: pull.target,
+                index: plan.result_index(tree.id()), next: tree.id() }))
         }
         let author = Signature::now(&config.name, &config.email)?;
         let target = self.repo.commit(None, &author, &author, message.trim(), &tree,
             &[&self.repo.find_commit(pull.previous)?, &self.repo.find_commit(pull.target)?])?;
         let merged = PreparedPull { target, config, ..pull.clone() };
-        if let PullResult::Review(_) = self.pull_with_drafts(&merged, PULL_REFLOG)? {
+        let PullPlan::Apply(mut update) = self.plan_drafts(merged)? else {
             anyhow::bail!("未提交的修改与合并结果冲突，本地文档未更改")
-        }
-        Ok(())
+        };
+        update.remote = pull.target;
+        Ok(update)
     }
 
     // Drawing edits normally change only the LFS pointer. Deleting the last block

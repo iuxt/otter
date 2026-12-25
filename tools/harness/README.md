@@ -42,6 +42,8 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 
 `python3 tools/harness/git_sync.py` 打开临时文档库，验证本地 Git 和 LFS 规则自动初始化、Git 设置自动保存、提交和历史，核对 UUID 文件名、元数据、提交对象、令牌和只读预览。脚本离线运行，由应用处理 Git。
 
+`python3 tools/harness/git_background.py` 用延迟响应的本地 HTTP 服务验证推送和拉取期间可以从侧栏打开笔记并自动保存，在笔记页截图检查失败提示。
+
 `python3 tools/harness/git_ssh.py` 使用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、known_hosts 校验、LFS CA、双向 TLS、独立私钥路径、同名私钥回退和私钥不匹配、上传确认及推送 / 克隆 / 拉取；需要 Python `paramiko`，系统 Git 仅作为测试服务端。
 
 `python3 tools/harness/git_merge.py` 用系统 Git 在临时目录创建分叉的两个版本，验证应用内拉取、手动编辑、稍后处理、采用远程标题、双亲合并提交和远端保持不变。加上 `--draft` 验证有未提交修改时的冲突处理，确认拉取后分支指向远程版本，保留的本地修改仍未暂存。`--auto` 等待一分钟的定时器验证自动合并独立修改，`--auto --draft` 验证冲突提示和随后手动处理的流程。

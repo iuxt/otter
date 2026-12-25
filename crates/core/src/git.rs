@@ -14,7 +14,7 @@ mod staging;
 mod status_cache;
 mod sync;
 mod merge;
-pub use merge::{Diverged, DraftConflict, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullResult};
+pub use merge::{Diverged, DraftConflict, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullPlan, PullResult, PullUpdate};
 pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
 pub(crate) use staging::CommitScope;
@@ -501,17 +501,18 @@ impl LibraryRepo {
     pub fn pull(&self, auth: &Auth) -> Result<bool> { self.pull_with_log(auth, PULL_REFLOG) }
 
     fn pull_with_log(&self, auth: &Auth, reflog: &str) -> Result<bool> {
-        let (config, target, trees) = self.fetch_pull(auth)?;
-        match self.finish_pull(config, target, trees, auth, reflog)? {
-            PullResult::Updated(changed) => Ok(changed),
-            PullResult::Review(plan) => anyhow::bail!("同步冲突：{}", plan.conflicts()[0].title),
+        let (config, target) = self.fetch_pull(auth)?;
+        let Some(pull) = self.prepare_pull(config, target, None, auth)? else { return Ok(false) };
+        match self.plan_drafts(pull)? {
+            PullPlan::Apply(update) => { self.apply_update(&update, reflog)?; Ok(true) },
+            PullPlan::Review(plan) => anyhow::bail!("同步冲突：{}", plan.conflicts()[0].title),
+            PullPlan::Current => Ok(false),
         }
     }
 
-    fn fetch_pull(&self, auth: &Auth) -> Result<(Config, git2::Commit<'_>, LocalTrees)> {
+    fn fetch_pull(&self, auth: &Auth) -> Result<(Config, git2::Commit<'_>)> {
         self.check_sync_branch()?;
         let previous = self.head_oid();
-        let trees = self.local_trees()?;
         if previous == Oid::ZERO_SHA1 {
             ensure!(self.bootstrap_worktree()?.is_some(), "本地文档库没有共同历史，请先备份本地文档");
         }
@@ -523,18 +524,7 @@ impl LibraryRepo {
         }
         let target = self.repo.find_reference(&format!("refs/remotes/origin/{}", config.branch))?.peel_to_commit()?;
         ensure!(self.config()? == config && self.head_oid() == previous, "同步期间本地文档库发生变化，请重试");
-        Ok((config, target, trees))
-    }
-
-    fn finish_pull(&self, config: Config, target: git2::Commit<'_>, trees: LocalTrees, auth: &Auth, reflog: &str) -> Result<PullResult> {
-        let Some(pull) = self.prepare_pull(config, target, trees, auth)? else { return Ok(PullResult::Updated(false)) };
-        if pull.previous != Oid::ZERO_SHA1 { return self.pull_with_drafts(&pull, reflog) }
-        self.check_sync_branch()?;
-        let working = self.bootstrap_worktree()?.context("拉取期间本地内容发生变化，未覆盖文章")?;
-        ensure!(self.config()? == pull.config && self.head_oid() == pull.previous && self.index_tree()?.id() == trees.index
-            && working.id == trees.working, "同步期间本地文档库发生变化，请重试");
-        self.apply_pull(&pull, working, reflog)?;
-        Ok(PullResult::Updated(true))
+        Ok((config, target))
     }
 
     /// Download and validate objects without locking or changing the working tree.
@@ -548,7 +538,7 @@ impl LibraryRepo {
         if previous == Oid::ZERO_SHA1 && self.bootstrap_worktree()?.is_none() { return Ok(None) }
         let Some(target) = self.download_branch(&config, auth)? else { return Ok(None) };
         if self.config()? != config || self.head_oid() != previous { return Ok(None) }
-        self.prepare_pull(config, self.repo.find_commit(target)?, trees, auth)
+        self.prepare_pull(config, self.repo.find_commit(target)?, Some(trees), auth)
     }
 
     fn download_branch(&self, config: &Config, auth: &Auth) -> Result<Option<Oid>> {
@@ -566,7 +556,7 @@ impl LibraryRepo {
         self.repo.head().ok().and_then(|h| h.target()).unwrap_or(Oid::ZERO_SHA1)
     }
 
-    fn prepare_pull(&self, config: Config, target: git2::Commit<'_>, local: LocalTrees, auth: &Auth) -> Result<Option<PreparedPull>> {
+    fn prepare_pull(&self, config: Config, target: git2::Commit<'_>, local: Option<LocalTrees>, auth: &Auth) -> Result<Option<PreparedPull>> {
         let previous = self.head_oid();
         if previous == target.id() { return Ok(None) }
         if previous != Oid::ZERO_SHA1 {
@@ -579,6 +569,9 @@ impl LibraryRepo {
         let before = (previous != Oid::ZERO_SHA1).then(|| self.repo.find_commit(previous)?.tree()).transpose()?;
         self.validate_commit_assets(&files, before.as_ref())?;
         self.download_assets(&config, auth, &target)?;
+        // Manual pulls include edits saved during the transfer. Automatic pulls
+        // keep their pre-download snapshot and skip a changed worktree.
+        let local = match local { Some(trees) => trees, None => self.local_trees()? };
         Ok(Some(PreparedPull { root: self.root.clone(), config, previous, target: target.id(), local }))
     }
 
@@ -605,9 +598,10 @@ impl LibraryRepo {
             self.apply_pull(&pull, working, PULL_REFLOG)?;
             return Ok(true)
         }
-        match self.pull_with_drafts(&pull, PULL_REFLOG)? {
-            PullResult::Updated(changed) => Ok(changed),
-            PullResult::Review(_) => Err(DraftConflict::Working.into()),
+        match self.plan_drafts(pull)? {
+            PullPlan::Apply(update) => { self.apply_update(&update, PULL_REFLOG)?; Ok(true) },
+            PullPlan::Review(_) => Err(DraftConflict::Working.into()),
+            PullPlan::Current => Ok(false),
         }
     }
 

@@ -495,7 +495,7 @@ fn commits_reject_cross_document_assets_in_inline_files_and_links() {
     let signature = Signature::now("Test", "test@example.invalid").unwrap();
     let incoming = repo.repo.commit(None, &signature, &signature, "foreign reference", &tree, &[&head]).unwrap();
     let incoming = repo.repo.find_commit(incoming).unwrap();
-    let error = repo.prepare_pull(repo.config().unwrap(), incoming, repo.local_trees().unwrap(), &Auth::default()).err().unwrap();
+    let error = repo.prepare_pull(repo.config().unwrap(), incoming, None, &Auth::default()).err().unwrap();
     assert!(error.to_string().contains("不属于该文档"));
     assert_eq!(repo.head_oid(), head.id());
 }

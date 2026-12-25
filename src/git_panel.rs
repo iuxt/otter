@@ -6,7 +6,7 @@ mod merge;
 pub(super) use merge::MergeReview;
 pub(super) use history::GitHistory;
 
-use crate::{app::{View, Workspace}, git::{Action, GitPanel, GitView}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};
+use crate::{app::{View, Workspace}, git::{Action, GitPanel, GitView, SyncAction}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};
 use fdl_core::{diff::{DiffChange, Kind}, git::{Change, ChangePreview, LibraryRepo, MANIFEST, CommitRange, SourceDiff, Status}, manifest::NOTES, store::{DRAWING, FILES, IMAGE, ManifestUpgrade}};
 use gpui::{prelude::FluentBuilder, *};
 use std::{cell::Cell, collections::{BTreeMap, HashMap}, rc::Rc, sync::Arc};
@@ -539,7 +539,7 @@ impl Workspace {
         let count = p.files.rows.len();
         let staged = p.files.staged;
         let unstaged = p.files.unstaged;
-        let busy = self.store.file_task_busy() || self.tree_writes_pending();
+        let busy = self.git_busy(cx);
         let has_changes = status.is_some_and(|s| !s.changes.is_empty());
         let can_commit = !remote && has_changes && !busy;
         let selected_label = p.selected.as_deref().and_then(|path| p.files.name(path));
@@ -580,9 +580,9 @@ impl Workspace {
                         .when(staged > 0 && !busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::UnstageAll, window, cx))))))
                 .child(tool_group()
                     .child(sync_tool("git-panel-push", Tool::Push, tr("推送", "Push"), !busy, ahead)
-                        .when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Push, window, cx)))))
+                        .when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_sync(SyncAction::Push, window, cx)))))
                     .child(sync_tool("git-panel-pull", Tool::Pull, tr("拉取", "Pull"), !busy, behind)
-                        .when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Pull, window, cx)))))
+                        .when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_sync(SyncAction::Pull, window, cx)))))
                     .child(tool("git-panel-refresh", Tool::Refresh, tr("刷新状态", "Refresh status"), !busy)
                         .when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Refresh { report_error: true }, window, cx))))))
                 .child(div().id("git-change-count").flex_none().ml(auto()).pl(px(4.)).whitespace_nowrap().text_size(px(11.)).text_color(Theme::text_caption())
@@ -595,7 +595,7 @@ impl Workspace {
                 .when_some(crate::git::pull_hint(cx).filter(|_| !blocked && !diverged), |d, hint| d.child(div().text_size(px(12.)).text_color(Theme::text_caption()).child(hint)))
                 .child(ui::primary_button("git-pull-all", tr("拉取全部更新", "Pull all updates"))
                     .when(busy || blocked, |d| d.opacity(0.45))
-                    .when(!busy && !blocked, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_action(Action::Pull, window, cx)))))))
+                    .when(!busy && !blocked, |d| d.on_click(cx.listener(|w, _, window, cx| w.git_sync(SyncAction::Pull, window, cx)))))))
             .when(!remote, |d| d.child(div().flex_none().p(px(14.)).border_t_1().border_color(Theme::line_border()).flex().flex_col().gap(px(10.))
                 .child(div().text_size(px(11.)).text_color(Theme::text_caption()).child(if staged > 0 { tr("仅提交已暂存的变更", "Commit staged changes only") } else { tr("提交文档库中的全部变更", "Commit all library changes") }))
                 .child(div().px(px(9.)).py(px(7.)).border_1().border_color(Theme::line_border()).rounded(px(6.)).child(p.message.clone()))

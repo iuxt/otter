@@ -47,6 +47,46 @@ impl Pair {
 }
 
 #[test]
+fn prepared_pull_does_not_change_notes_or_overwrite_later_saves() {
+    let p = Pair::new();
+    p.edit(&p.first, "one", "remote");
+    p.publish();
+    let repo = p.second.git();
+    let head = repo.head_oid();
+    let mut store = p.second.store();
+    let PullPlan::Apply(update) = repo.prepare_manual_pull(&Auth::default()).unwrap() else { panic!() };
+    assert_eq!(repo.head_oid(), head);
+    let mut note = store.load(&p.id).unwrap();
+    assert_eq!(note.blocks[0].text.text, "one");
+    note.blocks[1].text = RichText::plain("saved during pull");
+    store.save(&p.id, &note).unwrap();
+    assert!(store.git_apply_update(&update).is_err());
+    assert_eq!(repo.head_oid(), head);
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "one\nsaved during pull\nthree\nfour");
+    assert!(matches!(store.git_pull_or_plan(&Auth::default()).unwrap(), PullResult::Updated(true)));
+    assert_eq!(store.load(&p.id).unwrap().plain_text(), "remote\nsaved during pull\nthree\nfour");
+}
+
+#[test]
+fn prepared_merge_rechecks_index_before_updating_the_branch() {
+    let p = Pair::new();
+    p.edit(&p.first, "one", "remote");
+    p.edit(&p.second, "two", "local");
+    let plan = p.plan();
+    let repo = p.second.git();
+    let head = repo.head_oid();
+    let update = repo.prepare_merge(&plan, &[], "merge", &Auth::default()).unwrap();
+    assert_eq!(repo.head_oid(), head);
+    let path = format!("Notes/{}.xml", p.id);
+    p.edit(&p.second, "three", "staged");
+    repo.stage(&path).unwrap();
+    p.edit(&p.second, "staged", "three");
+    assert!(p.second.store().git_apply_update(&update).is_err());
+    assert_eq!(repo.head_oid(), head);
+    assert!(repo.status().unwrap().changes.iter().any(|c| c.path == path && c.staged && c.unstaged));
+}
+
+#[test]
 fn disjoint_edits_are_combined_in_one_local_merge_commit() {
     let p = Pair::new();
     p.edit(&p.first, "one", "remote");

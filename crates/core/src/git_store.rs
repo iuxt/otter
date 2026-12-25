@@ -130,15 +130,21 @@ impl Store {
     }
 
     pub fn git_pull_or_plan(&mut self, auth: &crate::git::Auth) -> Result<crate::git::PullResult> {
-        let lock = self.begin_write()?;
-        let result = crate::git::LibraryRepo::open(&self.root)?.pull_or_plan(auth)?;
-        drop(lock);
-        if matches!(result, crate::git::PullResult::Updated(true)) { self.reload_after_git()?; }
-        Ok(result)
+        use crate::git::{LibraryRepo, PullPlan, PullResult};
+        match LibraryRepo::open(&self.root)?.prepare_manual_pull(auth)? {
+            PullPlan::Current => Ok(PullResult::Updated(false)),
+            PullPlan::Review(plan) => Ok(PullResult::Review(plan)),
+            PullPlan::Apply(update) => { self.git_apply_update(&update)?; Ok(PullResult::Updated(true)) },
+        }
     }
 
     pub fn git_merge(&mut self, plan: &crate::git::MergePlan, choices: &[crate::git::MergeChoice], message: &str, auth: &crate::git::Auth) -> Result<()> {
-        self.finish_git_pull(|repo| repo.apply_merge(plan, choices, message, auth).map(|_| true)).map(|_| ())
+        let update = crate::git::LibraryRepo::open(&self.root)?.prepare_merge(plan, choices, message, auth)?;
+        self.git_apply_update(&update)
+    }
+
+    pub fn git_apply_update(&mut self, update: &crate::git::PullUpdate) -> Result<()> {
+        self.finish_git_pull(|repo| repo.apply_manual_update(update).map(|_| true)).map(|_| ())
     }
 
     pub(crate) fn remap_git_assets(doc: &mut Document, paths: &HashMap<String, String>) {
