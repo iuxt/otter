@@ -35,8 +35,8 @@ class ReleaseTests(unittest.TestCase):
         slug = re.escape(release.REPO.split("/")[1])
         paths = [*release.ROOT.glob("README*.md"), *(release.ROOT / name for name in (
             ".github/workflows/release.yml",
-            "scripts/packaging/windows/otter.iss", "site/public/index.html",
-            "services/stats/wrangler.jsonc", "services/stats/backfill.mjs",
+            "scripts/packaging/windows/otter.iss", "src/editor/drawing_scene.rs",
+            "services/stats/wrangler.jsonc",
         ))]
         for path in paths:
             with self.subTest(path=path):

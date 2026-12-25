@@ -10,24 +10,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="最新リリース"></a>
-  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="CI のステータス"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="https://img.shields.io/github/v/release/iuxt/otter?label=release&color=2f6feb" alt="最新リリース"></a>
+  <a href="https://github.com/iuxt/otter/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/otter/ci.yml?branch=main&label=CI" alt="CI のステータス"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS、Windows、Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Rust と GPUI で構築">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="MIT ライセンス"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/otter?color=green" alt="MIT ライセンス"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="正式版">
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
 </p>
 
 <p align="center">
-  <a href="https://quiet.md/?lang=en"><b>Web サイト</b></a> ·
   <a href="#ダウンロード"><b>ダウンロード</b></a> ·
   <a href="#パフォーマンス">パフォーマンス</a> ·
   <a href="#機能">機能</a> ·
@@ -39,7 +38,7 @@
 </p>
 
 > [!NOTE]
-> バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/iuxt/quiet-md/issues)してください。プルリクエストを送ってもらえると、もっとうれしいです。
+> バグを見つけたり、アイデアがあったりしたら、[issue を作成](https://github.com/iuxt/otter/issues)してください。プルリクエストを送ってもらえると、もっとうれしいです。
 
 ## Otter を選ぶ理由
 
@@ -52,25 +51,25 @@
 ## ダウンロード
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS 版をダウンロード"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows 版をダウンロード"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux 版をダウンロード"></a>
 </p>
 
 | プラットフォーム | パッケージ | 要件 |
 |---|---|---|
-| **macOS**（Apple シリコン） | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 以降 |
-| **Windows**（x64） | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 バージョン 1809 以降 |
-| **Linux**（x86_64、試験的） | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 以降（Ubuntu 22.04 以降） |
-| **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 以降 |
+| **macOS**（Apple シリコン） | [otter-macos-arm64.zip](https://github.com/iuxt/otter/releases) | macOS 13 以降 |
+| **Windows**（x64） | [otter-windows-x64-setup.exe](https://github.com/iuxt/otter/releases) | Windows 10 バージョン 1809 以降 |
+| **Linux**（x86_64、試験的） | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 以降（Ubuntu 22.04 以降） |
+| **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 以降 |
 
 - **macOS**: 展開して、`Otter.app` をアプリケーションフォルダーにドラッグします。アプリは ad-hoc 署名で、Apple の公証を受けていません。
 - **Windows**: インストーラーを実行します。デフォルトでは現在のユーザーだけにインストールされ、アンインストールしてもノートが削除されることはありません。初回の起動時に SmartScreen が表示された場合は、**詳細情報 → 実行** をクリックしてください。
 - **Linux**（試験的）: `chmod +x otter-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。新しいバージョンは手動でダウンロードしてインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](CONTRIBUTING.md#linux-experimental)を参照してください。
 
-現在は [Otter Releases](https://github.com/iuxt/quiet-md/releases) で**正式版**を配布しています。macOS は ad-hoc 署名で未公証、Windows インストーラーは未署名です。手動でダウンロードしてインストールしてください。各パッケージに SHA-256 を添付しています。[公開の説明](docs/RELEASES.md)を参照してください。
+現在は [Otter Releases](https://github.com/iuxt/otter/releases) で**正式版**を配布しています。macOS は ad-hoc 署名で未公証、Windows インストーラーは未署名です。手動でダウンロードしてインストールしてください。各パッケージに SHA-256 を添付しています。[公開の説明](docs/RELEASES.md)を参照してください。
 
 > Otter は標準で `~/Documents/Otter` に新しいライブラリを作成します。ローカルのバージョン 5 のライブラリを選択し、[バージョン 6 への更新](docs/FORMAT.md)を承認すると、元の場所で更新され、元の `quiet.json` のバックアップが保存されます。
 
@@ -130,7 +129,7 @@
 - **0.1.2**（11 月 4 日）: macOS の標準のメニューとショートカット（Hide、Minimize、Zoom、Full Screen）に対応しました。最後のウインドウを閉じた後でも、Dock のアイコンをクリックするとウインドウが再び開きます。一部の中国語の文字が誤った字形で表示される問題を修正しました。
 - **0.1.1**（11 月 3 日）: 初めての Windows x64 版のリリースです。ユーザーごとにインストールされ、アンインストールしてもノートは残ります。中国語と英語のインターフェースと、内蔵のガイドを磨き上げました。
 
-各バージョンの詳しいリリースノートは [Releases](https://github.com/iuxt/quiet-md/releases) にあります。
+各バージョンの詳しいリリースノートは [Releases](https://github.com/iuxt/otter/releases) にあります。
 
 ## ライセンス
 

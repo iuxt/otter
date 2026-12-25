@@ -1,27 +1,6 @@
-// Daily statistics for Otter, written to the D1 database `otter-stats`.
-// It never sits in front of a download: a cron trigger reads what Cloudflare and
-// GitHub already count and stores daily aggregates (no IPs) in the `metrics` table.
-//
-//   cloudflare  download.quiet.md requests (Cloudflare's analytics keep 31 days)
-//     cdn.downloads          distinct IPs per file and day: a resumed or segmented
-//                            download counts once      {platform, version, channel, country}
-//     cdn.download_requests  raw GET requests, for comparison  {platform, version, channel, status}
-//   site        quiet.md's home page (same analytics, same 31 days)
-//     site.visitors          distinct IPs that loaded the page, crawlers left out  {country}
-//     site.pageviews         page loads, crawlers left out  {}
-//   github      the repository (GitHub keeps only running totals)
-//     github.downloads_total release asset counters at collection time  {platform, version, asset}
-//     github.downloads       their increase since the previous snapshot  {platform, version}
-//     github.stars, github.forks, github.watchers, github.open_issues (issues and PRs)  {}
-//
-// channel: "cdn" covers download.quiet.md links from the site, README and release
-// notes. The free plan's analytics have no query string or referer to separate them.
-
-const HOST = 'download.quiet.md', SITE = 'quiet.md';
-const CRAWLER = /bot|crawl|spider|slurp|curl|wget|python|go-http|java\/|headless|preview|monitor|scan/i;
-const PLATFORMS = { 'macos-arm64.zip': 'macos-arm64', 'windows-x64-setup.exe': 'windows-x64', 'macos-x86_64.zip': 'macos-x86_64', 'x86_64.AppImage': 'linux-x86_64' };
-const GITHUB_PLATFORMS = { ...PLATFORMS, 'macos-arm64-unsigned.zip': 'macos-arm64', 'macos-x86_64-unsigned.zip': 'macos-x86_64' };
-const PAGE = 5000; // Bound each analytics response; split full windows below.
+// Daily GitHub repository counts and release downloads, stored in D1.
+const GITHUB_PLATFORMS = { 'macos-arm64.zip': 'macos-arm64', 'windows-x64-setup.exe': 'windows-x64', 'macos-x86_64.zip': 'macos-x86_64', 'x86_64.AppImage': 'linux-x86_64',
+  'macos-arm64-unsigned.zip': 'macos-arm64', 'macos-x86_64-unsigned.zip': 'macos-x86_64' };
 
 export default {
   async scheduled(_event, env, ctx) {
@@ -31,122 +10,14 @@ export default {
 
 export async function collect(env, now = new Date()) {
   const yesterday = dayOf(new Date(now.getTime() - 86400e3));
-  // Cloudflare: retry gaps, but let days with fewer failures go first.
-  // Each run makes at most MAX_DAYS attempts per source
-  // (the analytics only reach 30 days back; a gap older than that is lost).
-  const oldest = dayOf(new Date(now.getTime() - 30 * 86400e3));
-  for (const [source, f] of [['cloudflare', cloudflare], ['site', site]]) {
-    const attempts = await env.DB.prepare('SELECT day, MAX(error IS NULL) AS succeeded, COUNT(*) AS attempts FROM runs WHERE source = ? AND day >= ? GROUP BY day').bind(source, oldest).all();
-    const byDay = new Map(attempts.results.map((r) => [r.day, r]));
-    const pending = [];
-    for (let day = oldest; day <= yesterday; day = next(day)) {
-      const previous = byDay.get(day);
-      if (!previous?.succeeded) pending.push({ day, attempts: previous?.attempts ?? 0 });
-    }
-    pending.sort((a, b) => a.attempts - b.attempts || a.day.localeCompare(b.day));
-    const budget = Math.max(0, Number(env.MAX_DAYS || 3));
-    for (const day of pending.slice(0, budget).map(({ day }) => day).sort()) {
-      await run(env, source, day, () => f(env, day));
-    }
-  }
-  // GitHub: one snapshot per day, filed under yesterday (the run is just after midnight UTC).
-  await run(env, 'github', yesterday, () => github(env, yesterday));
-}
-
-async function run(env, source, day, f) {
-  const started = new Date().toISOString();
+  const started = now.toISOString();
   try {
-    const rows = await f();
-    await env.DB.prepare('INSERT INTO runs (started_at, source, day, rows) VALUES (?, ?, ?, ?)').bind(started, source, day, rows).run();
+    const rows = await github(env, yesterday);
+    await env.DB.prepare("INSERT INTO runs (started_at, source, day, rows) VALUES (?, 'github', ?, ?)").bind(started, yesterday, rows).run();
   } catch (e) {
-    await env.DB.prepare('INSERT INTO runs (started_at, source, day, error) VALUES (?, ?, ?, ?)').bind(started, source, day, String(e && e.stack || e).slice(0, 2000)).run();
+    await env.DB.prepare("INSERT INTO runs (started_at, source, day, error) VALUES (?, 'github', ?, ?)").bind(started, yesterday, String(e && e.stack || e).slice(0, 2000)).run();
   }
 }
-
-// ---- Cloudflare ----
-
-/// A package request to download.quiet.md, or noise (null).
-export function classify(path) {
-  let m = path.match(/^\/latest\/otter-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
-  if (m) return { kind: 'download', platform: PLATFORMS[m[1]], version: 'latest', channel: 'cdn' };
-  m = path.match(/^\/v(\d+\.\d+\.\d+)\/otter-(\d+\.\d+\.\d+)-(macos-arm64\.zip|macos-x86_64\.zip|windows-x64-setup\.exe|x86_64\.AppImage)$/);
-  if (m && m[1] === m[2]) return { kind: 'download', platform: PLATFORMS[m[3]], version: m[1], channel: 'cdn' };
-  return null;
-}
-
-const QUERY = (filter) => `query($zone: String!, $from: Time!, $to: Time!, $limit: Int!) { viewer { zones(filter: {zoneTag: $zone}) {
-  httpRequestsAdaptiveGroups(limit: $limit, filter: {datetime_geq: $from, datetime_lt: $to, clientRequestHTTPMethodName: "GET", ${filter}}) {
-    count dimensions { clientIP clientRequestPath userAgent clientCountryName edgeResponseStatus } } } } }`;
-const DOWNLOADS = `clientRequestHTTPHost: "${HOST}"`;
-const HOME = `clientRequestHTTPHost: "${SITE}", clientRequestPath: "/", edgeResponseStatus: 200`;
-
-async function groups(env, from, to, filter = DOWNLOADS) {
-  const res = await fetch('https://api.cloudflare.com/client/v4/graphql', {
-    method: 'POST',
-    headers: { authorization: `Bearer ${String(env.CF_API_TOKEN || '').trim()}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ query: QUERY(filter), variables: { zone: env.ZONE_ID, from: from.toISOString(), to: to.toISOString(), limit: PAGE } }),
-  });
-  const body = await res.json();
-  if (!res.ok || body.errors) {
-    throw new Error(`graphql ${res.status}: ${JSON.stringify(body.errors || body).slice(0, 500)}`);
-  }
-  const list = body.data.viewer.zones[0].httpRequestsAdaptiveGroups;
-  // A full page may have been cut short: split the window and ask again.
-  if (list.length < PAGE) return list;
-  if (to - from <= 60000) throw new Error('Cloudflare analytics result truncated');
-  const mid = new Date((from.getTime() + to.getTime()) / 2);
-  return [...(await groups(env, from, mid, filter)), ...(await groups(env, mid, to, filter))];
-}
-
-async function cloudflare(env, day) {
-  const from = new Date(`${day}T00:00:00Z`);
-  const list = await groups(env, from, new Date(from.getTime() + 86400e3));
-  const add = (map, key, n) => map.set(key, (map.get(key) || 0) + n);
-  const ips = new Map(), downloadReq = new Map();
-  const dailyDownloads = new Map();
-  const family = (p) => p.startsWith('macos-') ? 'Mac' : p.startsWith('windows-') ? 'Windows' : p.startsWith('linux-') ? 'Linux' : 'Other';
-  for (const { count, dimensions: d } of list) {
-    const c = classify(d.clientRequestPath);
-    if (!c) continue;
-    const country = d.clientCountryName || 'XX';
-    if (![200, 206].includes(d.edgeResponseStatus)) continue;
-    const dk = key({ platform: family(c.platform), channel: c.channel, path: d.clientRequestPath });
-    if (!dailyDownloads.has(dk)) dailyDownloads.set(dk, new Set());
-    dailyDownloads.get(dk).add(d.clientIP);
-    add(downloadReq, key({ platform: c.platform, version: c.version, channel: c.channel, status: String(d.edgeResponseStatus) }), count);
-    const k = key({ platform: c.platform, version: c.version, channel: c.channel, country });
-    if (!ips.has(k)) ips.set(k, new Set());
-    ips.get(k).add(d.clientIP);
-  }
-  const rows = [['daily.coverage', '{}', 1]];
-  const daily = new Map();
-  for (const [k, set] of dailyDownloads) { const { platform, channel } = JSON.parse(k); add(daily, key({ platform, channel }), set.size); }
-  for (const platform of ['Mac', 'Windows', 'Linux', 'Other']) {
-    const k = key({ platform, channel: 'cdn' }); rows.push(['daily.downloads', k, daily.get(k) || 0]);
-  }
-  for (const [k, s] of ips) rows.push(['cdn.downloads', k, s.size]);
-  for (const [k, n] of downloadReq) rows.push(['cdn.download_requests', k, n]);
-  return replace(env, day, 'cloudflare', rows);
-}
-
-async function site(env, day) {
-  const from = new Date(`${day}T00:00:00Z`);
-  const list = await groups(env, from, new Date(from.getTime() + 86400e3), HOME);
-  const ips = new Map();
-  let views = 0;
-  for (const { count, dimensions: d } of list) {
-    if (CRAWLER.test(d.userAgent || '') || !/mozilla/i.test(d.userAgent || '')) continue;
-    views += count;
-    const k = key({ country: d.clientCountryName || 'XX' });
-    if (!ips.has(k)) ips.set(k, new Set());
-    ips.get(k).add(d.clientIP);
-  }
-  const rows = [['site.pageviews', '{}', views]];
-  for (const [k, s] of ips) rows.push(['site.visitors', k, s.size]);
-  return replace(env, day, 'site', rows);
-}
-
-// ---- GitHub ----
 
 async function github(env, day) {
   const headers = { 'user-agent': 'otter-stats', accept: 'application/vnd.github+json' };

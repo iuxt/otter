@@ -17,7 +17,7 @@ target/icon-tools/bin/python tools/branding/export.py
 
 `export.py` 按默认外观的图层顺序合成带圆角和留白的 `app-icon.svg`，同步更新
 `assets/branding/` 中的应用 PNG、Windows ICO 和带蓝色 dev 丝带的预览版 PNG，
-以及 Windows 安装向导的 BMP 和 `site/public/` 中的三个图标。单文件 SVG 也可独立编辑，再次导出会覆盖它。
+以及 Windows 安装向导的 BMP。单文件 SVG 也可独立编辑，再次导出会覆盖它。
 如果在 Icon Composer 中使用图层位移或缩放，请将这些变换写入图层 SVG，保证各平台构图一致。
 
 ## macOS 打包

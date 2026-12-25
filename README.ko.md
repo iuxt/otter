@@ -10,24 +10,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="최신 릴리스"></a>
-  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="CI 상태"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="https://img.shields.io/github/v/release/iuxt/otter?label=release&color=2f6feb" alt="최신 릴리스"></a>
+  <a href="https://github.com/iuxt/otter/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/otter/ci.yml?branch=main&label=CI" alt="CI 상태"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows, Linux 지원">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Rust와 GPUI로 제작">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="MIT 라이선스"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/otter?color=green" alt="MIT 라이선스"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="정식 버전">
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
 </p>
 
 <p align="center">
-  <a href="https://quiet.md/?lang=en"><b>웹사이트</b></a> ·
   <a href="#다운로드"><b>다운로드</b></a> ·
   <a href="#성능">성능</a> ·
   <a href="#기능">기능</a> ·
@@ -39,7 +38,7 @@
 </p>
 
 > [!NOTE]
-> 버그를 발견했거나 아이디어가 있다면 [이슈를 남겨 주세요](https://github.com/iuxt/quiet-md/issues). 풀 리퀘스트를 보내 주시면 더 좋습니다.
+> 버그를 발견했거나 아이디어가 있다면 [이슈를 남겨 주세요](https://github.com/iuxt/otter/issues). 풀 리퀘스트를 보내 주시면 더 좋습니다.
 
 ## Otter를 쓰는 이유
 
@@ -52,25 +51,25 @@
 ## 다운로드
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="macOS용 다운로드"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Windows용 다운로드"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Linux용 다운로드"></a>
 </p>
 
 | 플랫폼 | 패키지 | 요구 사항 |
 |---|---|---|
-| **macOS**(Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
-| **Windows**(x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 버전 1809 이상 |
-| **Linux**(x86_64, 실험적) | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 이상(Ubuntu 22.04 이상) |
-| **macOS**(Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 이상 |
+| **macOS**(Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/otter/releases) | macOS 13 이상 |
+| **Windows**(x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/otter/releases) | Windows 10 버전 1809 이상 |
+| **Linux**(x86_64, 실험적) | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 이상(Ubuntu 22.04 이상) |
+| **macOS**(Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 이상 |
 
 - **macOS**: 압축을 풀고 `Otter.app`을 응용 프로그램 폴더로 끌어다 놓습니다. 앱은 ad-hoc 서명을 사용하며 Apple 공증을 받지 않았습니다.
 - **Windows**: 설치 프로그램을 실행합니다. 기본적으로 현재 사용자에게만 설치되며, 제거해도 노트는 지워지지 않습니다. 처음 실행할 때 SmartScreen 창이 뜨면 **추가 정보 → 실행**을 누르세요.
 - **Linux**(실험적): `chmod +x otter-*.AppImage` 후 실행합니다. FUSE가 없으면 `--appimage-extract-and-run`을 붙이세요. 새 버전은 직접 다운로드하여 설치하세요. 직접 써 보는 테스트는 지금까지 Wayland의 Omarchy에서만 했습니다. 자세한 내용은 [Linux 안내](CONTRIBUTING.md#linux-experimental)를 참고하세요.
 
-현재 [Otter Releases](https://github.com/iuxt/quiet-md/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 직접 다운로드하여 설치하세요. 각 패키지에 SHA-256 체크섬이 제공됩니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
+현재 [Otter Releases](https://github.com/iuxt/otter/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 직접 다운로드하여 설치하세요. 각 패키지에 SHA-256 체크섬이 제공됩니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
 
 > Otter는 기본적으로 `~/Documents/Otter`에 새 라이브러리를 만듭니다. 로컬 버전 5 라이브러리를 선택하고 [버전 6으로 업그레이드](docs/FORMAT.md)를 승인하면 기존 위치에서 업그레이드하고 원본 `quiet.json`을 백업합니다.
 
@@ -129,7 +128,7 @@
 - **0.1.2**(11월 4일): macOS 표준 메뉴와 단축키(Hide, Minimize, Zoom, Full Screen)를 지원합니다. 마지막 창을 닫은 뒤에도 Dock 아이콘을 누르면 창이 다시 열립니다. 일부 중국어 글자가 잘못된 글리프로 표시되던 문제를 고쳤습니다.
 - **0.1.1**(11월 3일): 첫 Windows x64 릴리스입니다. 사용자별로 설치되고, 제거해도 노트는 남습니다. 중국어와 영어 인터페이스, 내장 가이드를 다듬었습니다.
 
-버전별 전체 릴리스 노트는 [Releases](https://github.com/iuxt/quiet-md/releases)에 있습니다.
+버전별 전체 릴리스 노트는 [Releases](https://github.com/iuxt/otter/releases)에 있습니다.
 
 ## 라이선스
 

@@ -27,15 +27,4 @@ for n in home toolbar slash; do
 done
 cp "$work/run/home.png" docs/images/home.png
 sips -s format jpeg -s formatOptions 85 "$work/run/home.png" --out docs/images/home.jpg >/dev/null
-# The website supplies its own window frame. Remove the 48pt desktop margin.
-if command -v cwebp >/dev/null; then
-  width=$(sips -g pixelWidth "$work/run/home.png" | awk '/pixelWidth:/ { print $2 }')
-  sips -c $((width * 800 / 1376)) $((width * 1280 / 1376)) "$work/run/home.png" --out "$work/site.png" >/dev/null
-  sips -s format jpeg -s formatOptions 88 "$work/site.png" --out site/public/home.jpg >/dev/null
-  for w in 1400 2000; do
-    cwebp -quiet -q 90 -resize "$w" 0 "$work/site.png" -o "site/public/home-$w.webp"
-  done
-else
-  echo "shots.sh: install cwebp to refresh the website screenshots" >&2
-fi
 echo "$work"

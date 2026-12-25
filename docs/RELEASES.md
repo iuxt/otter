@@ -1,6 +1,6 @@
 # 版本与发布
 
-Otter 的所有平台都从 [GitHub Releases](https://github.com/iuxt/quiet-md/releases) 手动下载安装。应用内不检查、下载或安装新版本，也不显示升级后的更新日志卡片。版本说明维护在 `docs/releases/<版本号>.md`。
+Otter 的所有平台都从 [GitHub Releases](https://github.com/iuxt/otter/releases) 手动下载安装。应用内不检查、下载或安装新版本，也不显示升级后的更新日志卡片。版本说明维护在 `docs/releases/<版本号>.md`。
 
 ## 版本号与发布 tag
 
@@ -19,7 +19,7 @@ Otter 的所有平台都从 [GitHub Releases](https://github.com/iuxt/quiet-md/r
 
 ### 创建 tag 时遇到 HTTP 403
 
-发布任务默认使用 `GITHUB_TOKEN`。如果构建期间 `main` 前进，GitHub 为旧提交创建 tag 时可能要求 `Workflows: write`，尤其是两个提交的 `.github/workflows/` 有差异时。内置令牌无法获得这项权限。可在仓库 **Settings → Secrets and variables → Actions** 中添加 `RELEASE_TAG_TOKEN`。使用仅限 `iuxt/quiet-md` 的 fine-grained PAT，授予 **Contents** 和 **Workflows** 的 **Read and write** 权限。该令牌仅用于创建缺失的 tag，Release 草稿、上传和公开仍使用内置令牌。[GitHub 创建引用权限](https://docs.github.com/en/rest/git/refs#create-a-reference)
+发布任务默认使用 `GITHUB_TOKEN`。如果构建期间 `main` 前进，GitHub 为旧提交创建 tag 时可能要求 `Workflows: write`，尤其是两个提交的 `.github/workflows/` 有差异时。内置令牌无法获得这项权限。可在仓库 **Settings → Secrets and variables → Actions** 中添加 `RELEASE_TAG_TOKEN`。使用仅限 `iuxt/otter` 的 fine-grained PAT，授予 **Contents** 和 **Workflows** 的 **Read and write** 权限。该令牌仅用于创建缺失的 tag，Release 草稿、上传和公开仍使用内置令牌。[GitHub 创建引用权限](https://docs.github.com/en/rest/git/refs#create-a-reference)
 
 已失败的旧运行会沿用原工作流。有仓库写权限的维护者可以先把缺失的版本 tag 推到失败运行实际构建的 SHA，再在该运行中选择 **Re-run failed jobs**，复用尚未过期的构建产物。下面的 `<build-sha>` 和 `<version>` 取自失败的运行。
 

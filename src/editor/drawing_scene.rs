@@ -269,7 +269,7 @@ impl DrawingScene {
             doc.library_item.insert("elements".into(), value["elements"].clone());
             Ok(Value::Object(doc.library_item))
         }).collect::<Result<Vec<_>>>()?;
-        let bytes = serde_json::to_vec(&json!({"type":"excalidrawlib", "version":2, "source":"https://github.com/iuxt/quiet-md", "libraryItems":items, "files":files}))?;
+        let bytes = serde_json::to_vec(&json!({"type":"excalidrawlib", "version":2, "source":"https://github.com/iuxt/otter", "libraryItems":items, "files":files}))?;
         ensure!(bytes.len() as u64 <= MAX_SOURCE, "drawing library is too large"); Ok(bytes)
     }
 
@@ -436,7 +436,7 @@ impl DrawingScene {
         let mut root = self.template.clone();
         root.insert("type".into(), json!("excalidraw"));
         root.entry("version").or_insert_with(|| json!(2));
-        root.entry("source").or_insert_with(|| json!("https://github.com/iuxt/quiet-md"));
+        root.entry("source").or_insert_with(|| json!("https://github.com/iuxt/otter"));
         let state = root.entry("appState").or_insert_with(|| json!({}));
         if !state.is_object() { *state = json!({}); }
         state["viewBackgroundColor"] = json!(self.background);

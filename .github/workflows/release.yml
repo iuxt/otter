@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: github.repository == 'iuxt/quiet-md' && github.ref == 'refs/heads/main'
+    if: github.repository == 'iuxt/otter' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     outputs:
@@ -206,5 +206,5 @@ jobs:
               sys.exit(result.returncode)
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
               status = 'Published stable release' if os.environ['PUBLISH_RELEASE'] == 'true' else 'Verified release draft'
-              summary.write(f'{status}: https://github.com/iuxt/quiet-md/releases/tag/v{version}\n')
+              summary.write(f'{status}: https://github.com/iuxt/otter/releases/tag/v{version}\n')
           PYTHON

@@ -29,9 +29,9 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)'; then
+            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/)'; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
+              echo "Only docs or Markdown changed; skipping build."
             fi
           fi
 
@@ -99,9 +99,9 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)'; then
+            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/)'; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
+              echo "Only docs or Markdown changed; skipping build."
             fi
           fi
 
@@ -157,9 +157,9 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             CHANGED=$(gh pr diff ${{ github.event.pull_request.number }} --name-only || true)
-            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/|site/)'; then
+            if [ -n "$CHANGED" ] && ! echo "$CHANGED" | grep -q -v -E '^(.*\.md$|docs/)'; then
               echo "skip=true" >> "$GITHUB_OUTPUT"
-              echo "Only docs/site/markdown changed; skipping build."
+              echo "Only docs or Markdown changed; skipping build."
             fi
           fi
 

@@ -359,7 +359,7 @@ impl DrawingEditor {
     pub(super) fn follow_link(&mut self, cx: &mut Context<Self>) {
         let Some(link) = self.selected().and_then(|i| self.doc.scene.elements[i].base().link.as_deref()) else { return };
         let Ok(url) = url::Url::parse(link) else { return };
-        if matches!(url.host_str(),Some("excalidraw.com"|"www.excalidraw.com"|"quiet.md")) && let Some((_,id)) = url.query_pairs().find(|(k,_)| k=="element") {
+        if matches!(url.host_str(),Some("excalidraw.com"|"www.excalidraw.com")) && let Some((_,id)) = url.query_pairs().find(|(k,_)| k=="element") {
             let items: Vec<_> = self.doc.scene.elements.iter().enumerate().filter_map(|(i,e)| (!e.is_deleted() && (e.id()==id || e.base().group_ids.iter().any(|g| g==&*id))).then_some(i)).collect();
             if !items.is_empty() { self.selection = items; self.zoom_selection(true, cx); }
         } else if matches!(url.scheme(),"https"|"http"|"mailto") { crate::editor::link::open(cx,url.as_str()); }

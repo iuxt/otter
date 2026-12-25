@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-REPO = "iuxt/quiet-md"
+REPO = "iuxt/otter"
 BASE = f"https://github.com/{REPO}/releases"
 PLATFORMS = {
     "macos-arm64": "otter-{version}-macos-arm64-unsigned.zip",

@@ -99,7 +99,7 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Releases
 
-All platforms use manual downloads from [GitHub Releases](https://github.com/iuxt/quiet-md/releases). The app does not check for or install releases. Version notes live in `docs/releases/<version>.md`.
+All platforms use manual downloads from [GitHub Releases](https://github.com/iuxt/otter/releases). The app does not check for or install releases. Version notes live in `docs/releases/<version>.md`.
 
 A push to `main` that changes `VERSION` runs `.github/workflows/release.yml`. Actions builds all four packages, tags the build commit and publishes a verified stable release with SHA-256 checksums. For local preparation, `scripts/publish-github-release.py --dry-run` inspects the four packages without writes or network access. `--prepare <new-directory>` creates the eight package and checksum assets. `--publish <new-directory>` checks the release checkout and pushed tag, runs the checks, uploads and verifies a draft, then publishes and checks public downloads. Add `--draft` to leave it unpublished, or `--notes <release-notes-file>` to select notes. Existing releases and assets are never overwritten. See [the release guide](docs/RELEASES.md).
 

@@ -5,74 +5,18 @@ import test from 'node:test';
 const source = await readFile(new URL('./index.js', import.meta.url), 'utf8');
 const { collect, key } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
-test('missing days are retried after later days succeed', async () => {
-  const runs = [], calls = [];
-  for (const source of ['cloudflare', 'site']) {
-    for (let d = new Date('2026-10-05'); d < new Date('2026-11-01'); d.setUTCDate(d.getUTCDate() + 1)) {
-      runs.push({ source, day: d.toISOString().slice(0, 10) });
-    }
-  }
-  const DB = {
-    prepare(sql) {
-      const statement = (args = []) => ({
-        bind(...values) { return statement(values); },
-        async first() { return runs.filter((r) => r.source === args[0] && !r.error).map((r) => r.day).sort().at(-1) || null; },
-        async all() {
-          const byDay = new Map();
-          if (sql.includes('GROUP BY day')) for (const r of runs.filter((r) => r.source === args[0] && r.day >= args[1])) {
-            const entry = byDay.get(r.day) ?? { day: r.day, attempts: 0, succeeded: 0 };
-            entry.attempts++;
-            if (!r.error) entry.succeeded = 1;
-            byDay.set(r.day, entry);
-          }
-          return { results: [...byDay.values()] };
-        },
-        async run() {
-          if (sql.startsWith('INSERT INTO runs')) runs.push({ source: args[1], day: args[2], error: sql.includes('error)') ? args[3] : null });
-        },
-      });
-      return statement();
-    },
-    async batch() {},
-  };
-  const originalFetch = globalThis.fetch;
-  const failing = new Set(['2026-11-01']);
-  globalThis.fetch = async (url, options) => {
-    if (!url.includes('graphql')) return { ok: true, json: async () => url.includes('/releases?') ? [] : {} };
-    const { query, variables } = JSON.parse(options.body);
-    const day = variables.from.slice(0, 10);
-    const source = query.includes('clientRequestPath: "/"') ? 'site' : 'cloudflare';
-    calls.push({ source, day });
-    if (failing.has(day)) return { ok: false, status: 503, json: async () => ({ errors: ['temporary failure'] }) };
-    return { ok: true, json: async () => ({ data: { viewer: { zones: [{ httpRequestsAdaptiveGroups: [] }] } } }) };
-  };
-  try {
-    const now = new Date('2026-11-04T00:30:00Z');
-    await collect({ DB, MAX_DAYS: 3 }, now);
-    assert.deepEqual(calls.filter((c) => c.source === 'cloudflare').map((c) => c.day), ['2026-11-01', '2026-11-02', '2026-11-03']);
-    calls.length = 0;
-    failing.clear();
-    await collect({ DB, MAX_DAYS: 3 }, now);
-    assert.deepEqual(calls, [{ source: 'cloudflare', day: '2026-11-01' }, { source: 'site', day: '2026-11-01' }]);
-    calls.length = 0;
-    await collect({ DB, MAX_DAYS: 3 }, now);
-    assert.deepEqual(calls, []);
-
-    for (const day of ['2026-11-04', '2026-11-05', '2026-11-06']) failing.add(day);
-    await collect({ DB, MAX_DAYS: 3 }, new Date('2026-11-07T00:30:00Z'));
-    calls.length = 0;
-    await collect({ DB, MAX_DAYS: 3 }, new Date('2026-11-10T00:30:00Z'));
-    for (const source of ['cloudflare', 'site']) {
-      assert.deepEqual(calls.filter((c) => c.source === source).map((c) => c.day), ['2026-11-07', '2026-11-08', '2026-11-09']);
-    }
-    calls.length = 0;
-    failing.clear();
-    await collect({ DB, MAX_DAYS: 3 }, new Date('2026-11-10T00:30:00Z'));
-    assert.equal(calls.length, 6);
-    assert.ok(calls.every((c) => ['2026-11-04', '2026-11-05', '2026-11-06'].includes(c.day)));
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
+test('collector only requests the configured GitHub repository and its releases', async t => {
+  const { db, DB } = await metricsDb(t);
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url);
+    return { ok: true, json: async () => url.includes('/releases?') ? [] :
+      { stargazers_count: 3, forks_count: 1, subscribers_count: 1, open_issues_count: 0 } };
+  });
+  await collect({ DB, GITHUB_REPO: 'example/notes' }, new Date('2026-11-04T00:30:00Z'));
+  assert.deepEqual(calls, ['https://api.github.com/repos/example/notes', 'https://api.github.com/repos/example/notes/releases?per_page=100&page=1']);
+  assert.equal(db.prepare("SELECT value FROM metrics WHERE day = '2026-11-03' AND metric = 'github.stars'").get().value, 3);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM runs WHERE source = 'github' AND error IS NULL").get().n, 1);
 });
 
 test('unsigned macOS packages count without attributing older downloads to today', async () => {
@@ -107,7 +51,7 @@ test('unsigned macOS packages count without attributing older downloads to today
   });
   const metric = name => Object.fromEntries(rows.filter(row => row[1] === name).map(row => [JSON.parse(row[2]).platform, row[3]]));
   try {
-    const env = { DB, MAX_DAYS: '0' };
+    const env = { DB, GITHUB_REPO: 'example/notes' };
     await collect(env, new Date('2026-11-27T00:30:00Z'));
     assert.deepEqual(metric('github.downloads_total'), { 'windows-x64': 70, 'macos-arm64': 100, 'macos-x86_64': 20 });
     assert.deepEqual(metric('github.downloads'), { 'windows-x64': 20, 'macos-x86_64': 20 });
@@ -159,7 +103,7 @@ test('reuploaded GitHub assets start fresh counters and an unexplained drop cann
     json: async () => url.includes('/releases?') ? [{ tag_name: 'v2', assets }]
       : { stargazers_count: 1, forks_count: 1, subscribers_count: 1, open_issues_count: 1 },
   }));
-  const run = day => collect({ DB, MAX_DAYS: '0' }, new Date(day));
+  const run = day => collect({ DB, GITHUB_REPO: 'example/notes' }, new Date(day));
   const delta = day => Object.fromEntries(db.prepare("SELECT dims, value FROM metrics WHERE day = ? AND metric = 'github.downloads'")
     .all(day).map(r => [JSON.parse(r.dims).platform, r.value]));
   await run('2026-11-02');
@@ -185,7 +129,7 @@ test('failed late chunk preserves the complete GitHub snapshot, retry and next-d
       ? [{ tag_name: 'v2', assets: assets.map(a => ({ ...a, download_count: total })) }]
       : { stargazers_count: 1, forks_count: 1, subscribers_count: 1, open_issues_count: 1 },
   }));
-  const run = day => collect({ DB, MAX_DAYS: '0' }, new Date(day));
+  const run = day => collect({ DB, GITHUB_REPO: 'example/notes' }, new Date(day));
   const snapshot = () => db.prepare("SELECT * FROM metrics WHERE day = '2026-11-01' ORDER BY metric, dims").all();
   await run('2026-11-02');
   const before = snapshot();

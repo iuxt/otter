@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 
 import cairosvg
@@ -47,14 +48,15 @@ def compose():
 def main():
     svg = compose()
     (HERE / "app-icon.svg").write_text(svg, encoding="utf-8")
-    for path, size in [(BRAND / "app-icon.png", 1024), (ROOT / "site/public/logo.png", 128),
-                       (ROOT / "site/public/icon.png", 64), (ROOT / "site/public/apple-touch-icon.png", 180)]:
-        cairosvg.svg2png(bytestring=svg.encode(), write_to=str(path), output_width=size, output_height=size)
+    cairosvg.svg2png(bytestring=svg.encode(), write_to=str(BRAND / "app-icon.png"), output_width=1024, output_height=1024)
     with Image.open(BRAND / "app-icon.png") as icon:
         icon.save(BRAND / "app-icon.ico", sizes=[(n, n) for n in (16, 24, 32, 48, 64, 128, 256)])
     # Inno Setup uses a separate 64 px bitmap for the wizard header.
-    subprocess.run(["sips", "-s", "format", "bmp", ROOT / "site/public/icon.png",
-                    "--out", ROOT / "scripts/packaging/windows/wizard-logo.bmp"], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        header = Path(tmp) / "icon.png"
+        cairosvg.svg2png(bytestring=svg.encode(), write_to=str(header), output_width=64, output_height=64)
+        subprocess.run(["sips", "-s", "format", "bmp", header,
+                        "--out", ROOT / "scripts/packaging/windows/wizard-logo.bmp"], check=True)
     subprocess.run([sys.executable, HERE / "dev_icon.py"], check=True)
 
 

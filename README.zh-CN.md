@@ -10,24 +10,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="最新版本"></a>
-  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="CI 状态"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="https://img.shields.io/github/v/release/iuxt/otter?label=release&color=2f6feb" alt="最新版本"></a>
+  <a href="https://github.com/iuxt/otter/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/otter/ci.yml?branch=main&label=CI" alt="CI 状态"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="支持 macOS、Windows 和 Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="使用 Rust 和 GPUI 构建">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="MIT 许可"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/otter?color=green" alt="MIT 许可"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="Stable">
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="下载 macOS 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="下载 macOS 版"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="下载 Windows 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="下载 Windows 版"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="下载 Linux 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="下载 Linux 版"></a>
 </p>
 
 <p align="center">
-  <a href="https://quiet.md"><b>官网</b></a> ·
   <a href="#下载"><b>下载</b></a> ·
   <a href="#性能">性能</a> ·
   <a href="#功能">功能</a> ·
@@ -39,7 +38,7 @@
 </p>
 
 > [!NOTE]
-> 遇到 bug 或有想法，欢迎[提 issue](https://github.com/iuxt/quiet-md/issues)，更欢迎直接提 PR，一起把它打磨好。
+> 遇到 bug 或有想法，欢迎[提 issue](https://github.com/iuxt/otter/issues)，更欢迎直接提 PR，一起把它打磨好。
 
 ## 为什么是 Otter
 
@@ -52,25 +51,25 @@
 ## 下载
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="下载 macOS 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="下载 macOS 版"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="下载 Windows 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="下载 Windows 版"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="下载 Linux 版"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="下载 Linux 版"></a>
 </p>
 
 | 平台 | 安装包 | 系统要求 |
 |---|---|---|
-| **macOS**（Apple Silicon） | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
-| **Windows**（x64） | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 1809 及以上 |
-| **Linux**（x86_64，实验性） | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
-| **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 及以上 |
+| **macOS**（Apple Silicon） | [otter-macos-arm64.zip](https://github.com/iuxt/otter/releases) | macOS 13 及以上 |
+| **Windows**（x64） | [otter-windows-x64-setup.exe](https://github.com/iuxt/otter/releases) | Windows 10 1809 及以上 |
+| **Linux**（x86_64，实验性） | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
+| **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 及以上 |
 
 - **macOS**：解压后把 `Otter.app` 拖进「应用程序」。安装包采用 ad-hoc 签名，未经 Apple 公证。
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
 - **Linux**（实验性）：`chmod +x otter-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动下载安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 
-当前提供 [Otter Releases](https://github.com/iuxt/quiet-md/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
+当前提供 [Otter Releases](https://github.com/iuxt/otter/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
 
 > Otter 默认在 `~/Documents/Otter` 创建新文档库。选择本地第 5 版文档库并确认后，Otter 会在原目录[升级到第 6 版](docs/FORMAT.md)，并备份原清单 `quiet.json`。
 
@@ -133,7 +132,7 @@
 - **0.1.2**（11 月 4 日）：补齐 macOS 的标准菜单和快捷键（隐藏、最小化、缩放、全屏）；关掉最后一个窗口后，点 Dock 图标可以重新打开。修复部分中文字显示成错误字形的问题。
 - **0.1.1**（11 月 3 日）：推出 Windows x64 版，按用户安装，卸载时保留笔记；同时完善中英文界面和内置指南。
 
-每个版本的完整说明见 [Releases](https://github.com/iuxt/quiet-md/releases)。
+每个版本的完整说明见 [Releases](https://github.com/iuxt/otter/releases)。
 
 ## 许可
 

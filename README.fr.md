@@ -10,24 +10,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="https://img.shields.io/github/v/release/iuxt/quiet-md?label=release&color=2f6feb" alt="Dernière version"></a>
-  <a href="https://github.com/iuxt/quiet-md/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/quiet-md/ci.yml?branch=main&label=CI" alt="État de la CI"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="https://img.shields.io/github/v/release/iuxt/otter?label=release&color=2f6feb" alt="Dernière version"></a>
+  <a href="https://github.com/iuxt/otter/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/iuxt/otter/ci.yml?branch=main&label=CI" alt="État de la CI"></a>
   <img src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey" alt="macOS, Windows et Linux">
   <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20GPUI-dea584?logo=rust" alt="Faite avec Rust et GPUI">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/quiet-md?color=green" alt="Licence MIT"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/iuxt/otter?color=green" alt="Licence MIT"></a>
   <img src="https://img.shields.io/badge/status-stable-green" alt="Stable">
 </p>
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
 </p>
 
 <p align="center">
-  <a href="https://quiet.md/?lang=fr"><b>Site web</b></a> ·
   <a href="#téléchargement"><b>Téléchargement</b></a> ·
   <a href="#performances">Performances</a> ·
   <a href="#fonctionnalités">Fonctionnalités</a> ·
@@ -39,7 +38,7 @@
 </p>
 
 > [!NOTE]
-> Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/iuxt/quiet-md/issues), ou mieux, envoyez une pull request.
+> Si vous rencontrez un bug ou avez une idée, [ouvrez une issue](https://github.com/iuxt/otter/issues), ou mieux, envoyez une pull request.
 
 ## Pourquoi Otter
 
@@ -52,25 +51,25 @@
 ## Téléchargement
 
 <p align="center">
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-macos.svg" height="56" alt="Télécharger pour macOS"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-windows.svg" height="56" alt="Télécharger pour Windows"></a>
   &nbsp;
-  <a href="https://github.com/iuxt/quiet-md/releases"><img src="docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
+  <a href="https://github.com/iuxt/otter/releases"><img src="docs/images/download-linux.svg" height="56" alt="Télécharger pour Linux"></a>
 </p>
 
 | Plateforme | Paquet | Prérequis |
 |---|---|---|
-| **macOS** (Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 ou ultérieur |
-| **Windows** (x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/quiet-md/releases) | Windows 10 version 2004 ou ultérieure |
-| **Linux** (x86_64, expérimental) | [otter-x86_64.AppImage](https://github.com/iuxt/quiet-md/releases) | glibc 2.35 ou ultérieure (Ubuntu 22.04 et plus récent) |
-| **macOS** (Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/quiet-md/releases) | macOS 13 ou ultérieur |
+| **macOS** (Apple Silicon) | [otter-macos-arm64.zip](https://github.com/iuxt/otter/releases) | macOS 13 ou ultérieur |
+| **Windows** (x64) | [otter-windows-x64-setup.exe](https://github.com/iuxt/otter/releases) | Windows 10 version 2004 ou ultérieure |
+| **Linux** (x86_64, expérimental) | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 ou ultérieure (Ubuntu 22.04 et plus récent) |
+| **macOS** (Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 ou ultérieur |
 
 - **macOS** : décompressez l'archive et glissez `Otter.app` dans Applications. L’application utilise une signature ad-hoc et n’est pas notariée par Apple.
 - **Windows** : lancez l'installateur. Par défaut, l'installation est limitée à l'utilisateur courant, et la désinstallation ne supprime jamais vos notes. Si SmartScreen apparaît au premier lancement, cliquez sur **Plus d'infos → Exécuter quand même**.
 - **Linux** (expérimental) : `chmod +x otter-*.AppImage` puis lancez-le. Sans FUSE, ajoutez `--appimage-extract-and-run`. Installez les nouvelles versions manuellement. Les tests interactifs ont jusqu'ici porté sur Omarchy sous Wayland (voir les [notes Linux](CONTRIBUTING.md#linux-experimental)).
 
-Les téléchargements actuels sont des **versions stables** sur [Otter Releases](https://github.com/iuxt/quiet-md/releases). macOS utilise une signature ad-hoc sans notarisation ; l’installateur Windows n’est pas signé. Téléchargez et installez manuellement. Chaque paquet inclut une somme SHA-256. Voir le [guide de publication](docs/RELEASES.md).
+Les téléchargements actuels sont des **versions stables** sur [Otter Releases](https://github.com/iuxt/otter/releases). macOS utilise une signature ad-hoc sans notarisation ; l’installateur Windows n’est pas signé. Téléchargez et installez manuellement. Chaque paquet inclut une somme SHA-256. Voir le [guide de publication](docs/RELEASES.md).
 
 > Par défaut, Otter crée les bibliothèques dans `~/Documents/Otter`. Sélectionnez une bibliothèque locale de version 5 et confirmez la [mise à niveau vers la version 6](docs/FORMAT.md). Otter conserve son emplacement et sauvegarde le fichier `quiet.json` d’origine.
 
@@ -129,7 +128,7 @@ Un écran 120 Hz laisse 8,3 ms par image. Même à P95 sur un document d'un mill
 - **0.1.2** (4 nov) : les menus et raccourcis macOS standard (Masquer, Placer dans le Dock, Zoom, Plein écran). Cliquer sur l'icône du Dock rouvre une fenêtre après la fermeture de la dernière. Correction de certains caractères chinois rendus avec les mauvais glyphes.
 - **0.1.1** (3 nov) : première version Windows x64, installée par utilisateur, qui conserve vos notes à la désinstallation. Interface chinoise et anglaise et guide intégré peaufinés.
 
-Les notes complètes de chaque version sont sur [Releases](https://github.com/iuxt/quiet-md/releases).
+Les notes complètes de chaque version sont sur [Releases](https://github.com/iuxt/otter/releases).
 
 ## Licence
 
