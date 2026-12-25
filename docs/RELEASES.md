@@ -1,6 +1,24 @@
 # 版本与发布
 
-Otter 的所有平台都从 [GitHub Releases](https://github.com/iuxt/otter/releases) 手动下载安装。应用内不检查、下载或安装新版本，也不显示升级后的更新日志卡片。版本说明维护在 `docs/releases/<版本号>.md`。
+Otter 从 [GitHub Releases](https://github.com/iuxt/otter/releases) 分发安装包。版本说明维护在 `docs/releases/<版本号>.md`。
+
+## 应用内检查更新
+
+在「设置 → 关于」点击「检查更新」，Otter 才会请求 [最新正式版](https://api.github.com/repos/iuxt/otter/releases/latest)。应用按语义版本比较 `tag_name` 和构建时的 `CARGO_PKG_VERSION`，只提示更高的正式版本。检查不读取主分支的 `VERSION`，也不使用文档库的 Git 凭据。
+
+macOS 打包版在有对应架构的签名更新清单时显示「更新并重启」。点击后，Sparkle 获取清单并验证 EdDSA 签名、应用标识、版本号、安装包地址和大小，验证压缩包签名后解压。Otter 在开始更新和确认重启前都会尝试保存所有窗口。若存在未完成的编辑、保存冲突或其他阻塞操作，处理后需重新点击更新。系统仍可能要求授权。
+
+各平台均可手动下载。点击「下载更新」或「手动下载」后，安装包先写入系统下载目录的临时文件，大小和 SHA-256 都与 GitHub API 的资产信息一致后才保留。遇到同名文件时自动加序号。用户可以在文件管理器中定位安装包，退出 Otter 再手动安装。下载期间可取消。SHA-256 校验用于确认下载完整性。
+
+### macOS 更新签名
+
+- 首次从没有 Sparkle 的版本升级需要手动安装一次。预览版、普通 Cargo 构建、Windows、Linux 和没有对应清单的 Release 仅提供手动安装。
+- `scripts/release.sh` 用 `scripts/sparkle.sh` 下载并核对固定版本的 [Sparkle](https://sparkle-project.org/documentation/)，把框架、许可、`scripts/packaging/macos/sparkle.pub` 公钥和对应架构的清单地址写入应用。应用只在用户操作后检查或下载更新。设置空的 `SPARKLE_PUBLIC_KEY` 可在本地禁用打包集成。
+- 在 GitHub 仓库 **Settings → Secrets and variables → Actions** 中将匹配的 Sparkle 私钥文件内容保存为仓库 Secret `SPARKLE_PRIVATE_KEY`。只在最终发布任务使用，勿提交私钥。未配置时工作流会提示仅支持手动安装。密钥不匹配或签名失败会停止发布。使用同一密钥的其他应用会受到私钥泄露的影响。
+- 发布任务分别签署两个 macOS ZIP 和对应的 `appcast-macos-arm64.xml`、`appcast-macos-x86_64.xml`，验证完成后随正式版上传。清单固定应用标识为 `com.iuxt.otter`，安装包指向该版本的具体 tag。签名后不要修改文件。签名发布不会改变 Apple 公证状态。
+- 在 macOS 本地生成签名资产时，先执行 `SPARKLE_DIR=$(scripts/sparkle.sh)` 和 `export SPARKLE_DIR`，再给下文准备或发布命令加上 `--sparkle`，仅为该命令设置 `SPARKLE_PRIVATE_KEY="$(cat "$key_file")"`。自定义公钥时，打包和发布必须使用相同的 `SPARKLE_PUBLIC_KEY`。
+
+常规测试不联网。要验证真实下载，可运行 `cargo test --release -p otter live_github_download -- --ignored --nocapture`。它只在临时目录内下载、校验当前平台的最新包，测试结束后清理。
 
 ## 版本号与发布 tag
 
@@ -38,7 +56,7 @@ git push origin <build-sha>:refs/tags/v<version>
 | Windows x64 | `otter-<version>-windows-x64-setup.exe` |
 | Linux x86_64 | `otter-<version>-x86_64.AppImage` |
 
-macOS 使用 ad-hoc 签名，跳过 Apple 公证；Windows 安装包未签名。每个平台附带 SHA-256 校验文件，共 8 项资产。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
+macOS 使用 ad-hoc 签名，跳过 Apple 公证；Windows 安装包未签名。每个平台附带 SHA-256 校验文件，共 8 项资产，带两份签名清单时共 10 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
 
 各平台在打包前运行完整检查，发布任务复用同一提交的检查结果。发布任务创建 tag 和草稿、上传资产，然后逐项比较 GitHub 返回的资产名称、大小和 SHA-256。校验通过后公开为正式 Release 并标记 Latest，再复核发布状态与资产信息。只有在恢复完整草稿且它与本次构建产物不同时，脚本才会回下载草稿原包。写权限集中在最终发布任务。
 
@@ -51,7 +69,7 @@ python3 scripts/publish-github-release.py --dry-run <arm64-unsigned.zip> <intel-
 python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsigned.zip> <intel-unsigned.zip> <windows-setup.exe> <linux.AppImage>
 ```
 
-`--dry-run` 只检查本地文件，不写文件、不联网；`--prepare` 在新的输出目录中生成 8 项资产，拒绝覆盖已有目录。有随包的 SHA-256 时先验证其内容。
+`--dry-run` 只检查本地文件，不写文件、不联网；`--prepare` 在新的输出目录中默认生成 8 项资产，拒绝覆盖已有目录。有随包的 SHA-256 时先验证其内容。
 
 选择本地发布时，应先停用自动 Release 工作流，避免争用同一个版本。安装并登录支持读取资产 SHA-256 的 `gh`，将版本提交推送到 `main`，保持工作区干净，再运行 `python3 scripts/version.py release` 创建并推送版本 tag。将 `--prepare` 改成 `--publish` 即可运行完整检查、上传并验证草稿、公开并复核资产信息。可选 `--draft` 保留已验证的草稿，`--notes docs/releases/<version>.md` 使用指定版本说明，省略时由 GitHub 生成。
 

@@ -67,9 +67,9 @@
 
 - **macOS**: 展開して、`Otter.app` をアプリケーションフォルダーにドラッグします。アプリは ad-hoc 署名で、Apple の公証を受けていません。
 - **Windows**: インストーラーを実行します。デフォルトでは現在のユーザーだけにインストールされ、アンインストールしてもノートが削除されることはありません。初回の起動時に SmartScreen が表示された場合は、**詳細情報 → 実行** をクリックしてください。
-- **Linux**（試験的）: `chmod +x otter-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。新しいバージョンは手動でダウンロードしてインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](CONTRIBUTING.md#linux-experimental)を参照してください。
+- **Linux**（試験的）: `chmod +x otter-*.AppImage` を実行してから起動します。FUSE がない場合は `--appimage-extract-and-run` を付けてください。新しいバージョンは手動でインストールしてください。現在の対話的なテストは Wayland 上の Omarchy のみです。詳しくは [Linux の説明](CONTRIBUTING.md#linux-experimental)を参照してください。
 
-現在は [Otter Releases](https://github.com/iuxt/otter/releases) で**正式版**を配布しています。macOS は ad-hoc 署名で未公証、Windows インストーラーは未署名です。手動でダウンロードしてインストールしてください。各パッケージに SHA-256 を添付しています。[公開の説明](docs/RELEASES.md)を参照してください。
+現在は [Otter Releases](https://github.com/iuxt/otter/releases) で**正式版**を配布しています。macOS は ad-hoc 署名で未公証、Windows インストーラーは未署名です。「設定 → 情報」で「アップデートを確認」を選ぶと、新しいバージョンの情報が表示されます。macOS では Sparkle の署名付き更新がある場合に「更新して再起動」を選べます。どの OS でも手動インストール用のダウンロードは Otter が SHA-256 を検証します。[公開の説明](docs/RELEASES.md)を参照してください。
 
 > Otter は標準で `~/Documents/Otter` に新しいライブラリを作成します。ローカルのバージョン 5 のライブラリを選択し、[バージョン 6 への更新](docs/FORMAT.md)を承認すると、元の場所で更新され、元の `quiet.json` のバックアップが保存されます。
 

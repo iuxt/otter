@@ -66,6 +66,7 @@ mod transfer;
 mod trash;
 mod tree;
 mod ui;
+mod updates;
 
 use fdl_core::{docxml, lang, markdown, model, palette, paste, store, time};
 

@@ -1,6 +1,6 @@
 [package]
 name = "otter"
-version = "2.0.3"
+version = "2.0.5"
 edition = "2024"
 build = "scripts/build.rs"
 description = "Otter, a fast local-first rich text notes app for macOS, Windows and Linux, drawn with GPUI and compatible with Feishu DocxXML"
@@ -27,6 +27,10 @@ url = "2.5"
 fdl_core = { path = "crates/core" }
 anyhow = "1.0.104"
 async-lock = "3.4"
+async-channel = "2.5"
+semver = "1"
+sha2 = "0.10"
+ureq = { version = "~3.5", features = ["json"] }
 dirs = "7.0.0"
 gpui = "0.2.2"
 otter_excalidraw = { path = "vendor/gpui-excalidraw" }
@@ -50,7 +54,11 @@ png = "0.18"
 flate2 = "1"
 tempfile = "3.27"
 
+[target.'cfg(target_os = "macos")'.build-dependencies]
+cc = "1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
+xattr = "0.2.3"
 core-graphics = "0.24"
 core-foundation = "=0.10.0"
 objc = "0.2"

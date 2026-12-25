@@ -156,6 +156,8 @@ Core 的不变量由 `crates/core/src/editor/fuzz_tests.rs` 在每一步随机�
 
 | 模块 | 内容 |
 |---|---|
+| `updates.rs` / `updates/release.rs` | 关于页手动检查更新、跨窗口共享进度、GitHub Release 筛选与下载校验 |
+| `updates/sparkle.rs` / `updates/sparkle.m` | macOS 打包版在主线程调用 Sparkle，签名验证后检查所有窗口的保存状态，再安装并重启 |
 | `main.rs` | 入口；`FDL_SCRIPT` 脚本模式（仅 `devtools` 特性）；重新导出 `fdl_core` 的模块 |
 | `app.rs` | `Workspace`：两栏窗口、打开 / 新建 / 保存 / 删除、保存状态、提醒调度 |
 | `html.rs` / `printing.rs` / `transfer.rs` | 导出 HTML / PDF、打印、导入导出的界面 |

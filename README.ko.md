@@ -67,9 +67,9 @@
 
 - **macOS**: 압축을 풀고 `Otter.app`을 응용 프로그램 폴더로 끌어다 놓습니다. 앱은 ad-hoc 서명을 사용하며 Apple 공증을 받지 않았습니다.
 - **Windows**: 설치 프로그램을 실행합니다. 기본적으로 현재 사용자에게만 설치되며, 제거해도 노트는 지워지지 않습니다. 처음 실행할 때 SmartScreen 창이 뜨면 **추가 정보 → 실행**을 누르세요.
-- **Linux**(실험적): `chmod +x otter-*.AppImage` 후 실행합니다. FUSE가 없으면 `--appimage-extract-and-run`을 붙이세요. 새 버전은 직접 다운로드하여 설치하세요. 직접 써 보는 테스트는 지금까지 Wayland의 Omarchy에서만 했습니다. 자세한 내용은 [Linux 안내](CONTRIBUTING.md#linux-experimental)를 참고하세요.
+- **Linux**(실험적): `chmod +x otter-*.AppImage` 후 실행합니다. FUSE가 없으면 `--appimage-extract-and-run`을 붙이세요. 새 버전은 직접 설치하세요. 직접 써 보는 테스트는 지금까지 Wayland의 Omarchy에서만 했습니다. 자세한 내용은 [Linux 안내](CONTRIBUTING.md#linux-experimental)를 참고하세요.
 
-현재 [Otter Releases](https://github.com/iuxt/otter/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 직접 다운로드하여 설치하세요. 각 패키지에 SHA-256 체크섬이 제공됩니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
+현재 [Otter Releases](https://github.com/iuxt/otter/releases)에서 **정식 버전**을 제공합니다. macOS는 ad-hoc 서명이며 공증되지 않았고, Windows 설치 프로그램은 서명되지 않았습니다. 설정 → 정보에서 업데이트 확인을 선택하면 새 버전 정보를 볼 수 있습니다. macOS에서는 Sparkle로 서명한 업데이트가 있으면 **업데이트 후 재시작**을 선택하세요. 모든 플랫폼에서 수동 설치용 패키지를 다운로드하면 Otter가 SHA-256을 검증합니다. [배포 안내](docs/RELEASES.md)를 참고하세요.
 
 > Otter는 기본적으로 `~/Documents/Otter`에 새 라이브러리를 만듭니다. 로컬 버전 5 라이브러리를 선택하고 [버전 6으로 업그레이드](docs/FORMAT.md)를 승인하면 기존 위치에서 업그레이드하고 원본 `quiet.json`을 백업합니다.
 

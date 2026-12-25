@@ -69,7 +69,7 @@
 - **Windows** : lancez l'installateur. Par défaut, l'installation est limitée à l'utilisateur courant, et la désinstallation ne supprime jamais vos notes. Si SmartScreen apparaît au premier lancement, cliquez sur **Plus d'infos → Exécuter quand même**.
 - **Linux** (expérimental) : `chmod +x otter-*.AppImage` puis lancez-le. Sans FUSE, ajoutez `--appimage-extract-and-run`. Installez les nouvelles versions manuellement. Les tests interactifs ont jusqu'ici porté sur Omarchy sous Wayland (voir les [notes Linux](CONTRIBUTING.md#linux-experimental)).
 
-Les téléchargements actuels sont des **versions stables** sur [Otter Releases](https://github.com/iuxt/otter/releases). macOS utilise une signature ad-hoc sans notarisation ; l’installateur Windows n’est pas signé. Téléchargez et installez manuellement. Chaque paquet inclut une somme SHA-256. Voir le [guide de publication](docs/RELEASES.md).
+Les téléchargements actuels sont des **versions stables** sur [Otter Releases](https://github.com/iuxt/otter/releases). macOS utilise une signature ad-hoc sans notarisation ; l’installateur Windows n’est pas signé. Dans **Réglages → À propos**, choisissez **Rechercher des mises à jour** pour voir les nouveautés. Sur macOS, choisissez **Mettre à jour et redémarrer** si une mise à jour signée avec Sparkle est disponible. Sur toutes les plateformes, Otter vérifie la somme SHA-256 des fichiers téléchargés pour une installation manuelle. Voir le [guide de publication](docs/RELEASES.md).
 
 > Par défaut, Otter crée les bibliothèques dans `~/Documents/Otter`. Sélectionnez une bibliothèque locale de version 5 et confirmez la [mise à niveau vers la version 6](docs/FORMAT.md). Otter conserve son emplacement et sauvegarde le fichier `quiet.json` d’origine.
 

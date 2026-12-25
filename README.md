@@ -69,7 +69,7 @@
 - **Windows**: run the installer. By default it installs for the current user only, and uninstalling never deletes your notes. If SmartScreen appears on first launch, click **More info → Run anyway**.
 - **Linux** (experimental): `chmod +x otter-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. Install new versions manually. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
 
-Current downloads are **stable releases** from [Otter Releases](https://github.com/iuxt/otter/releases). macOS packages are ad-hoc signed and unnotarized; the Windows installer is unsigned. Download and install manually. Each package includes a SHA-256 checksum. See [the release guide](docs/RELEASES.md).
+Current downloads are **stable releases** from [Otter Releases](https://github.com/iuxt/otter/releases). macOS packages are ad-hoc signed and unnotarized; the Windows installer is unsigned. In **Settings → About**, select **Check for updates** to find a newer release. On macOS, choose **Update and restart** when a signed Sparkle update is available. Manual downloads on all platforms are verified against the SHA-256 checksum before installation. See [the release guide](docs/RELEASES.md).
 
 > Otter creates new libraries in `~/Documents/Otter` by default. Select a local version 5 library and confirm the [upgrade to version 6](docs/FORMAT.md) to keep using it in place. Otter backs up the original `quiet.json` before you start editing.
 

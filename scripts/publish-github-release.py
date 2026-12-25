@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Prepare manual-install packages and checksums, or publish a verified release.
+"""Prepare packages, checksums and optional signed appcasts, or publish a verified release.
 
-Dry-run is read-only. --prepare writes eight assets into a new directory.
+Dry-run is read-only. --prepare writes assets into a new directory.
 --publish additionally uploads and verifies a draft, then publishes it unless
 --draft is selected. gh supplies publishing credentials.
 """
@@ -28,11 +28,11 @@ PLATFORMS = {
 INSTALL_NOTICE = """**安装说明 / Installation**
 
 macOS 包采用 ad-hoc 签名，未经 Apple 公证；Windows 安装包未签名，系统可能提示安全警告。
-请手动下载和安装，并使用随包的 SHA-256 文件检查下载完整性。
+macOS 可在「设置 → 关于」检查更新。手动安装时可使用随包的 SHA-256 文件核对。
 
 The macOS apps are ad-hoc signed and not notarized by Apple. The Windows installer
-is unsigned; your system may show security warnings. Download and install manually.
-SHA-256 files check download integrity.
+is unsigned. Your system may show security warnings. On macOS, check for updates in Settings → About.
+For manual installations, use the SHA-256 files below.
 """
 
 
@@ -155,7 +155,7 @@ def require_draft(state, tag):
         raise ValueError(f"Release {tag} must be a stable draft to resume")
 
 
-def resume_assets(state, tag, output, assets, expected, release):
+def resume_assets(state, tag, output, assets, expected, release, signer):
     uploaded = {}
     seen = set()
     interrupted = []
@@ -184,7 +184,9 @@ def resume_assets(state, tag, output, assets, expected, release):
             original = asset_fingerprints(downloaded.iterdir())
             verify_assets(original, state["assets"])
             packages = [downloaded / pattern.format(version=release) for pattern in PLATFORMS.values()]
-            inventory(packages, release)
+            items = inventory(packages, release)
+            if signer:
+                signer.feeds(items, downloaded, verify_only=True)
             for name in original:
                 shutil.copyfile(downloaded / name, output / name)
             expected.update(original)
@@ -200,7 +202,7 @@ def resume_assets(state, tag, output, assets, expected, release):
     return [asset for asset in assets if asset.name not in uploaded]
 
 
-def publish(output, assets, release, notes=None, draft=False, create_tag=False, checks_passed=False, tag_token=None):
+def publish(output, assets, release, notes=None, draft=False, create_tag=False, checks_passed=False, tag_token=None, signer=None):
     if shutil.which("gh") is None:
         raise ValueError("Install and authenticate gh before publishing")
     if run("git", "status", "--porcelain", capture=True):
@@ -228,7 +230,7 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
         run("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--draft", "--title", tag, *flags, *notes_args)
         missing = assets
     else:
-        missing = resume_assets(state, tag, output, assets, expected, release)
+        missing = resume_assets(state, tag, output, assets, expected, release, signer)
         if missing:
             require_draft(release_state(tag), tag)
     if missing:
@@ -252,6 +254,7 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
 
 
 def main():
+    private = os.environ.pop("SPARKLE_PRIVATE_KEY", "")
     tag_token = os.environ.pop("RELEASE_TAG_TOKEN", None)
     # Windows redirected stdout may use a legacy code page; paths can be Unicode.
     if hasattr(sys.stdout, "reconfigure"):
@@ -262,6 +265,7 @@ def main():
     mode.add_argument("--dry-run", action="store_true", help="Inspect local packages; no writes or network")
     mode.add_argument("--prepare", type=Path, metavar="NEW_DIRECTORY", help="Prepare assets locally without uploading")
     mode.add_argument("--publish", type=Path, metavar="NEW_DIRECTORY", help="Prepare assets, upload a verified draft, then publish")
+    parser.add_argument("--sparkle", action="store_true", help="Sign and verify both macOS feeds")
     parser.add_argument("--draft", action="store_true", help="With --publish, leave the verified release as a draft")
     parser.add_argument("--create-tag", action="store_true", help="With --publish, create the release tag at HEAD if missing")
     parser.add_argument("--checks-passed", action="store_true", help="With --publish, reuse checks already run for this commit")
@@ -281,11 +285,19 @@ def main():
     if args.publish and args.notes is not None and not args.notes.is_file():
         raise ValueError("--notes must point to a release-notes file")
     output = (args.publish or args.prepare).resolve()
+    signer = None
+    if args.sparkle:
+        sys.dont_write_bytecode = True
+        from sparkle_feed import Signer
+        signer = Signer(private)
     assets = prepare(items, output)
+    if signer:
+        signer.feeds(items, output)
+        assets = sorted(output.iterdir())
     print(f"Prepared {len(assets)} assets in {output}")
     if args.publish:
         publish(output, assets, release, args.notes.resolve() if args.notes is not None else None,
-                draft=args.draft, create_tag=args.create_tag, checks_passed=args.checks_passed, tag_token=tag_token)
+                draft=args.draft, create_tag=args.create_tag, checks_passed=args.checks_passed, tag_token=tag_token, signer=signer)
 
 
 if __name__ == "__main__":

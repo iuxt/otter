@@ -67,9 +67,9 @@
 
 - **macOS**：解压后把 `Otter.app` 拖进「应用程序」。安装包采用 ad-hoc 签名，未经 Apple 公证。
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
-- **Linux**（实验性）：`chmod +x otter-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动下载安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
+- **Linux**（实验性）：`chmod +x otter-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 
-当前提供 [Otter Releases](https://github.com/iuxt/otter/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。请手动下载安装；每个包附带 SHA-256 校验文件。详见[发布说明](docs/RELEASES.md)。
+当前提供 [Otter Releases](https://github.com/iuxt/otter/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。在「设置 → 关于」点击「检查更新」即可查看新版说明。macOS 版本提供 Sparkle 签名更新时，可点击「更新并重启」完成安装。各平台也可以在应用内下载安装包，由 Otter 校验 SHA-256 后手动安装。详见[发布说明](docs/RELEASES.md)。
 
 > Otter 默认在 `~/Documents/Otter` 创建新文档库。选择本地第 5 版文档库并确认后，Otter 会在原目录[升级到第 6 版](docs/FORMAT.md)，并备份原清单 `quiet.json`。
 

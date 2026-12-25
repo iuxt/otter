@@ -80,6 +80,44 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected"):
             release.inventory([unexpected, *self.packages[1:]], self.version)
 
+    def test_signing_requires_an_explicit_key(self):
+        command = ["publish-github-release.py", "--sparkle", "--prepare", str(self.root / "out"), *map(str, self.packages)]
+        with patch.object(sys, "argv", command), patch.dict(os.environ, {"SPARKLE_PRIVATE_KEY": ""}):
+            with self.assertRaisesRegex(ValueError, "SPARKLE_PRIVATE_KEY"):
+                release.main()
+            self.assertNotIn("SPARKLE_PRIVATE_KEY", os.environ)
+        self.assertFalse((self.root / "out").exists())
+
+    @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("SPARKLE_DIR"), "requires Sparkle SDK")
+    def test_signed_feeds_and_archive_integrity(self):
+        from sparkle_feed import Signer
+        keys = subprocess.run(["swift", "-e", """
+import Foundation
+import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())
+"""], capture_output=True, text=True, check=True).stdout.split()
+        output = self.root / "signed"
+        items = release.inventory(self.packages, self.version)
+        release.prepare(items, output)
+        with patch.dict(os.environ, {"SPARKLE_PUBLIC_KEY": keys[1]}):
+            signer = Signer(keys[0])
+        with patch.dict(os.environ, {"SPARKLE_PUBLIC_KEY": "wrong"}):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                Signer(keys[0])
+        signer.feeds(items, output)
+        self.assertEqual(len(list(output.iterdir())), 10)
+        signer.feeds(items, output, verify_only=True)
+        feed = output / "appcast-macos-arm64.xml"
+        original = feed.read_bytes()
+        feed.write_bytes(original.replace(b"com.iuxt.otter", b"com.iuxt.other"))
+        with self.assertRaisesRegex(ValueError, "--verify"):
+            signer.feeds(items, output, verify_only=True)
+        feed.write_bytes(original)
+        (output / items["macos-x86_64"]["path"].name).write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "--verify"):
+            signer.feeds(items, output, verify_only=True)
+
     def test_bad_checksum_is_rejected(self):
         Path(str(self.packages[0]) + ".sha256").write_text("wrong checksum\n")
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
@@ -106,7 +144,7 @@ class ReleaseTests(unittest.TestCase):
             prepare.assert_called_once()
             publish.assert_called_once_with(output.resolve(), [], self.version,
                                             selected.resolve() if selected is not None else None,
-                                            draft=True, create_tag=create_tag, checks_passed=checks_passed, tag_token="tag-token")
+                                            draft=True, create_tag=create_tag, checks_passed=checks_passed, tag_token="tag-token", signer=None)
 
     def test_remote_tag_resolves_annotated_tag(self):
         tag = f"v{self.version}"

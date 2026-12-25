@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "fdl_core"
-version = "2.0.3"
+version = "2.0.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4045,11 +4045,13 @@ dependencies = [
 
 [[package]]
 name = "otter"
-version = "2.0.3"
+version = "2.0.5"
 dependencies = [
  "anyhow",
+ "async-channel 2.5.0",
  "async-lock",
  "base64 0.22.1",
+ "cc",
  "core-foundation 0.10.0",
  "core-graphics 0.24.0",
  "dirs 7.0.0",
@@ -4070,16 +4072,20 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "rustc-hash 2.1.3",
+ "semver",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sys-locale",
  "tempfile",
  "unicode-segmentation",
+ "ureq",
  "url",
  "uuid",
  "webview2-com",
  "windows 0.61.3",
  "windows-registry 0.5.3",
+ "xattr",
 ]
 
 [[package]]

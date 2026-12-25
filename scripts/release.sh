@@ -18,6 +18,13 @@ case "$target" in
   x86_64-apple-darwin) arch=x86_64 ;;
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
+unset OTTER_SPARKLE_DIR
+SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY-$(cat scripts/packaging/macos/sparkle.pub)}"
+if [ -n "$SPARKLE_PUBLIC_KEY" ]; then
+  OTTER_SPARKLE_DIR="${SPARKLE_DIR:-$(scripts/sparkle.sh)}"
+  export OTTER_SPARKLE_DIR
+  [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo 'Invalid Sparkle public key' >&2; exit 1; }
+fi
 # The dist profile (Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/otter"
 if [ -n "${MACOS_TARGET:-}" ]; then
@@ -56,6 +63,29 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>NSDocumentsFolderUsageDescription</key><string>Otter 将笔记保存在文稿中的 Otter 文件夹。</string>
 </dict></plist>
 PLIST
+if [ -n "${OTTER_SPARKLE_DIR:-}" ]; then
+  plist="$app/Contents/Info.plist"
+  plutil -insert SUFeedURL -string "https://github.com/iuxt/otter/releases/latest/download/appcast-macos-$arch.xml" "$plist"
+  plutil -insert SUPublicEDKey -string "$SPARKLE_PUBLIC_KEY" "$plist"
+  for key in SUEnableAutomaticChecks SUAutomaticallyUpdate SUAllowsPackageUpdates SUSendProfileInfo; do
+    plutil -insert "$key" -bool NO "$plist"
+  done
+  for key in SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+    plutil -insert "$key" -bool YES "$plist"
+  done
+  plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$plist"
+  mkdir -p "$app/Contents/Frameworks"
+  framework="$app/Contents/Frameworks/Sparkle.framework"
+  ditto "$OTTER_SPARKLE_DIR/Sparkle.framework" "$framework"
+  cp "$OTTER_SPARKLE_DIR/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE"
+  if [[ "$SIGNING_IDENTITY" != - && "$SIGNING_IDENTITY" != local ]]; then
+    for part in XPCServices/Downloader.xpc XPCServices/Installer.xpc Autoupdate Updater.app; do
+      codesign --force --options runtime --timestamp --preserve-metadata=entitlements --sign "$SIGNING_IDENTITY" "$framework/Versions/B/$part"
+    done
+    codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$framework"
+  fi
+  codesign --verify --deep --strict "$framework"
+fi
 scripts/macos-icon.sh "$app"
 plutil -lint "$app/Contents/Info.plist"
 case "$SIGNING_IDENTITY" in
@@ -67,7 +97,7 @@ codesign --verify --deep --strict --verbose=2 "$app"
 suffix=
 if [ "$SIGNING_IDENTITY" = - ] || [ "$SIGNING_IDENTITY" = local ]; then
   suffix=-unsigned
-  echo "Unnotarized package: publish only as a test prerelease for manual installation."
+  echo "Unnotarized package: macOS may display a security warning."
 else
   ditto -c -k --keepParent "$app" "$out/notarization.zip"
   notary_args=(--keychain-profile "$NOTARY_PROFILE")

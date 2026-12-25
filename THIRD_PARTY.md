@@ -796,6 +796,10 @@ Git LFS 的 TLS 证书校验使用 AWS-LC，原始许可也随安装包附带。
 | zvariant_derive | 5.15.1 | MIT |
 | zvariant_utils | 4.2.0 | MIT |
 
+## Sparkle
+
+启用应用内安装的 macOS 包嵌入 [Sparkle 2.11.1](https://github.com/sparkle-project/Sparkle/releases/tag/2.11.1)。Sparkle 的 MIT 许可与所含组件的声明随应用放在 `Contents/Resources/Sparkle-LICENSE`。
+
 ## 字体
 
 | 素材 | 许可 |

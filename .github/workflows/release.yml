@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish the stable release as Latest (manual download only)'
+        description: 'Publish the stable release as Latest'
         required: true
         default: false
         type: boolean
@@ -61,8 +61,8 @@ jobs:
 
   macos:
     needs: preflight
-    runs-on: macos-15
-    timeout-minutes: 120
+    runs-on: macos-15-intel
+    timeout-minutes: 180
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
     steps:
@@ -79,7 +79,11 @@ jobs:
         run: |
           rustup component add clippy
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          SPARKLE_DIR=$(scripts/sparkle.sh)
+          echo "SPARKLE_DIR=$SPARKLE_DIR" >> "$GITHUB_ENV"
+          export SPARKLE_DIR
           scripts/check.sh
+          OTTER_SPARKLE_DIR="$SPARKLE_DIR" cargo clippy --release --locked -p otter --all-targets -- -D warnings
       - name: Package both macOS architectures without notarization
         env:
           SIGNING_IDENTITY: '-'
@@ -165,7 +169,7 @@ jobs:
 
   publish:
     needs: [preflight, macos, windows, linux]
-    runs-on: ubuntu-22.04
+    runs-on: macos-15-intel
     timeout-minutes: 90
     permissions:
       contents: write
@@ -179,8 +183,13 @@ jobs:
           pattern: release-*
           path: dist/incoming
           merge-multiple: true
+      - name: Prepare Sparkle signing tools
+        run: |
+          sdk=$(scripts/sparkle.sh)
+          echo "SPARKLE_DIR=$sdk" >> "$GITHUB_ENV"
       - name: Publish verified stable release
         env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG_TOKEN: ${{ secrets.RELEASE_TAG_TOKEN }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
@@ -196,6 +205,10 @@ jobs:
           if any(len(matches) != 1 for matches in paths):
               raise SystemExit('Expected exactly one package for each platform')
           command = [sys.executable, 'scripts/publish-github-release.py', '--publish', 'dist/github', '--create-tag', '--checks-passed']
+          if os.environ.get('SPARKLE_PRIVATE_KEY'):
+              command.append('--sparkle')
+          else:
+              print('::warning::Missing SPARKLE_PRIVATE_KEY. This release will support manual installation only.')
           notes = Path(f'docs/releases/{version}.md')
           if notes.is_file():
               command.extend(['--notes', str(notes)])

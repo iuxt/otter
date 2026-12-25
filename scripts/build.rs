@@ -5,6 +5,19 @@ use std::fmt::Write;
 use std::path::Path;
 
 fn main() {
+    println!("cargo:rustc-check-cfg=cfg(otter_sparkle)");
+    println!("cargo:rerun-if-env-changed=OTTER_SPARKLE_DIR");
+    #[cfg(target_os = "macos")]
+    if let Some(dir) = std::env::var_os("OTTER_SPARKLE_DIR") {
+        let sdk = Path::new(&dir).canonicalize().expect("Sparkle SDK");
+        println!("cargo:rerun-if-changed=src/updates/sparkle.m");
+        cc::Build::new().file("src/updates/sparkle.m").flag("-fobjc-arc").flag("-fblocks")
+            .flag(format!("-F{}", sdk.display())).compile("otter_sparkle");
+        println!("cargo:rustc-link-search=framework={}", sdk.display());
+        println!("cargo:rustc-link-lib=framework=Sparkle");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
+        println!("cargo:rustc-cfg=otter_sparkle");
+    }
     embed("assets", "assets.rs", SKIP);
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") { windows_resources(); }
 }
