@@ -78,7 +78,13 @@ if not automatic:
     steps += "click 430 70\nwait 500\n"
 steps += "shot incoming\n"
 if draft or not automatic:
-    steps += f"""click 402 830
+    steps += f"""check-merge-windows peer
+click 402 830
+wait 1200
+click 437 830
+wait 1100
+check-merge-windows cancelled
+click 402 830
 wait 1200
 move 1220 800
 shot paused
@@ -95,6 +101,7 @@ key cmd-a
 type {result}
 wait 300
 shot entered
+check-merge-windows protected
 click 1212 828
 wait 300
 click 332 828
@@ -107,7 +114,7 @@ wait 300
 click 1212 828
 wait 300
 shot review
-click 1204 830
+{"click 1204 830" if draft else "check-merge-windows submit"}
 wait 1500
 shot merged
 """
@@ -116,7 +123,11 @@ run = work / "run"
 subprocess.run([sys.executable, str(here / "run.py"), str(script), str(source), str(run)],
                check=True, timeout=120 if automatic else 60, env=dict(os.environ, FDL_NOBLINK="1"))
 lib = run / "lib"
-assert "panicked" not in (run / "log").read_text()
+log = (run / "log").read_text()
+assert "panicked" not in log, log
+for step in steps.splitlines():
+    if step.startswith("check-merge-windows "):
+        assert f"merge-windows: {step.split()[1]} checked" in log, log
 assert git("rev-parse", "main", cwd=server) == remote
 if draft or automatic:
     assert git("rev-parse", "HEAD", cwd=lib) == remote

@@ -210,7 +210,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn refresh_parked_tabs(&self, id: &str, editor: &Entity<Editor>, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_saved_tabs(&self, id: &str, editor: &Entity<Editor>, before: Option<&crate::model::Document>, cx: &mut Context<Self>) {
         let me = cx.entity_id();
         let baseline = self.store.edit_baseline(id);
         for handle in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) {
@@ -222,6 +222,21 @@ impl Workspace {
                     tab.baseline = baseline.clone();
                     cx.notify();
                 }
+                if !w.unsaved || w.trash_document || w.current.as_deref() != Some(id) { return }
+                // A save can rewrite asset paths. Only acknowledge the exact edit we saved.
+                let core = &editor.read(cx).core;
+                if let Some(preview) = &mut w.preview {
+                    if before == Some(&preview.core.doc) { preview.receive_document(core); }
+                    else if preview.core.doc != core.doc { return }
+                } else if let Some(peer) = &w.editor {
+                    if before == Some(&peer.read(cx).core.doc) {
+                        let saved = core.clone();
+                        peer.update(cx, |e, cx| e.receive_document(&saved, cx));
+                    }
+                    else if peer.read(cx).core.doc != core.doc { return }
+                } else { return }
+                w.mark_saved();
+                cx.notify();
             });
         }
     }

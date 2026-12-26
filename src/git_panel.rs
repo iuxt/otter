@@ -4,6 +4,8 @@ mod text;
 mod history;
 mod merge;
 pub(super) use merge::MergeReview;
+#[cfg(feature = "devtools")]
+pub(crate) use merge::check_merge_windows;
 pub(super) use history::GitHistory;
 
 use crate::{app::{View, Workspace}, git::{Action, GitPanel, GitView, SyncAction}, model::{Block, BlockId}, settings::tr, theme::{self, Theme}, ui::{self, TipExt}};

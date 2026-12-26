@@ -435,10 +435,9 @@ impl Workspace {
         self.close_history(cx);
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.receive_document(&Core::new(doc), cx));
-            self.refresh_parked_tabs(&id, ed, cx);
+            self.refresh_saved_tabs(&id, ed, None, cx);
         }
-        self.unsaved = false;
-        self.status = crate::app::SaveStatus::Saved;
+        self.mark_saved();
         self.sync_document(window, cx);
         self.entries = self.store.list();
         self.sort();

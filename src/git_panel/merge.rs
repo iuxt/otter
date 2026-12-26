@@ -34,7 +34,7 @@ impl MergeReview {
             f.set_text(&text, cx); f
         });
         let edit = cx.subscribe(&field, |w, field, event, cx| {
-            if *event == TextFieldEvent::Changed && let Some(m) = w.merge_mut() && let Step::Edit(i) = m.step
+            if *event == TextFieldEvent::Changed && let Some(m) = w.git.as_mut().and_then(|p| p.merge.as_mut()) && let Step::Edit(i) = m.step
                 && m.plan.conflicts()[i].editable {
                 m.choices[i] = Some(Choice::Edit(field.read(cx).text.clone()));
                 m.confirmed[i] = false;
@@ -43,6 +43,15 @@ impl MergeReview {
         });
         Self { plan, step: if n == 0 { Step::Review } else { Step::Overview }, choices: vec![None; n], confirmed: vec![false; n],
             field, message, _edit: edit, original: false, parents: false, stale: false, cancel: false }
+    }
+
+    fn can_submit(&self, cx: &App) -> bool {
+        self.step == Step::Review && !self.stale && self.confirmed.iter().all(|b| *b) && !self.message.read(cx).is_composing()
+    }
+
+    pub(crate) fn matches_submission(&self, plan: &Arc<MergePlan>, choices: &[Choice], message: &str, cx: &App) -> bool {
+        self.can_submit(cx) && Arc::ptr_eq(&self.plan, plan) && self.message.read(cx).text == message
+            && self.choices.iter().map(Option::as_ref).eq(choices.iter().map(Some))
     }
 
     fn open(&mut self, i: usize, cx: &mut App) {
@@ -153,10 +162,20 @@ fn compare_content(side: &MergeSide, other: Option<&MergeSide>, kind: Kind, remo
 }
 
 impl Workspace {
-    fn merge_mut(&mut self) -> Option<&mut MergeReview> { self.git.as_mut()?.merge.as_mut() }
+    fn merge_mut(&mut self, cx: &App) -> Option<&mut MergeReview> {
+        if self.git_busy(cx) { return None }
+        self.git.as_mut()?.merge.as_mut()
+    }
+
+    fn submit_merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = self.merge_mut(cx).filter(|m| m.can_submit(cx)) else { return };
+        let Some(choices) = m.choices.iter().cloned().collect::<Option<Vec<_>>>() else { return };
+        let action = SyncAction::Merge(m.plan.clone(), choices, m.message.read(cx).text.clone());
+        self.git_sync(action, window, cx);
+    }
 
     fn merge_choice(&mut self, i: usize, choice: Choice, cx: &mut Context<Self>) {
-        if let Some(m) = self.merge_mut() {
+        if let Some(m) = self.merge_mut(cx) {
             m.confirmed[i] = false;
             m.choices[i] = Some(choice);
             m.open(i, cx);
@@ -178,7 +197,7 @@ impl Workspace {
                     .child(caption(label(item.kind))))
                 .child(indicator(m.confirmed[i]))
                 .when(!busy, |d| d.cursor_pointer().on_click(cx.listener(move |w, _, _, cx| {
-                    if let Some(m) = w.merge_mut() { m.open(i, cx); cx.notify(); }
+                    if let Some(m) = w.merge_mut(cx) { m.open(i, cx); cx.notify(); }
                 }))));
         }
         for (i, name) in m.plan.automatic().iter().enumerate() {
@@ -196,7 +215,8 @@ impl Workspace {
                     if let Some(p) = &mut w.git { p.switch_git_view(GitView::Local); cx.notify(); }
                 }))))
                 .child(ui::secondary_button("merge-cancel", if m.cancel { tr("确认丢弃选择", "Discard choices") } else { tr("取消合并", "Cancel merge") }).when(!busy, |d| d.on_click(cx.listener(|w, _, window, cx| {
-                    if let Some(m) = w.merge_mut() && !m.cancel && m.choices.iter().any(Option::is_some) {
+                    let Some(m) = w.merge_mut(cx) else { return };
+                    if !m.cancel && m.choices.iter().any(Option::is_some) {
                         m.cancel = true; cx.notify(); return
                     }
                     if let Some(p) = &mut w.git { p.merge = None; }
@@ -214,14 +234,14 @@ impl Workspace {
                 footer = footer.child(caption(tr("确认后仍可修改", "You can revise this later")))
                     .child(ui::primary_button("merge-next", tr("确认并继续", "Confirm and continue"))
                         .when(!enabled, |d| d.opacity(0.45)).when(enabled, |d| d.on_click(cx.listener(move |w, _, _, cx| {
-                            if let Some(m) = w.merge_mut() { m.confirmed[i] = true; m.next(cx); cx.notify(); }
+                            if let Some(m) = w.merge_mut(cx) { m.confirmed[i] = true; m.next(cx); cx.notify(); }
                         }))));
                 self.merge_editor(m, i, cx)
             }
             Step::Overview | Step::Review => {
                 let review = m.step == Step::Review;
                 if review {
-                    let enabled = !busy && !m.stale && done == items.len();
+                    let enabled = !busy && m.can_submit(cx);
                     let (hint, action) = if m.plan.is_draft() {
                         (tr("拉取后，本地修改仍未提交。", "Local edits will remain uncommitted."), tr("应用并拉取", "Apply and pull"))
                     } else {
@@ -229,23 +249,18 @@ impl Workspace {
                     };
                     footer = footer.child(caption(hint))
                         .child(ui::primary_button("merge-submit", action)
-                            .when(!enabled, |d| d.opacity(0.45)).when(enabled, |d| d.on_click(cx.listener(|w, _, window, cx| {
-                                let Some(m) = w.merge_mut() else { return };
-                                let Some(choices) = m.choices.iter().cloned().collect::<Option<Vec<_>>>() else { return };
-                                let action = SyncAction::Merge(m.plan.clone(), choices, m.message.read(cx).text.clone());
-                                w.git_sync(action, window, cx);
-                            }))));
+                            .when(!enabled, |d| d.opacity(0.45)).when(enabled, |d| d.on_click(cx.listener(|w, _, window, cx| w.submit_merge(window, cx)))));
                 } else {
                     footer = footer.child(div()).child(ui::primary_button("merge-resolve", tr("解决冲突", "Resolve conflicts"))
-                        .when(!busy, |d| d.on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut() { m.next(cx); cx.notify(); } }))));
+                        .when(!busy, |d| d.on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut(cx) { m.next(cx); cx.notify(); } }))));
                 }
-                self.merge_summary(m, review, cx)
+                self.merge_summary(m, review, busy, cx)
             }
         };
         div().flex_1().min_h_0().flex().text_size(px(13.)).child(left).child(main.child(body).child(footer))
     }
 
-    fn merge_summary(&self, m: &MergeReview, review: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn merge_summary(&self, m: &MergeReview, review: bool, busy: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let items = m.plan.conflicts();
         let title = if review { tr("确认合并", "Review merge") } else { tr("拉取已暂停", "Pull paused") };
         let hint = if items.is_empty() { tr("双方的修改可以自动合并。确认后将创建本地合并提交。", "Changes can be combined automatically. Confirm to create a local merge commit.").to_string() }
@@ -263,15 +278,17 @@ impl Workspace {
                 _ => label(item.kind),
             }.to_string() };
             body = body.child(div().id(("merge-review-item", i)).w_full().py(px(14.)).flex().items_center().gap(px(10.))
-                .border_b_1().border_color(Theme::line_border()).cursor_pointer().hover(|s| s.bg(Theme::fill_hover()))
+                .border_b_1().border_color(Theme::line_border())
                 .child(ui::icon("file-text", 16., Theme::icon()))
                 .child(div().flex_1().min_w_0().child(div().truncate().font_weight(FontWeight::MEDIUM).child(item.title.clone()))
                     .child(caption(detail).mt(px(4.)).truncate()))
                 .child(div().text_color(Theme::primary()).child(if review { tr("修改", "Edit") } else { tr("查看", "View") }))
-                .on_click(cx.listener(move |w, _, _, cx| { if let Some(m) = w.merge_mut() { m.open(i, cx); cx.notify(); } })));
+                .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(Theme::fill_hover()))
+                    .on_click(cx.listener(move |w, _, _, cx| { if let Some(m) = w.merge_mut(cx) { m.open(i, cx); cx.notify(); } }))));
         }
         body.when(review && !m.plan.is_draft(), |d| d.child(div().mt(px(24.)).mb(px(8.)).child(tr("提交说明", "Commit message")))
-            .child(div().p(px(10.)).rounded(px(7.)).border_1().border_color(Theme::line_border()).child(m.message.clone())))
+            .child(div().p(px(10.)).rounded(px(7.)).border_1().border_color(Theme::line_border())
+                .map(|d| if busy { d.child(div().truncate().child(m.message.read(cx).text.clone())) } else { d.child(m.message.clone()) })))
     }
 
     fn merge_editor(&self, m: &MergeReview, i: usize, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -280,7 +297,7 @@ impl Workspace {
         let mut header = div().flex().flex_wrap().items_center().gap(px(8.)).child(heading(c.title.clone()));
         if c.base.is_some() {
             header = header.child(ui::secondary_button("merge-base", if m.original { tr("收起原文", "Hide original") } else { tr("查看原文", "Show original") })
-                .on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut() { m.original = !m.original; cx.notify(); } })));
+                .on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut(cx) { m.original = !m.original; cx.notify(); } })));
         }
         let mut body = div().id(("merge-editor", i)).flex_1().min_h_0().overflow_y_scroll().p(px(22.))
             .child(header).child(caption(format!("{} · {} / {}", label(c.kind), i + 1, items.len())).mt(px(6.)).mb(px(20.)));
@@ -311,7 +328,7 @@ impl Workspace {
         }
         if c.kind == Kind::Parent {
             actions = actions.child(ui::secondary_button("merge-move", tr("其他位置", "Other location"))
-                .on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut() { m.parents = !m.parents; cx.notify(); } })));
+                .on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut(cx) { m.parents = !m.parents; cx.notify(); } })));
         }
         let detail = if matches!(m.choices[i], Some(Choice::Edit(_))) { tr("手动编辑", "Manual edit").to_string() }
             else { m.description(i) };
@@ -331,9 +348,50 @@ impl Workspace {
             body = body.child(div().mt(px(10.)).min_h(px(if c.kind == Kind::Body { 112. } else { 42. })).p(px(12.)).rounded(px(8.))
                 .border_1().border_color(Theme::line_border()).cursor_text()
                 .on_mouse_down(MouseButton::Left, cx.listener(|w, _, window, cx| {
-                    if let Some(m) = w.merge_mut() { window.focus(&m.field.read(cx).focus_handle(cx)); }
+                    if let Some(m) = w.merge_mut(cx) { window.focus(&m.field.read(cx).focus_handle(cx)); }
                 })).child(m.field.clone()));
         }
         body
     }
+}
+
+#[cfg(feature = "devtools")]
+pub(crate) fn check_merge_windows(phase: &str, cx: &mut App) {
+    let windows: Vec<_> = cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()).collect();
+    let main = *windows.iter().find(|w| !w.read(cx).unwrap().quick_note).unwrap();
+    match phase {
+        "peer" => {
+            let id = main.read(cx).unwrap().entries[0].id.clone();
+            let peer = cx.open_window(WindowOptions { focus: false, show: false, ..Default::default() }, |window, cx| {
+                cx.new(|cx| Workspace::new_document_window(Some(id), window, cx))
+            }).unwrap();
+            peer.update(cx, |w, _, cx| w.init_git_panel(cx)).unwrap();
+        }
+        "cancelled" => {
+            assert_eq!(windows.len(), 2);
+            assert!(windows.iter().all(|w| w.read(cx).unwrap().git.as_ref().unwrap().merge.is_none()));
+        }
+        "protected" => {
+            let peer = windows.into_iter().find(|w| *w != main).unwrap();
+            peer.update(cx, |w, window, cx| {
+                assert!(w.git.as_ref().unwrap().merge.is_none() && !w.git_busy(cx));
+                w.git_sync(SyncAction::Pull, window, cx);
+                assert!(!w.git_busy(cx));
+                window.remove_window();
+            }).unwrap();
+            let draft = main.read(cx).unwrap().git.as_ref().unwrap().merge.as_ref().unwrap();
+            assert!(draft.choices.iter().any(|c| matches!(c, Some(Choice::Edit(_)))));
+        }
+        "submit" => main.update(cx, |w, window, cx| {
+            let m = w.merge_mut(cx).unwrap();
+            let choices = m.choices.clone();
+            w.submit_merge(window, cx);
+            assert!(w.git_busy(cx) && w.merge_mut(cx).is_none());
+            w.merge_choice(0, Choice::Remote, cx);
+            let m = w.git.as_ref().unwrap().merge.as_ref().unwrap();
+            assert!(m.step == Step::Review && m.choices == choices && !m.message.read(cx).is_focused(window));
+        }).unwrap(),
+        _ => panic!("unknown merge check {phase}"),
+    }
+    eprintln!("merge-windows: {phase} checked");
 }

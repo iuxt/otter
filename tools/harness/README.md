@@ -46,7 +46,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 
 `python3 tools/harness/git_ssh.py` 使用临时 SSH / 自签 TLS 服务器验证自定义端口、加密私钥、known_hosts 校验、LFS CA、双向 TLS、独立私钥路径、同名私钥回退和私钥不匹配、上传确认及推送 / 克隆 / 拉取；需要 Python `paramiko`，系统 Git 仅作为测试服务端。
 
-`python3 tools/harness/git_merge.py` 用系统 Git 在临时目录创建分叉的两个版本，验证应用内拉取、手动编辑、稍后处理、采用远程标题、双亲合并提交和远端保持不变。加上 `--draft` 验证有未提交修改时的冲突处理，确认拉取后分支指向远程版本，保留的本地修改仍未暂存。`--auto` 等待一分钟的定时器验证自动合并独立修改，`--auto --draft` 验证冲突提示和随后手动处理的流程。
+`python3 tools/harness/git_merge.py` 用系统 Git 在临时目录创建分叉的两个版本，验证应用内拉取、跨窗口的草稿保护与取消、手动编辑、稍后处理、采用远程标题、提交期间只读、双亲合并提交和远端保持不变。加上 `--draft` 验证有未提交修改时的冲突处理，确认拉取后分支指向远程版本，保留的本地修改仍未暂存。`--auto` 等待一分钟的定时器验证自动合并独立修改，`--auto --draft` 验证冲突提示和随后手动处理的流程。
 
 `python3 tools/harness/git_changes.py` 在临时 Git 库中验证文件列表、正文 / 源码对比、新增文档 / JSON / 附件、只读保护、窄窗口、整库与单文件暂存提交，以及确认后恢复已跟踪文件、移除新增文章和对应清单。
 
@@ -56,7 +56,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 
 `python3 tools/harness/trash.py` 在临时文档库中验证回收站父子文档浏览、DocxXML 只读打开、本地历史预览、历史另存副本、恢复后编辑，以及取消和确认永久删除时的磁盘文件状态。
 
-`python3 tools/harness/document_safety.py` 验证多窗口历史预览保留最新编辑、导入成功后打开正文、删除和重做删除后回到新建标签页，以及主页和侧栏混合拖入多个文件夹与文件；只使用临时文档库。
+`python3 tools/harness/document_safety.py` 验证多窗口历史预览保留最新编辑、保存后只清除正文一致的窗口的未保存标记、导入成功后打开正文、删除和重做删除后回到新建标签页，以及主页和侧栏混合拖入多个文件夹与文件；只使用临时文档库。
 
 `python3 tools/harness/tabs.py` 在临时文档库验证新标签页的最近编辑列表、从侧栏打开、快捷键、滚动位置与撤销、文档去重、跨窗口更新、保存冲突与关闭标签。
 

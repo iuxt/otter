@@ -546,6 +546,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("外观", "Apparence"),
     ("文档库", "Bibliothèque"),
     ("关于", "À propos"),
+    ("请在另一个窗口的「Git 变更」中继续或取消合并。", "Poursuivez ou annulez la fusion dans les modifications Git de l’autre fenêtre."),
     ("检查更新", "Rechercher des mises à jour"),
     ("软件更新", "Mise à jour du logiciel"),
     ("手动检查 GitHub 上的最新正式版。", "Vérifiez la dernière version stable sur GitHub."),

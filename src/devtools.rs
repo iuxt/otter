@@ -314,6 +314,10 @@ pub fn start(window: &mut Window, cx: &mut App) {
                 cx.update(|cx| crate::app::check_document_safety(rest.trim(), cx)).unwrap();
                 continue;
             }
+            if cmd == "check-merge-windows" {
+                cx.update(|cx| crate::git_panel::check_merge_windows(rest.trim(), cx)).unwrap();
+                continue;
+            }
             if cmd == "check-tabs" {
                 cx.update(|cx| crate::tabs::check_tabs(rest.trim(), cx)).unwrap();
                 continue;

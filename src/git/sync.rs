@@ -11,15 +11,31 @@ pub(super) fn sync_busy(cx: &App) -> bool { cx.try_global::<ManualSync>().is_som
 
 pub(crate) enum SyncAction { Push, Pull, Merge(Arc<MergePlan>, Vec<MergeChoice>, String) }
 
+fn other_review() -> &'static str {
+    tr("请在另一个窗口的「Git 变更」中继续或取消合并。", "Continue or cancel the merge in Git changes in the other window.")
+}
+
 enum Outcome { Pushed, Pulled(&'static str), Review(Arc<MergePlan>) }
 
 impl Workspace {
     pub(crate) fn git_sync(&mut self, action: SyncAction, window: &mut Window, cx: &mut Context<Self>) {
         self.when_git_ready(window, cx, move |w, window, cx| {
-            if matches!(action, SyncAction::Pull) && let Some(panel) = &mut w.git && panel.merge.is_some() {
-                panel.switch_git_view(GitView::Remote);
-                cx.notify();
-                return
+            if matches!(action, SyncAction::Pull) {
+                if let Some(panel) = &mut w.git && panel.merge.is_some() {
+                    panel.switch_git_view(GitView::Remote);
+                    cx.notify();
+                    return
+                }
+                if cx.windows().into_iter().filter(|h| h.window_id() != window.window_handle().window_id())
+                    .filter_map(|h| h.downcast::<Workspace>()).any(|h| h.read(cx).is_ok_and(|w| w.git.as_ref().is_some_and(|p| p.merge.is_some()))) {
+                    return w.show_toast_kind(ToastKind::Info, other_review(), cx)
+                }
+            }
+            // Waiting for a settings write may have allowed edits or cancellation.
+            if let SyncAction::Merge(plan, choices, message) = &action {
+                let Some(m) = w.git.as_ref().and_then(|p| p.merge.as_ref()) else { return };
+                if !m.matches_submission(plan, choices, message, cx) { return }
+                window.focus(&w.focus);
             }
             // Push reads committed objects only. It needn't interrupt edits or history previews.
             if !matches!(action, SyncAction::Push) && w.flush_git_windows(window, cx).is_none() { return }
@@ -97,24 +113,31 @@ fn finish(origin: WindowId, result: anyhow::Result<Outcome>, status: Option<Stat
     let active = cx.active_window().map(|w| w.window_id());
     let toast = windows.iter().find(|w| Some(w.window_id()) == active)
         .or_else(|| windows.iter().find(|w| w.window_id() == origin)).or_else(|| windows.first()).copied();
+    // Only one window owns the draft. Fall back to the active window if the initiator closed.
+    let owner = windows.iter().find(|w| w.window_id() == origin).copied().or(toast);
     for handle in windows {
         let _ = handle.update(cx, |w, window, cx| {
+            let owns_review = Some(handle) == owner && matches!(result, Ok(Outcome::Review(_)));
+            if owns_review { w.init_git_panel(cx); }
             if let Some(panel) = &mut w.git {
                 panel.remote_refresh = None;
                 if let Some(status) = &status { panel.set_status(Some(status.clone())); }
-                if pulling {
+                if pulling && Some(handle) == owner {
                     panel.merge = match &result {
                         Ok(Outcome::Review(plan)) => Some(crate::git_panel::MergeReview::new(plan.clone(), cx)),
                         _ => None,
                     };
                     panel.check_merge();
-                    if handle.window_id() == origin && w.view == crate::app::View::Git && panel.view != GitView::History {
+                    if w.view == crate::app::View::Git && panel.view != GitView::History {
                         panel.switch_git_view(GitView::Remote);
                     }
                 }
                 w.reload_git_preview(window, cx);
             }
-            if Some(handle) == toast { w.show_toast_kind(kind, &msg, cx); }
+            if Some(handle) == toast {
+                let elsewhere = matches!(result, Ok(Outcome::Review(_))) && !owns_review;
+                w.show_toast_kind(kind, if elsewhere { other_review() } else { &msg }, cx);
+            }
         });
     }
     cx.refresh_windows();

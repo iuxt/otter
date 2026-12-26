@@ -718,8 +718,8 @@ impl Workspace {
                 // 阅读模式 put the document back: nothing to save.
                 let rejected = this.editor.clone().is_some_and(|ed| ed.update(cx, |e, cx| e.reject_read_only_edit(cx)));
                 if !rejected {
-                    this.sync_document(window, cx);
                     this.schedule_save(window, cx);
+                    this.sync_document(window, cx);
                 }
             }
             EditorEvent::Drawing => {
@@ -1110,11 +1110,19 @@ impl Workspace {
                     } else if let Some(editor) = &ws.editor {
                         editor.update(cx, |e, cx| e.receive_document(core, cx));
                     }
-                    ws.unsaved = true;
+                    if self.unsaved { ws.unsaved = true; }
+                    else { ws.mark_saved(); }
                 }
                 cx.notify();
             });
         }
+    }
+
+    pub(crate) fn mark_saved(&mut self) {
+        self.save_task = None;
+        self.dirty_since = None;
+        self.unsaved = false;
+        self.status = SaveStatus::Saved;
     }
 
     fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1192,18 +1200,17 @@ impl Workspace {
                     e.meta = meta.clone();
                 }
                 self.sync_links(cx);
-                ed.update(cx, |e, cx| {
-                    if let Some(doc) = owned {
-                        e.core.doc = doc;
-                        e.core.generation = e.core.generation.wrapping_add(1);
-                    }
+                let before = ed.update(cx, |e, cx| {
                     e.modified = meta.modified;
                     cx.notify();
+                    owned.map(|doc| {
+                        e.core.generation = e.core.generation.wrapping_add(1);
+                        std::mem::replace(&mut e.core.doc, doc)
+                    })
                 });
-                self.status = SaveStatus::Saved;
-                self.unsaved = false;
+                self.mark_saved();
                 self.sort();
-                self.refresh_parked_tabs(&id, &ed, cx);
+                self.refresh_saved_tabs(&id, &ed, before.as_ref(), cx);
             }
             Err(e) => self.status = SaveStatus::Failed(crate::localized_format!("保存失败：{}", "Could not save: {}", crate::settings::diagnostic(&e.to_string()))),
         }
@@ -1263,11 +1270,11 @@ impl Workspace {
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.receive_document(&crate::editor::core::Core::new(doc), cx));
         }
-        self.sync_document(window, cx);
         self.save_task = None;
         self.unsaved = false;
         self.status = SaveStatus::Idle;
         self.dirty_since = None;
+        self.sync_document(window, cx);
         self.entries = self.store.list();
         self.sort();
         Ok(())
@@ -1894,6 +1901,7 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
         }, |window, cx| cx.new(|cx| Workspace::new_document_window(Some(id), window, cx))).unwrap() }
         let a = make_window(cx, id.clone());
         let b = make_window(cx, id.clone());
+        let peer = make_window(cx, id.clone());
         a.update(cx, |w, window, cx| w.open_history(&id, window, cx)).unwrap();
         b.update(cx, |w, window, cx| {
             w.editor.as_ref().unwrap().update(cx, |e, cx| {
@@ -1905,30 +1913,46 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
             });
             // Deliver this edit before the next assertion in this App update;
             // queued EditorEvent callbacks run after the update returns.
-            w.sync_document(window, cx);
             w.schedule_save(window, cx);
+            w.sync_document(window, cx);
         }).unwrap();
         a.update(cx, |w, _, cx| {
             assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.blocks[0].text.text, "Original");
             assert_eq!(w.preview.as_ref().unwrap().core.doc.blocks[0].text.text, "Original from B");
             assert!(w.unsaved);
         }).unwrap();
+        assert!(peer.read(cx).unwrap().unsaved);
         if phase == "restore-pending" {
             assert_eq!(store.load(&id).unwrap().plain_text(), "Original");
             a.update(cx, |w, window, cx| w.restore_selected(window, cx)).unwrap();
             b.update(cx, |w, window, cx| {
                 assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.plain_text(), "Original");
+                assert!(!w.unsaved);
                 window.remove_window();
             }).unwrap();
             assert!(store.history_versions(&id).iter().any(|v| {
                 store.version_document(&id, &v.name).is_ok_and(|doc| doc.plain_text() == "Original from B")
             }));
             a.update(cx, |_, window, _| window.remove_window()).unwrap();
+            peer.update(cx, |_, window, _| window.remove_window()).unwrap();
             eprintln!("document-safety: {phase} checked");
             return;
         }
-        // A third view must open the live Core hidden behind A's preview.
+        // Saving B acknowledges both active and preview peers, but never a divergent edit.
+        let different = make_window(cx, id.clone());
+        different.update(cx, |w, _, cx| {
+            w.editor.as_ref().unwrap().update(cx, |e, _| {
+                e.core.checkpoint(EditKind::Typing);
+                e.core.insert_text("newer");
+            });
+            w.unsaved = true;
+        }).unwrap();
         b.update(cx, |w, window, cx| { assert!(w.flush(cx)); window.remove_window(); }).unwrap();
+        assert!(!a.read(cx).unwrap().unsaved && !peer.read(cx).unwrap().unsaved);
+        assert!(different.read(cx).unwrap().unsaved);
+        different.update(cx, |_, window, _| window.remove_window()).unwrap();
+        peer.update(cx, |_, window, _| window.remove_window()).unwrap();
+        // A new view must open the live Core hidden behind A's preview.
         let c = make_window(cx, id.clone());
         c.update(cx, |w, window, cx| {
             assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.blocks[0].text.text, "Original from B");
@@ -1944,10 +1968,14 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
                 e.core.insert_text(" from A");
                 e.changed(window, cx);
             });
+        }).unwrap();
+        // Let the new Changed event schedule its own save after B's flag was cleared.
+        cx.defer(move |cx| a.update(cx, |w, window, cx| {
+            assert!(w.unsaved);
             assert!(w.flush(cx));
             assert_eq!(store.load(&id).unwrap().blocks[0].text.text, "Original from B from A");
             window.remove_window();
-        }).unwrap();
+        }).unwrap());
     } else {
         let handle = cx.windows().into_iter().find_map(|w| w.downcast::<Workspace>()).unwrap();
         handle.update(cx, |w, window, cx| {

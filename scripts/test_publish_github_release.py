@@ -105,12 +105,17 @@ class ReleaseTests(unittest.TestCase):
 
         installed = install()
         self.assertEqual(installed.resolve(), (cache / sdk.name).resolve())
-        tool = installed / "bin/sign_update"
-        tool.unlink()
-        self.assertEqual(install(), installed)
-        self.assertTrue(os.access(tool, os.X_OK))
-        self.assertTrue((installed / "Sparkle.framework/Sparkle").is_file())
-        self.assertTrue((installed / "LICENSE").is_file())
+        framework = installed / "Sparkle.framework"
+        for path in (installed / "bin/sign_update", framework / "Headers/Sparkle.h", framework / "Headers/SUAppcast.h",
+                     framework / "Updater.app/Contents/MacOS/Updater", framework / "XPCServices/Installer.xpc/Contents/MacOS/Installer"):
+            with self.subTest(path=path):
+                original = path.read_bytes()
+                path.unlink()
+                self.assertEqual(install(), installed)
+                self.assertEqual(path.read_bytes(), original)
+        self.assertTrue(os.access(installed / "bin/sign_update", os.X_OK))
+        subprocess.run(["clang", "-fsyntax-only", "-fobjc-arc", "-fblocks", "-F", installed,
+                        release.ROOT / "src/updates/sparkle.m"], check=True)
 
     @unittest.skipUnless(sys.platform == "darwin" and os.environ.get("SPARKLE_DIR"), "requires Sparkle SDK")
     def test_signed_feeds_and_archive_integrity(self):

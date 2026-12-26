@@ -14,7 +14,14 @@ echo "$sha  $archive" | shasum -a 256 -c - >&2
 # Keep the SDK path stable so repeated builds can reuse Cargo's LTO output.
 sdk="$PWD/sdk-$version"
 sdk_ready() {
-  [[ -f "$1/bin/sign_update" && -x "$1/bin/sign_update" && -f "$1/Sparkle.framework/Sparkle" && -f "$1/LICENSE" ]]
+  local framework="$1/Sparkle.framework" part
+  [[ -f "$1/bin/sign_update" && -x "$1/bin/sign_update" && -f "$1/LICENSE" && -s "$1/LICENSE" && -f "$framework/Headers/Sparkle.h" ]] || return 1
+  for part in Sparkle Autoupdate Updater.app/Contents/MacOS/Updater \
+      XPCServices/Downloader.xpc/Contents/MacOS/Downloader XPCServices/Installer.xpc/Contents/MacOS/Installer; do
+    [[ -f "$framework/$part" && -x "$framework/$part" ]] || return 1
+  done
+  # Check the remaining headers, resources and nested bundles before reusing the cache.
+  codesign --verify --deep --strict "$1/bin/sign_update" "$framework"
 }
 if ! sdk_ready "$sdk"; then
   stage=$(mktemp -d "$PWD/sdk.XXXXXXXX")
