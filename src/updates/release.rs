@@ -26,8 +26,14 @@ struct Asset {
 
 #[derive(Debug)]
 pub(super) struct Release {
-    pub version: Version, pub notes: String, pub size: u64, pub automatic: bool,
+    pub version: Version, pub notes: Notes, pub size: u64, pub automatic: bool,
     name: String, pub url: String, sha256: String,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Notes {
+    Text(String),
+    Changelog { entries: Vec<String>, history: Option<String> },
 }
 
 fn package(os: &str, arch: &str) -> Result<&'static str> {
@@ -51,7 +57,7 @@ fn select(data: Metadata, current: &Version, os: &str, arch: &str) -> Result<Opt
     if asset.browser_download_url != url || asset.state != "uploaded" || !(1..=MAX_PACKAGE).contains(&asset.size) { return Err(Error::Invalid) }
     let sha256 = asset.digest.as_deref().and_then(|s| s.strip_prefix("sha256:"))
         .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(Error::Invalid)?.to_ascii_lowercase();
-    let notes = preview(data.body.as_deref().unwrap_or_default());
+    let notes = release_notes(data.body.as_deref().unwrap_or_default(), &version);
     let automatic = cfg!(otter_sparkle) && !crate::devtools::scripted() && has_feed(&data, os, arch);
     Ok(Some(Release { version, notes, size: asset.size, name, url, sha256, automatic }))
 }
@@ -66,7 +72,41 @@ fn has_feed(data: &Metadata, os: &str, arch: &str) -> bool {
     data.assets.iter().any(|a| a.name == feed && a.state == "uploaded" && (1..=1 << 20).contains(&a.size) && a.browser_download_url == url)
 }
 
-// Show a bounded, plain-text excerpt. Don't resolve images or follow links in the body.
+// scripts/changelog.py puts the list first. Treat subjects as literal text,
+// including Markdown, and leave supplementary notes and installation help on GitHub.
+fn release_notes(body: &str, version: &Version) -> Notes {
+    let mut lines = body.trim().lines().filter(|l| !l.trim().is_empty());
+    if lines.next() != Some("## 更新日志 / Changelog") { return Notes::Text(preview(body)) }
+    let mut entries = Vec::new();
+    let mut history = None;
+    for line in lines {
+        let Some(subject) = line.strip_prefix("- ") else {
+            history = history_link(line, version);
+            break
+        };
+        if entries.len() == 100 { continue }
+        let mut chars = subject.chars().take(512).peekable();
+        let mut title = String::new();
+        while let Some(c) = chars.next() {
+            title.push(if c == '\\' { chars.next_if(char::is_ascii_punctuation).unwrap_or(c) } else { c });
+        }
+        if !title.trim().is_empty() { entries.push(title); }
+    }
+    Notes::Changelog { entries, history }
+}
+
+// Only the Otter commit list or a comparison ending at this release can be opened.
+fn history_link(line: &str, version: &Version) -> Option<String> {
+    let path = line.strip_prefix("[完整提交记录 / Full changelog](https://github.com/iuxt/otter/")?.strip_suffix(')')?;
+    if path != format!("commits/v{version}") {
+        let tag = path.strip_prefix("compare/")?.strip_suffix(&format!("...v{version}"))?;
+        let previous = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+        if !previous.pre.is_empty() || !previous.build.is_empty() || previous >= *version { return None }
+    }
+    Some(format!("https://github.com/iuxt/otter/{path}"))
+}
+
+// Older releases have free-form Markdown. Show a bounded plain-text excerpt.
 fn preview(body: &str) -> String {
     let body = body.trim();
     let mut excerpt: String = body.chars().take(3000).collect();
@@ -180,11 +220,54 @@ mod tests {
     fn release_notes_are_plain_text_and_bounded() {
         assert_eq!(preview("**Changes**\r\n\r\n[More](https://example.org)"), "Changes\nMore");
         assert_eq!(preview(&"新".repeat(3001)), format!("{}…", "新".repeat(3000)));
+        assert_eq!(newer(Metadata { body: None, ..metadata() }).unwrap().notes, Notes::Text(String::new()));
+    }
+
+    #[test]
+    fn generated_notes_keep_literal_subjects_and_skip_other_sections() {
+        let url = "https://github.com/iuxt/otter/compare/v2.0.9...v2.0.10";
+        let body = format!(r#"## 更新日志 / Changelog
+
+- Fix \[links\]\(https://example.org\) and \*style\*
+- 保留 \\# 和 \<html\>
+
+[完整提交记录 / Full changelog]({url})
+
+# Otter 2.0.10
+- Extra notes
+**安装说明 / Installation**"#);
+        let release = newer(Metadata { body: Some(body.replace('\n', "\r\n")), ..metadata() }).unwrap();
+        assert_eq!(release.notes, Notes::Changelog {
+            entries: vec!["Fix [links](https://example.org) and *style*".into(), r"保留 \# 和 <html>".into()],
+            history: Some(url.into()),
+        });
+    }
+
+    #[test]
+    fn changelog_limits_entries_instead_of_truncating_the_whole_list() {
+        let mut body = String::from("## 更新日志 / Changelog\n\n");
+        for i in 1..=101 { body.push_str(&format!("- {i} {}\n", "文".repeat(60))); }
+        body.push_str("\n[完整提交记录 / Full changelog](https://github.com/iuxt/otter/commits/v2.0.10)");
+        let Notes::Changelog { entries, history } = release_notes(&body, &Version::new(2, 0, 10)) else { panic!() };
+        assert_eq!(entries.len(), 100);
+        assert_eq!(entries[99], format!("100 {}", "文".repeat(60)));
+        assert_eq!(history.as_deref(), Some("https://github.com/iuxt/otter/commits/v2.0.10"));
+    }
+
+    #[test]
+    fn only_otter_history_for_this_release_is_clickable() {
+        let version = Version::new(2, 0, 10);
+        let link = |url: &str| history_link(&format!("[完整提交记录 / Full changelog]({url})"), &version);
+        assert!(link("https://example.org/compare/v1.0.0...v2.0.10").is_none());
+        for path in ["commits/v2.0.11", "compare/v2.0.9...v2.0.11", "compare/v1.0.0/../../...v2.0.10",
+                     "compare/v1.0.0-rc.1...v2.0.10", "compare/v2.0.10...v2.0.10", "commits/v2.0.10?x"] {
+            assert!(link(&format!("https://github.com/iuxt/otter/{path}")).is_none());
+        }
     }
 
     #[test]
     fn only_newer_stable_releases() {
-        assert_eq!(newer(metadata()).unwrap().notes, "Changes");
+        assert_eq!(newer(metadata()).unwrap().notes, Notes::Text("Changes".into()));
         for version in ["2.0.10", "2.0.10+local", "2.1.0", "3.0.0"] {
             assert!(select(metadata(), &Version::parse(version).unwrap(), "linux", "x86_64").unwrap().is_none());
         }

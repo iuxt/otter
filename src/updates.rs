@@ -7,7 +7,7 @@ use crate::settings::{button, group, link_button, row, tr};
 use crate::theme::{self, Theme};
 use crate::{localized_format, ui};
 use gpui::*;
-use release::{Error, Release};
+use release::{Error, Notes, Release};
 use std::path::PathBuf;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 
@@ -185,9 +185,17 @@ fn available(release: &Release, state: &Download) -> Div {
     }
     let mut notes = div().w_full().flex().flex_col().px(px(16.)).py(px(12.)).gap(px(8.))
         .child(div().flex().flex_wrap().gap(px(8.)).items_center().justify_between().child(crate::settings::caption(tr("更新日志", "Release notes"))).child(footer));
-    if !release.notes.is_empty() {
-        notes = notes.child(div().text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.))
-            .text_color(Theme::text_caption()).child(release.notes.clone()));
+    let content = div().w_full().text_size(px(theme::ui_font_small())).line_height(px(theme::ui_font_small() + 6.)).text_color(Theme::text_caption());
+    match &release.notes {
+        Notes::Text(text) => if !text.is_empty() { notes = notes.child(content.child(text.clone())); },
+        Notes::Changelog { entries, history } => {
+            notes = notes.child(content.flex().flex_col().gap(px(6.)).children(entries.iter().map(|title|
+                div().w_full().flex().gap(px(8.)).child("•").child(div().flex_1().min_w_0().child(title.clone())))));
+            if let Some(url) = history.clone() {
+                notes = notes.child(div().flex().child(link_button("release-history", tr("完整提交记录", "Full changelog"))
+                    .on_click(move |_, _, cx| cx.open_url(&url))));
+            }
+        }
     }
     rows.push(notes.into_any_element());
     group(None, rows)

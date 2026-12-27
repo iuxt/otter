@@ -41,9 +41,9 @@ For manual installations, use the SHA-256 files below.
 """
 
 
-def run(*args, capture=False):
+def run(*args, capture=False, stdin=None):
     result = subprocess.run([str(a) for a in args], check=True, cwd=ROOT,
-                            stdout=subprocess.PIPE if capture else None, text=capture)
+                            stdout=subprocess.PIPE if capture else None, input=stdin, encoding="utf-8")
     return result.stdout.strip() if capture else None
 
 
@@ -167,6 +167,14 @@ def require_draft(state, tag):
         raise ValueError(f"Release {tag} must be a stable draft to resume")
 
 
+def changelog(release):
+    sys.dont_write_bytecode = True
+    from changelog import generate
+    tags = run("gh", "api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq",
+               ".[] | select(.draft == false and .prerelease == false) | .tag_name", capture=True)
+    return generate(ROOT, REPO, release, set(tags.splitlines()))
+
+
 def resume_assets(state, tag, output, assets, expected, release, signer):
     uploaded = {}
     seen = set()
@@ -229,8 +237,10 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
     if not checks_passed:
         run(sys.executable, ROOT / "scripts/check.py")
     expected = asset_fingerprints(assets)
-    notes_args = ["--notes", INSTALL_NOTICE + ("\n" + notes.read_text() if notes is not None else ""),
-                  *([] if notes is not None else ["--generate-notes"])]
+    # Generate once, before creating the tag. A resumed draft keeps its reviewed body.
+    if state is None:
+        extra = notes.read_text(encoding="utf-8").strip() if notes is not None else ""
+        body = "\n\n".join(filter(None, (changelog(release), extra, INSTALL_NOTICE)))
     flags = ["--prerelease=false", "--latest=false"]
     tagged_commit = remote_tag_commit(tag)
     if tagged_commit is None and create_tag and state is None:
@@ -239,7 +249,8 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
     if tagged_commit != commit:
         raise ValueError("The remote release tag must also point at HEAD")
     if state is None:
-        run("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--draft", "--title", tag, *flags, *notes_args)
+        run("gh", "release", "create", tag, "--repo", REPO, "--verify-tag", "--draft", "--title", tag,
+            *flags, "--notes-file", "-", stdin=body)
         missing = assets
     else:
         missing = resume_assets(state, tag, output, assets, expected, release, signer)
@@ -281,7 +292,7 @@ def main():
     parser.add_argument("--draft", action="store_true", help="With --publish, leave the verified release as a draft")
     parser.add_argument("--create-tag", action="store_true", help="With --publish, create the release tag at HEAD if missing")
     parser.add_argument("--checks-passed", action="store_true", help="With --publish, reuse checks already run for this commit")
-    parser.add_argument("--notes", type=Path, help="Release notes file; omit to generate notes with GitHub")
+    parser.add_argument("--notes", type=Path, help="Optional Markdown to include after the generated changelog")
     args = parser.parse_args()
     if args.draft and not args.publish:
         raise ValueError("--draft requires --publish")

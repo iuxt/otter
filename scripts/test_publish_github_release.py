@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 SPEC = importlib.util.spec_from_file_location("publish", Path(__file__).with_name("publish-github-release.py"))
 release = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(release)
+CHANGELOG = "## 更新日志 / Changelog\n\n- 改进编辑器"
 
 
 class ReleaseTests(unittest.TestCase):
@@ -206,6 +207,15 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         run.assert_called_once_with("git", "ls-remote", "--tags", f"https://github.com/{release.REPO}.git",
                                     ref, ref + "^{}", capture=True)
 
+    def test_changelog_uses_tags_from_published_stable_releases(self):
+        with patch.object(release, "run", return_value="v1.9.1\nv1.9.0") as run, \
+                patch("changelog.generate", return_value=CHANGELOG) as generate:
+            self.assertEqual(release.changelog(self.version), CHANGELOG)
+        run.assert_called_once_with("gh", "api", "--paginate", f"repos/{release.REPO}/releases?per_page=100", "--jq",
+                                    ".[] | select(.draft == false and .prerelease == false) | .tag_name", capture=True)
+        generate.assert_called_once_with(release.ROOT, release.REPO, self.version, {"v1.9.0", "v1.9.1"})
+
+    @patch.object(release, "changelog", lambda _: CHANGELOG)
     def test_automatic_tag_creation_checks_the_commit_and_reuses_a_matching_tag(self):
         tag = f"v{self.version}"
         commit = "release-commit"
@@ -214,10 +224,12 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         for remote_commit, after_create in [(None, commit), (None, "different-commit"), (commit, None), ("different-commit", None)]:
             commands = []
 
-            def run(*args, capture=False):
+            def run(*args, capture=False, stdin=None):
                 commands.append(args)
                 if args == ("git", "rev-parse", "HEAD"):
                     return commit
+                if args[:3] == ("gh", "release", "create"):
+                    self.assertEqual(stdin, f"{CHANGELOG}\n\n{release.INSTALL_NOTICE}")
 
             def create_tag(*args):
                 commands.append(("create tag", *args))
@@ -263,6 +275,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
                                             encoding="utf-8", capture_output=True)
                 self.assertEqual(os.environ["GH_TOKEN"], "actions-token")
 
+    @patch.object(release, "changelog", lambda _: CHANGELOG)
     def test_missing_or_corrupt_uploaded_asset_keeps_release_draft(self):
         output = self.root / "assets"
         output.mkdir()
@@ -273,7 +286,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
                          [{**correct, "digest": None}], [{**correct, "state": "starter"}], [correct, correct]]:
             commands = []
 
-            def run(*args, capture=False):
+            def run(*args, capture=False, stdin=None):
                 commands.append(tuple(map(str, args)))
                 if args[:3] == ("git", "status", "--porcelain"):
                     return ""
@@ -384,6 +397,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
             release.inventory(packages, self.version)
 
+    @patch.object(release, "changelog", lambda _: CHANGELOG)
     def test_publish_verifies_assets_before_making_stable_release_public(self):
         packages = []
         for platform, pattern in release.PLATFORMS.items():
@@ -393,12 +407,14 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         output = self.root / "test-assets"
         assets = release.prepare(release.inventory(packages, self.version), output)
         notes = self.root / "notes.md"
-        notes.write_text("Test version changes")
+        notes.write_text("补充说明", encoding="utf-8")
         for draft, checks_passed in [(True, True), (False, True), (False, False)]:
             commands = []
 
-            def run(*args, capture=False):
+            def run(*args, capture=False, stdin=None):
                 commands.append(tuple(map(str, args)))
+                if args[:3] == ("gh", "release", "create"):
+                    self.assertEqual(stdin, f"{CHANGELOG}\n\n补充说明\n\n{release.INSTALL_NOTICE}")
                 if args[:3] == ("git", "status", "--porcelain"):
                     return ""
                 if capture:
@@ -417,9 +433,8 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
             self.assertIn("--prerelease=false", create)
             self.assertIn("--latest=false", create)
             self.assertEqual(create[create.index("--title") + 1], f"v{self.version}")
-            body = create[create.index("--notes") + 1]
-            self.assertIn("ad-hoc", body)
-            self.assertIn(notes.read_text(), body)
+            self.assertEqual(create[create.index("--notes-file") + 1], "-")
+            self.assertNotIn("--generate-notes", create)
             edits = [c for c in commands if c[:3] == ("gh", "release", "edit")]
             self.assertEqual(len(edits), int(not draft))
             if edits:
@@ -430,6 +445,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
         with self.assertRaises(FileExistsError):
             release.prepare(release.inventory(packages, self.version), output)
 
+    @patch.object(release, "changelog", lambda _: CHANGELOG)
     def test_publish_rejects_draft_or_prerelease_metadata(self):
         output = self.root / "assets"
         assets = release.prepare(release.inventory(self.packages, self.version), output)
@@ -438,7 +454,7 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
                                       ("tagName", "v0.0.0", "public and not a prerelease"), ("assets", [], "incomplete")]:
             state = {**self.release_state(assets, draft=False), field: value}
 
-            def run(*args, capture=False):
+            def run(*args, capture=False, stdin=None):
                 if args[:3] == ("git", "status", "--porcelain"):
                     return ""
                 if capture:

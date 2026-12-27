@@ -12,6 +12,7 @@ def cargo(*args, env=None):
 
 subprocess.run([sys.executable, "scripts/version.py"], check=True)
 subprocess.run([sys.executable, "scripts/test_version.py"], check=True)
+subprocess.run([sys.executable, "scripts/test_changelog.py"], check=True)
 subprocess.run([sys.executable, "scripts/test_publish_github_release.py"], check=True)
 subprocess.run([sys.executable, "scripts/test_sign_local_macos.py"], check=True)
 subprocess.run([sys.executable, "scripts/test_dmg.py"], check=True)

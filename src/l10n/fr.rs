@@ -569,6 +569,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("为下载的 AppImage 添加执行权限，退出 Otter 后运行新版本。", "Rendez l’AppImage exécutable, quittez Otter et lancez la nouvelle version."),
     ("在 GitHub 上查看", "Voir sur GitHub"),
     ("更新日志", "Notes de version"),
+    ("完整提交记录", "Historique complet des modifications"),
     ("无法从 GitHub 获取更新，请检查网络后重试。", "Connexion à GitHub impossible. Vérifiez votre réseau et réessayez."),
     ("GitHub 暂时限制了请求，请稍后重试。", "GitHub limite les requêtes. Réessayez plus tard."),
     ("无法验证 GitHub 发布信息，请稍后重试。", "Impossible de vérifier la version sur GitHub. Réessayez plus tard."),

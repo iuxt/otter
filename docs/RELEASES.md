@@ -1,10 +1,22 @@
 # 版本与发布
 
-Otter 从 [GitHub Releases](https://github.com/iuxt/otter/releases) 分发安装包。版本说明维护在 `docs/releases/<版本号>.md`。
+Otter 从 [GitHub Releases](https://github.com/iuxt/otter/releases) 分发安装包。发布脚本从 Git 提交生成更新日志，应用和 GitHub 读取同一份内容。
+
+## 更新日志
+
+创建草稿时，发布脚本从 GitHub 列出已公开的正式版，排除草稿和预发布版。`scripts/changelog.py` 在本次构建提交的历史中选取低于本次版本的最高正式版标签，从该标签之后到构建提交，按 `git log --no-merges --format=%s` 的顺序列出最近 100 条有效标题。
+
+- 每条提交标题占一项，保留原语言。跳过 `Bump version to 2.0.8`、`Release 2.0.8` 等纯版本提交。像 `Release 2.0.8 with verified macOS DMG installers` 这样还描述了实际改动的标题会保留。单条标题经 Markdown 转义后最多 512 个字符。
+- 「完整提交记录」链接指向两个版本的 GitHub 对比页。首次发布从全部历史中选取标题，链接指向该版本的提交列表。没有有效标题时仍提供链接。
+- GitHub 正文在更新日志之后保留可选的补充说明和安装提示。工作流会自动读取 `docs/releases/<版本号>.md`。重跑时复用已有草稿正文，保留人工编辑。
+
+在完整检出中运行 `python3 scripts/changelog.py` 可离线预览当前 `VERSION` 对应的日志，也可指定目标版本，如 `python3 scripts/changelog.py 2.0.9`。预览以本地标签为准，无法识别 GitHub 草稿状态。请先用 `git fetch --tags origin` 补齐标签。实际发布时若缺少上一个正式版标签，脚本会报错。
 
 ## 应用内检查更新
 
 在「设置 → 关于」点击「检查更新」，Otter 才会请求 [最新正式版](https://api.github.com/repos/iuxt/otter/releases/latest)。应用按语义版本比较 `tag_name` 和构建时的 `CARGO_PKG_VERSION`，只提示更高的正式版本。检查不读取主分支的 `VERSION`，也不使用文档库的 Git 凭据。
+
+发现更新时，应用从这次响应的 `body` 读取开头的「更新日志 / Changelog」列表，在更新按钮下逐条显示。点击「完整提交记录」可查看该版本的提交，点击「在 GitHub 上查看」可阅读补充说明和安装提示。旧版 Release 仍按纯文本摘要展示。
 
 macOS 打包版在有对应架构的签名更新清单时显示「更新并重启」。点击后，Sparkle 获取清单并验证 EdDSA 签名、应用标识、版本号、安装包地址和大小，验证压缩包签名后解压。Otter 在开始更新和确认重启前都会尝试保存所有窗口。若存在未完成的编辑、保存冲突或其他阻塞操作，处理后需重新点击更新。系统仍可能要求授权。
 
@@ -26,7 +38,7 @@ macOS 打包版在有对应架构的签名更新清单时显示「更新并重�
 
 发布步骤：
 
-1. 递增版本号，更新 `docs/releases/<版本号>.md`。
+1. 递增版本号。如有升级注意事项等补充说明，可写入 `docs/releases/<版本号>.md`。
 2. 运行 `scripts/check.sh`，提交并推送到 `main`，保持工作区干净。
 3. `main` 收到包含 `VERSION` 变动的推送后，`.github/workflows/release.yml` 校验版本文件，并构建和检查该次推送对应提交的六个安装包。
 4. 打包成功后，发布任务为实际构建的提交创建 `v<版本号>` tag，校验安装包，再发布为正式 Release（`prerelease=false`）并标记为 Latest。已有 tag 只有指向同一提交时才会复用。
@@ -87,7 +99,7 @@ python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsi
 
 `--dry-run` 只检查本地文件，不写文件、不联网；`--prepare` 按上述六个包在新的输出目录中生成 12 项资产，拒绝覆盖已有目录。仅在本地准备原有四个包时，可同时省略两个 DMG。有随包的 SHA-256 时先验证其内容。
 
-选择本地发布时，应先停用自动 Release 工作流，避免争用同一个版本。安装并登录支持读取资产 SHA-256 的 `gh`，将版本提交推送到 `main`，保持工作区干净，再运行 `python3 scripts/version.py release` 创建并推送版本 tag。将 `--prepare` 改成 `--publish` 即可运行完整检查、上传并验证草稿、公开并复核资产信息。可选 `--draft` 保留已验证的草稿，`--notes docs/releases/<version>.md` 使用指定版本说明，省略时由 GitHub 生成。
+选择本地发布时，应先停用自动 Release 工作流，避免争用同一个版本。安装并登录支持读取资产 SHA-256 的 `gh`，将版本提交推送到 `main`，保持工作区干净，再运行 `python3 scripts/version.py release` 创建并推送版本 tag。将 `--prepare` 改成 `--publish` 即可运行完整检查、上传并验证草稿、公开并复核资产信息。可选 `--draft` 保留已验证的草稿，`--notes docs/releases/<version>.md` 在自动生成的日志之后追加补充说明。
 
 平台打包脚本仍支持系统代码签名和 macOS 公证；这些选项用于平台安装与分发。
 
