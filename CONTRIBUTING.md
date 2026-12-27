@@ -43,7 +43,7 @@ Most of these, AGENTS.md included, are written in Chinese for now.
 
 ## Building release packages
 
-Before a release, `scripts/check.sh` must pass. Branch pushes and pull requests do not start builds; pushing a version tag automatically runs the Release workflow, which checks every platform before publishing. The CI workflow remains available for manual validation builds. The default Release workflow publishes free test prereleases: ad-hoc signed, unnotarized macOS ZIPs, an unsigned Windows installer and a Linux AppImage, each with SHA-256. No platform signing credentials are required. Download and install these builds manually. See [the release guide](docs/RELEASES.md). The Windows CI build does not replace installing, uninstalling and editing on a real machine.
+Run `scripts/check.sh` before a release. Pushing a change to `VERSION` on `main` triggers the Release workflow. It builds ad-hoc signed, unnotarized macOS DMGs and ZIPs, an unsigned Windows installer and a Linux AppImage, each with SHA-256. The CI workflow remains available for manual validation builds. See [the release guide](docs/RELEASES.md).
 
 Packaging scripts build with `cargo build --profile dist` (Cargo.toml: fat LTO, no symbol table) into `target/dist`, about a third smaller than `--release`, which stays the quick everyday build. A full `dist` build takes about four minutes, and so does relinking after a change. Line tables go to a separate file that is kept but never published: `release.sh` writes `dSYM-otter-<version>-macos-<arch>.zip`, `package-windows.ps1` writes `otter-<version>-windows-x64.pdb`. A panic in the log carries `base … frames: …`; on macOS, resolve them with `atos -o <unzipped dSYM> -arch <arch> -l <base> <frames>`.
 
@@ -53,28 +53,32 @@ The declared macOS minimum is 13, not yet verified on real hardware. Intel packa
 
 For a local build installed in `/Applications/Otter.app`, run `scripts/build.sh`. It packages the native architecture, requests a normal quit of the installed app, waits up to 60 seconds for it to exit, replaces it and launches the new version. A cancelled or timed-out quit stops installation. Writing to `/Applications` requires permission for that directory.
 
-Local builds default to `SIGNING_IDENTITY=local`: the first build creates a self-signed certificate and private key in a dedicated keychain under `~/Library/Application Support/Otter/local-signing`, then reuses them on subsequent builds. The directory and its keychain password are private to your user; no system trust settings are changed. Keep this directory to preserve the app's identity across rebuilds. macOS may ask for Documents access once when switching from an older ad-hoc build, but rebuilding with the same certificate keeps the same designated requirement. Ad-hoc signatures bind permissions to one binary hash, which changes when the app is rebuilt; see [Apple's code requirements note](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). `OTTER_SIGNING_DIR` can select a separate signing directory for tests. Local packages are not notarized and retain the `-unsigned.zip` suffix; distribute them only as explicitly labeled test prereleases. Set `SIGNING_IDENTITY` and `NOTARY_PROFILE` to use the signed release flow below, or explicitly use `SIGNING_IDENTITY=-` for ad-hoc CI validation.
+Local builds default to `SIGNING_IDENTITY=local`: the first build creates a self-signed certificate and private key in a dedicated keychain under `~/Library/Application Support/Otter/local-signing`, then reuses them on subsequent builds. The directory and its keychain password are private to your user; no system trust settings are changed. Keep this directory to preserve the app's identity across rebuilds. macOS may ask for Documents access once when switching from an older ad-hoc build, but rebuilding with the same certificate keeps the same designated requirement. Ad-hoc signatures bind permissions to one binary hash, which changes when the app is rebuilt; see [Apple's code requirements note](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). `OTTER_SIGNING_DIR` can select a separate signing directory for tests. Local packages are not notarized and use the `-unsigned.dmg` and `-unsigned.zip` suffixes. Distribute them only as explicitly labeled test prereleases. Set `SIGNING_IDENTITY` and `NOTARY_PROFILE` to use the signed release flow below, or explicitly use `SIGNING_IDENTITY=-` for ad-hoc CI validation.
 
-`scripts/release.sh` builds for the local architecture, generates the app icon, signs with a Developer ID Application certificate, submits for Apple notarization, staples the ticket and runs a Gatekeeper check, then writes a ZIP and its SHA-256. It does not upload to GitHub or launch the app.
+`scripts/release.sh` builds for the local architecture, generates the app icon, signs with a Developer ID Application certificate, submits for Apple notarization, staples the ticket and runs a Gatekeeper check, then packages the app as a ZIP for Sparkle and a signed, notarized DMG for drag-and-drop installation. Both have SHA-256 checksums. It does not upload to GitHub or launch the app.
 
-Install the signing certificate, with its private key, in the login keychain and set up a notarytool keychain profile, then run:
+Install the signing certificate with its private key in the login keychain and set up a notarytool keychain profile. For a Developer ID build, run
 
 ```sh
+brew install create-dmg
 SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="otter" scripts/release.sh
 ```
 
 The script stops if signing or notarization fails; whatever is left in the failed run's directory must not be shipped.
 
-To build both architectures sequentially on one Apple Silicon Mac, install the Intel Rust target once, then run the same signing and notarization flow for each architecture:
+On Apple Silicon, install the Intel Rust target once to build either architecture or a Universal app.
 
 ```sh
 rustup target add x86_64-apple-darwin
 export SIGNING_IDENTITY="Developer ID Application: …" NOTARY_PROFILE="otter"
 scripts/release.sh
 MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
+MACOS_TARGET=universal scripts/release.sh
 ```
 
-Each run reuses `dist-release/` (override with `RELEASE_OUT`), rebuilding the app bundle and icon set. Packages and debug symbols retain their version and architecture in the filename; rebuilding the same version and architecture overwrites those files. Run builds sequentially when sharing an output directory. Intel ZIPs use `macos-x86_64`; Apple Silicon ZIPs keep `macos-arm64`. CI builds both on its existing ARM runner and verifies the binary architectures and signatures. `SIGNING_IDENTITY=-` skips notarization and creates ad-hoc signed `-unsigned.zip` validation packages, which must not be distributed and are rejected by `publish-downloads.sh`.
+Each run reuses `dist-release/` (override with `RELEASE_OUT`), rebuilding the app bundle and icon set. Packages and debug symbols retain their version and architecture in the filename; rebuilding the same version and architecture overwrites those files. Run builds sequentially when sharing an output directory. Set `SIGNING_IDENTITY=-` to use ad-hoc signing without notarization. CI builds both single-architecture packages. Universal builds support manual updates because Sparkle feeds are architecture-specific.
+
+Both macOS packaging scripts use `scripts/dmg.py`. It falls back to `hdiutil` when Homebrew’s `create-dmg` is unavailable. Both paths use the same Finder template and SVG, then mount the compressed image read-only and verify it before writing the final DMG and checksum. Run `python3 scripts/test_dmg.py` to test the layout without launching Finder.
 
 ### Windows
 
@@ -99,9 +103,9 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Releases
 
-All platforms use manual downloads from [GitHub Releases](https://github.com/iuxt/otter/releases). The app does not check for or install releases. Version notes live in `docs/releases/<version>.md`.
+All platforms use manual downloads from [GitHub Releases](https://github.com/iuxt/otter/releases). Sparkle uses the macOS ZIPs for signed updates. Version notes live in `docs/releases/<version>.md`.
 
-A push to `main` that changes `VERSION` runs `.github/workflows/release.yml`. Actions builds all four packages, tags the build commit and publishes a verified stable release with SHA-256 checksums. For local preparation, `scripts/publish-github-release.py --dry-run` inspects the four packages without writes or network access. `--prepare <new-directory>` creates the eight package and checksum assets. `--publish <new-directory>` checks the release checkout and pushed tag, runs the checks, uploads and verifies a draft, then publishes and checks public downloads. Add `--draft` to leave it unpublished, or `--notes <release-notes-file>` to select notes. Existing releases and assets are never overwritten. See [the release guide](docs/RELEASES.md).
+A push to `main` that changes `VERSION` runs `.github/workflows/release.yml`. Actions builds all six packages, tags the build commit and publishes a verified stable release with SHA-256 checksums. For local preparation, `scripts/publish-github-release.py --dry-run` inspects the packages without writes or network access. `--prepare <new-directory>` creates twelve assets from the six packages and their checksums. `--publish <new-directory>` checks the release checkout and pushed tag, runs the checks, uploads and verifies a draft, then publishes and checks public downloads. Add `--draft` to leave it unpublished, or `--notes <release-notes-file>` to select notes. Existing releases and assets are never overwritten. See [the release guide](docs/RELEASES.md).
 
 The release version is recorded in `VERSION`. Use the script below to read it or bump it together with both `Cargo.toml` files and the workspace packages in `Cargo.lock` (Python 3 required; works from any directory):
 

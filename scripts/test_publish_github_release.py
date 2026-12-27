@@ -31,6 +31,12 @@ class ReleaseTests(unittest.TestCase):
             path.write_bytes(platform.encode())
             self.packages.append(path)
 
+    def dmgs(self):
+        images = [path.with_suffix(".dmg") for path in self.packages if path.suffix == ".zip"]
+        for image in images:
+            image.write_bytes(image.name.encode())
+        return images
+
     def test_public_repository_matches_release_target(self):
         slug = re.escape(release.REPO.split("/")[1])
         paths = [*release.ROOT.glob("README*.md"), *(release.ROOT / name for name in (
@@ -80,6 +86,22 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unexpected"):
             release.inventory([unexpected, *self.packages[1:]], self.version)
 
+    def test_installers_require_both_architectures_and_keep_update_zips(self):
+        images = self.dmgs()
+        with self.assertRaisesRegex(ValueError, "both macOS DMGs"):
+            release.inventory(self.packages + images[:1], self.version)
+        with self.assertRaisesRegex(ValueError, "All four"):
+            release.inventory(self.packages[1:] + images, self.version)
+        items = release.inventory(self.packages + images, self.version)
+        output = self.root / "assets"
+        self.assertEqual(len(release.prepare(items, output)), 12)
+        for image in images:
+            self.assertEqual((output / image.name).read_bytes(), image.read_bytes())
+            self.assertEqual((output / (image.name + ".sha256")).read_text(), f"{release.digest(image)}  {image.name}\n")
+        Path(str(images[0]) + ".sha256").write_text("wrong checksum")
+        with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+            release.inventory(self.packages + images, self.version)
+
     def test_signing_requires_an_explicit_key(self):
         command = ["publish-github-release.py", "--sparkle", "--prepare", str(self.root / "out"), *map(str, self.packages)]
         with patch.object(sys, "argv", command), patch.dict(os.environ, {"SPARKLE_PRIVATE_KEY": ""}):
@@ -127,7 +149,7 @@ let key = Curve25519.Signing.PrivateKey()
 print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentation.base64EncodedString())
 """], capture_output=True, text=True, check=True).stdout.split()
         output = self.root / "signed"
-        items = release.inventory(self.packages, self.version)
+        items = release.inventory(self.packages + self.dmgs(), self.version)
         release.prepare(items, output)
         with patch.dict(os.environ, {"SPARKLE_PUBLIC_KEY": keys[1]}):
             signer = Signer(keys[0])
@@ -135,10 +157,11 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
             with self.assertRaisesRegex(ValueError, "does not match"):
                 Signer(keys[0])
         signer.feeds(items, output)
-        self.assertEqual(len(list(output.iterdir())), 10)
+        self.assertEqual(len(list(output.iterdir())), 14)
         signer.feeds(items, output, verify_only=True)
         feed = output / "appcast-macos-arm64.xml"
         original = feed.read_bytes()
+        self.assertIn(items["macos-arm64"]["url"].encode(), original)
         feed.write_bytes(original.replace(b"com.iuxt.otter", b"com.iuxt.other"))
         with self.assertRaisesRegex(ValueError, "--verify"):
             signer.feeds(items, output, verify_only=True)
@@ -299,10 +322,11 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
 
     def test_complete_draft_is_promoted_with_its_original_packages(self):
         original = self.root / "original"
-        old_assets = release.prepare(release.inventory(self.packages, self.version), original)
-        self.packages[0].write_bytes(b"different rebuild")
+        packages = self.packages + self.dmgs()
+        old_assets = release.prepare(release.inventory(packages, self.version), original)
+        packages[-1].write_bytes(b"different rebuild")
         output = self.root / "rebuilt"
-        assets = release.prepare(release.inventory(self.packages, self.version), output)
+        assets = release.prepare(release.inventory(packages, self.version), output)
         state = self.release_state(old_assets)
         commands = []
 
@@ -330,6 +354,11 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
                 release.publish(output, assets, self.version, create_tag=True)
             self.assertFalse(any(c[0] == "gh" for c in commands))
 
+            (original / packages[-1].name).write_bytes(b"bad image with the old checksum")
+            state.update(self.release_state(old_assets))
+            with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
+                release.publish(output, assets, self.version, create_tag=True)
+            self.assertEqual([c[2] for c in commands if c[:2] == ("gh", "release")], ["download"])
 
     def test_unsigned_cli_prepares_only_packages_and_checksums(self):
         packages = []

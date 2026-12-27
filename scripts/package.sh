@@ -15,7 +15,7 @@
 #   BUNDLE_ID      bundle identifier，默认 com.iuxt.otter（发布前改成你自己的反向域名）
 set -e
 cd "$(dirname "$0")/.."
-version=${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}
+version=${1:-$(python3 scripts/version.py)}
 bundle_id=${BUNDLE_ID:-com.iuxt.otter}
 profile=${NOTARY_PROFILE:-otter}
 sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)}
@@ -62,18 +62,7 @@ codesign --force --options runtime --timestamp --sign "$sign_id" "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 echo "== 打包 $dmg"
-rm -rf "$out/dmg-root"
-mkdir -p "$out/dmg-root"
-cp -R "$app" "$out/dmg-root/"
-ln -s /Applications "$out/dmg-root/Applications"
-hdiutil create -quiet -volname "Otter" -srcfolder "$out/dmg-root" -ov -format UDZO "$dmg"
-rm -rf "$out/dmg-root"
-codesign --force --timestamp --sign "$sign_id" "$dmg"
-
-echo "== 公证（需要网络，通常几分钟）"
-xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
-xcrun stapler staple "$dmg"
-xcrun stapler validate "$dmg"
+SIGNING_IDENTITY="$sign_id" NOTARY_PROFILE="$profile" python3 scripts/dmg.py "$app" "$dmg" "$version"
 
 echo "== 验收"
 spctl -a -vvv -t install "$dmg" || true

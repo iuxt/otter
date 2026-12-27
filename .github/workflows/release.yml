@@ -79,6 +79,7 @@ jobs:
         run: |
           rustup component add clippy
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          brew install create-dmg || echo '::warning::Using hdiutil for DMG creation if create-dmg is unavailable'
           SPARKLE_DIR=$(scripts/sparkle.sh)
           echo "SPARKLE_DIR=$SPARKLE_DIR" >> "$GITHUB_ENV"
           export SPARKLE_DIR
@@ -96,8 +97,12 @@ jobs:
           path: |
             dist-release/otter-*-macos-arm64-unsigned.zip
             dist-release/otter-*-macos-arm64-unsigned.zip.sha256
+            dist-release/otter-*-macos-arm64-unsigned.dmg
+            dist-release/otter-*-macos-arm64-unsigned.dmg.sha256
             dist-release/otter-*-macos-x86_64-unsigned.zip
             dist-release/otter-*-macos-x86_64-unsigned.zip.sha256
+            dist-release/otter-*-macos-x86_64-unsigned.dmg
+            dist-release/otter-*-macos-x86_64-unsigned.dmg.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -200,10 +205,12 @@ jobs:
           from pathlib import Path
           version = os.environ['RELEASE_VERSION']
           names = [f'otter-{version}-macos-arm64-unsigned.zip', f'otter-{version}-macos-x86_64-unsigned.zip',
+                   f'otter-{version}-macos-arm64-unsigned.dmg', f'otter-{version}-macos-x86_64-unsigned.dmg',
                    f'otter-{version}-windows-x64-setup.exe', f'otter-{version}-x86_64.AppImage']
           paths = [list(Path('dist/incoming').rglob(name)) for name in names]
-          if any(len(matches) != 1 for matches in paths):
-              raise SystemExit('Expected exactly one package for each platform')
+          for name, matches in zip(names, paths):
+              if len(matches) != 1 or not matches[0].with_name(name + '.sha256').is_file():
+                  raise SystemExit(f'Expected exactly one {name} with its SHA-256 checksum')
           command = [sys.executable, 'scripts/publish-github-release.py', '--publish', 'dist/github', '--create-tag', '--checks-passed']
           if os.environ.get('SPARKLE_PRIVATE_KEY'):
               command.append('--sparkle')

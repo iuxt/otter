@@ -28,7 +28,7 @@ macOS 打包版在有对应架构的签名更新清单时显示「更新并重�
 
 1. 递增版本号，更新 `docs/releases/<版本号>.md`。
 2. 运行 `scripts/check.sh`，提交并推送到 `main`，保持工作区干净。
-3. `main` 收到包含 `VERSION` 变动的推送后，`.github/workflows/release.yml` 校验版本文件，并构建和检查该次推送对应提交的四个安装包。
+3. `main` 收到包含 `VERSION` 变动的推送后，`.github/workflows/release.yml` 校验版本文件，并构建和检查该次推送对应提交的六个安装包。
 4. 打包成功后，发布任务为实际构建的提交创建 `v<版本号>` tag，校验安装包，再发布为正式 Release（`prerelease=false`）并标记为 Latest。已有 tag 只有指向同一提交时才会复用。
 
 推送 tag、推送其他分支或向 `main` 推送未改动 `VERSION` 的提交，均不触发 Release 构建。CI 工作流保留手动验证入口。手动运行 Release 时选择 `main`，默认创建 tag 和验证过的草稿，勾选 `publish` 才公开。
@@ -51,25 +51,41 @@ git push origin <build-sha>:refs/tags/v<version>
 
 | 平台 | 安装包 |
 |---|---|
-| macOS Apple Silicon | `otter-<version>-macos-arm64-unsigned.zip` |
-| macOS Intel | `otter-<version>-macos-x86_64-unsigned.zip` |
+| macOS Apple Silicon | `otter-<version>-macos-arm64-unsigned.dmg`、`otter-<version>-macos-arm64-unsigned.zip` |
+| macOS Intel | `otter-<version>-macos-x86_64-unsigned.dmg`、`otter-<version>-macos-x86_64-unsigned.zip` |
 | Windows x64 | `otter-<version>-windows-x64-setup.exe` |
 | Linux x86_64 | `otter-<version>-x86_64.AppImage` |
 
-macOS 使用 ad-hoc 签名，跳过 Apple 公证；Windows 安装包未签名。每个平台附带 SHA-256 校验文件，共 8 项资产，带两份签名清单时共 10 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
+macOS 手动安装可打开 DMG，把 Otter 拖入 Applications。应用内更新继续使用 ZIP。GitHub 构建的 macOS 应用使用 ad-hoc 签名，跳过 Apple 公证，Windows 安装包未签名。每个安装包附带 SHA-256 校验文件，共 12 项资产，带两份签名清单时共 14 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
 
 各平台在打包前运行完整检查，发布任务复用同一提交的检查结果。发布任务创建 tag 和草稿、上传资产，然后逐项比较 GitHub 返回的资产名称、大小和 SHA-256。校验通过后公开为正式 Release 并标记 Latest，再复核发布状态与资产信息。只有在恢复完整草稿且它与本次构建产物不同时，脚本才会回下载草稿原包。写权限集中在最终发布任务。
 
-## 本地准备与发布
-
-`scripts/publish-github-release.py` 接收四个平台的安装包，要求文件名和当前版本一致。以下路径需替换为实际产物：
+### 本地构建 macOS 安装包
 
 ```sh
-python3 scripts/publish-github-release.py --dry-run <arm64-unsigned.zip> <intel-unsigned.zip> <windows-setup.exe> <linux.AppImage>
-python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsigned.zip> <intel-unsigned.zip> <windows-setup.exe> <linux.AppImage>
+brew install create-dmg
+SIGNING_IDENTITY=- scripts/release.sh
+# 以下两条用于在 Apple Silicon 上另外构建 Universal 版
+rustup target add x86_64-apple-darwin
+SIGNING_IDENTITY=- MACOS_TARGET=universal scripts/release.sh
 ```
 
-`--dry-run` 只检查本地文件，不写文件、不联网；`--prepare` 在新的输出目录中默认生成 8 项资产，拒绝覆盖已有目录。有随包的 SHA-256 时先验证其内容。
+默认输出到 `dist-release/`，用 `RELEASE_OUT` 可指定其他目录。单独构建 Intel 或 Apple Silicon 版时分别设置 `MACOS_TARGET=x86_64-apple-darwin` 或 `MACOS_TARGET=aarch64-apple-darwin`。Universal 版合并两个架构，调试符号按架构归档。现有 Sparkle 清单只发布单架构 ZIP，Universal 版使用手动更新。
+
+`scripts/release.sh` 和 `scripts/package.sh` 都调用 `scripts/dmg.py`。Homebrew 的 `create-dmg` 只创建可写镜像，缺少工具时改用 `hdiutil`。两条路径都复制 `Resources/dmg.svg` 到卷内的 `.background/install.svg`，用卷名 `Otter <version>` 和卷内文件信息更新 `Resources/dmg.DS_Store` 模板中的背景 Alias。构建无需 Finder 或 AppleScript。
+
+脚本在临时目录中压缩镜像。使用 Developer ID 时还会签署、公证 DMG 并验证票据。随后只读挂载，检查应用签名、版本、快捷方式、背景和 Finder 布局，并让 macOS 实际解析 Alias。全部通过后才输出 DMG 和校验文件。重复构建保留相同布局，卷创建时间和签名等元数据可能使 SHA-256 不同。
+
+## 本地准备与发布
+
+`scripts/publish-github-release.py` 接收四个平台的安装包，要求文件名和当前版本一致。以下命令中的占位符需替换为实际产物路径。
+
+```sh
+python3 scripts/publish-github-release.py --dry-run <arm64-unsigned.zip> <intel-unsigned.zip> <windows-setup.exe> <linux.AppImage> <arm64-unsigned.dmg> <intel-unsigned.dmg>
+python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsigned.zip> <intel-unsigned.zip> <windows-setup.exe> <linux.AppImage> <arm64-unsigned.dmg> <intel-unsigned.dmg>
+```
+
+`--dry-run` 只检查本地文件，不写文件、不联网；`--prepare` 按上述六个包在新的输出目录中生成 12 项资产，拒绝覆盖已有目录。仅在本地准备原有四个包时，可同时省略两个 DMG。有随包的 SHA-256 时先验证其内容。
 
 选择本地发布时，应先停用自动 Release 工作流，避免争用同一个版本。安装并登录支持读取资产 SHA-256 的 `gh`，将版本提交推送到 `main`，保持工作区干净，再运行 `python3 scripts/version.py release` 创建并推送版本 tag。将 `--prepare` 改成 `--publish` 即可运行完整检查、上传并验证草稿、公开并复核资产信息。可选 `--draft` 保留已验证的草稿，`--notes docs/releases/<version>.md` 使用指定版本说明，省略时由 GitHub 生成。
 
@@ -77,6 +93,6 @@ python3 scripts/publish-github-release.py --prepare dist/test-assets <arm64-unsi
 
 ## 验证
 
-`scripts/check.sh` 覆盖版本一致性、发布脚本、核心与应用测试、示例库往返，以及普通和 devtools 构建的 Clippy。发布脚本测试使用临时安装包并模拟上传；不发布真实 Release。各平台安装与卸载仍需在对应系统验证。
+`scripts/check.sh` 覆盖版本一致性、发布脚本、核心与应用测试、示例库往返，以及普通和 devtools 构建的 Clippy。发布脚本测试使用临时安装包并模拟上传。可单独运行 `python3 scripts/test_dmg.py`，在 macOS 上会构建临时镜像，检查版本号长度变化、备用打包路径和错误布局拦截。各平台安装与卸载仍需在对应系统验证。
 
 所有测试文档库放临时目录，通过 `OTTER_HOME` 指定；不读取或修改使用者的真实文档库。

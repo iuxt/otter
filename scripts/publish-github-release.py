@@ -2,6 +2,7 @@
 """Prepare packages, checksums and optional signed appcasts, or publish a verified release.
 
 Dry-run is read-only. --prepare writes assets into a new directory.
+Supply both macOS DMGs alongside the four update packages to include installers.
 --publish additionally uploads and verifies a draft, then publishes it unless
 --draft is selected. gh supplies publishing credentials.
 """
@@ -24,6 +25,10 @@ PLATFORMS = {
     "macos-x86_64": "otter-{version}-macos-x86_64-unsigned.zip",
     "windows-x64": "otter-{version}-windows-x64-setup.exe",
     "linux-x86_64": "otter-{version}-x86_64.AppImage",
+}
+DMGS = {
+    "macos-arm64-dmg": "otter-{version}-macos-arm64-unsigned.dmg",
+    "macos-x86_64-dmg": "otter-{version}-macos-x86_64-unsigned.dmg",
 }
 INSTALL_NOTICE = """**安装说明 / Installation**
 
@@ -62,8 +67,12 @@ def digest(path):
     return h.hexdigest()
 
 
+def package_names(release):
+    return {pattern.format(version=release): key for key, pattern in {**PLATFORMS, **DMGS}.items()}
+
+
 def inventory(packages, release):
-    expected = {pattern.format(version=release): platform for platform, pattern in PLATFORMS.items()}
+    expected = package_names(release)
     found = {}
     for path in packages:
         path = path.resolve(strict=True)
@@ -79,8 +88,11 @@ def inventory(packages, release):
             raise ValueError(f"Checksum mismatch: {path}")
         found[platform] = {"path": path, "version": release, "size": size, "sha256": checksum,
                            "url": f"{BASE}/download/v{release}/{path.name}"}
-    if set(found) != set(PLATFORMS):
-        raise ValueError(f"All four platforms are required; missing: {', '.join(sorted(set(PLATFORMS) - set(found)))}")
+    missing = PLATFORMS.keys() - found.keys()
+    if missing:
+        raise ValueError(f"All four platforms are required; missing: {', '.join(sorted(missing))}")
+    if len(DMGS.keys() & found.keys()) == 1:
+        raise ValueError("Include both macOS DMGs or neither")
     return found
 
 
@@ -183,7 +195,7 @@ def resume_assets(state, tag, output, assets, expected, release, signer):
             run("gh", "release", "download", tag, "--repo", REPO, "--dir", downloaded)
             original = asset_fingerprints(downloaded.iterdir())
             verify_assets(original, state["assets"])
-            packages = [downloaded / pattern.format(version=release) for pattern in PLATFORMS.values()]
+            packages = [downloaded / name for name in package_names(release) if name in expected]
             items = inventory(packages, release)
             if signer:
                 signer.feeds(items, downloaded, verify_only=True)

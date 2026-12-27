@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build, sign, notarize and package this checkout; never launches the app.
 # MACOS_TARGET=x86_64-apple-darwin cross-compiles Intel on Apple Silicon.
+# MACOS_TARGET=universal combines both Rust targets in one app.
 # SIGNING_IDENTITY=- creates an ad-hoc signed, unnotarized test package.
 # SIGNING_IDENTITY=local reuses a private local identity, without notarization.
 # RELEASE_OUT lets scripts/build.sh select the package directory before building.
@@ -16,34 +17,55 @@ target=${MACOS_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}
 case "$target" in
   aarch64-apple-darwin) arch=arm64 ;;
   x86_64-apple-darwin) arch=x86_64 ;;
+  universal) arch=universal ;;
   *) echo "Unsupported macOS target: $target" >&2; exit 1 ;;
 esac
 unset OTTER_SPARKLE_DIR
 SPARKLE_PUBLIC_KEY="${SPARKLE_PUBLIC_KEY-$(cat scripts/packaging/macos/sparkle.pub)}"
-if [ -n "$SPARKLE_PUBLIC_KEY" ]; then
+# Only the two single-architecture ZIPs have signed update feeds.
+if [ "$arch" != universal ] && [ -n "$SPARKLE_PUBLIC_KEY" ]; then
   OTTER_SPARKLE_DIR="${SPARKLE_DIR:-$(scripts/sparkle.sh)}"
   export OTTER_SPARKLE_DIR
   [[ "$SPARKLE_PUBLIC_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo 'Invalid Sparkle public key' >&2; exit 1; }
 fi
 # The dist profile (Cargo.toml): LTO, no symbols, line tables in a dSYM.
-binary="${CARGO_TARGET_DIR:-target}/dist/otter"
-if [ -n "${MACOS_TARGET:-}" ]; then
+target_dir=${CARGO_TARGET_DIR:-target}
+if [ "$arch" = universal ]; then
+  cargo build --profile dist --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+elif [ -n "${MACOS_TARGET:-}" ]; then
   cargo build --profile dist --locked --target "$target"
-  binary="${CARGO_TARGET_DIR:-target}/$target/dist/otter"
+  binary="$target_dir/$target/dist/otter"
 else
   cargo build --profile dist --locked
+  binary="$target_dir/dist/otter"
 fi
-lipo "$binary" -verify_arch "$arch"
-version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+version=$(python3 scripts/version.py)
 out=${RELEASE_OUT:-$PWD/dist-release}
 mkdir -p "$out"
 app="$out/Otter.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/"
 # Kept beside the package, not in it: resolves the addresses a panic logs
 # (`atos -o <dSYM> -l <base> <addresses>`) and crash reports, matched by UUID.
-ditto -c -k --keepParent "$binary.dSYM/" "$out/dSYM-otter-$version-macos-$arch.zip"
+symbols="$out/dSYM-otter-$version-macos-$arch.zip"
+if [ "$arch" = universal ]; then
+  arm="$target_dir/aarch64-apple-darwin/dist/otter"
+  intel="$target_dir/x86_64-apple-darwin/dist/otter"
+  lipo -create "$arm" "$intel" -output "$app/Contents/MacOS/otter"
+  lipo "$app/Contents/MacOS/otter" -verify_arch arm64
+  lipo "$app/Contents/MacOS/otter" -verify_arch x86_64
+  (
+    stage=$(mktemp -d)
+    trap 'rm -rf "$stage"' EXIT
+    ditto "$arm.dSYM/" "$stage/arm64/otter.dSYM"
+    ditto "$intel.dSYM/" "$stage/x86_64/otter.dSYM"
+    ditto -c -k "$stage" "$symbols"
+  )
+else
+  lipo "$binary" -verify_arch "$arch"
+  cp "$binary" "$app/Contents/MacOS/"
+  ditto -c -k --keepParent "$binary.dSYM/" "$symbols"
+fi
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R assets/licenses "$app/Contents/Resources/"
 cat > "$app/Contents/Info.plist" <<PLIST
@@ -115,6 +137,7 @@ PYTHON
   spctl --assess --type execute --verbose=2 "$app"
 fi
 archive="$out/otter-$version-macos-$arch$suffix.zip"
+python3 scripts/dmg.py "$app" "${archive%.zip}.dmg" "$version"
 ditto -c -k --keepParent "$app" "$archive"
 (cd "$out" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
-printf 'Release artifact: %s\nDebug symbols (keep, do not publish): %s\n' "$archive" "$out/dSYM-otter-$version-macos-$arch.zip"
+printf 'Release artifact: %s\nDebug symbols (keep, do not publish): %s\n' "$archive" "$symbols"
