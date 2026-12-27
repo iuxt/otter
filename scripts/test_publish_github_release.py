@@ -347,6 +347,8 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
             commands.append(args)
             if args == ("git", "rev-parse", "HEAD"):
                 return "release-commit"
+            if args[:3] == ("gh", "api", "--paginate"):
+                return ""
             if args[:3] == ("gh", "release", "download"):
                 shutil.copytree(original, Path(args[args.index("--dir") + 1]), dirs_exist_ok=True)
             if args[:3] == ("gh", "release", "edit"):
@@ -372,6 +374,33 @@ print(key.rawRepresentation.base64EncodedString(), key.publicKey.rawRepresentati
             with self.assertRaisesRegex(ValueError, "Checksum mismatch"):
                 release.publish(output, assets, self.version, create_tag=True)
             self.assertEqual([c[2] for c in commands if c[:2] == ("gh", "release")], ["download"])
+
+    def test_retrying_an_older_draft_does_not_move_latest_backwards(self):
+        self.version = "2.0.9"
+        output = self.root / "retry"
+        packages = [path.rename(self.root / pattern.format(version=self.version))
+                    for path, pattern in zip(self.packages, release.PLATFORMS.values())]
+        assets = release.prepare(release.inventory(packages, self.version), output)
+        for published, expected in [("", "true"), ("v2.0.8\nv2.1.0-rc.1", "true"),
+                                    ("v2.0.10\nv2.0.8", "false"), ("2.1.0", "false")]:
+            commands = []
+
+            def run(*args, capture=False):
+                commands.append(args)
+                if args == ("git", "rev-parse", "HEAD"):
+                    return "release-commit"
+                if args[:3] == ("gh", "api", "--paginate"):
+                    return published
+
+            states = [self.release_state(assets), self.release_state(assets), self.release_state(assets, draft=False)]
+            with self.subTest(published=published), patch.object(release, "run", side_effect=run), \
+                    patch.object(release.shutil, "which", return_value="gh"), \
+                    patch.object(release, "remote_tag_commit", return_value="release-commit"), \
+                    patch.object(release, "release_state", side_effect=states):
+                release.publish(output, assets, self.version, create_tag=True, checks_passed=True)
+                self.assertEqual(commands[-2][:3], ("gh", "api", "--paginate"))
+                self.assertEqual(commands[-1][:3], ("gh", "release", "edit"))
+                self.assertIn(f"--latest={expected}", commands[-1])
 
     def test_unsigned_cli_prepares_only_packages_and_checksums(self):
         packages = []

@@ -156,6 +156,70 @@ pub(super) fn selection_bounds(doc: &Scene, indices: &[usize]) -> Option<Rect> {
     indices.iter().filter_map(|i| doc.elements.get(*i)).filter(|e| !e.is_deleted()).map(element_bounds).reduce(|a, b| a.union(&b))
 }
 
+fn aligned_scene(doc: &Scene, roots: &[usize], direction: AlignSelection) -> Option<Scene> {
+    // Select All includes frame members. Their parent moves them and defines the alignment edge.
+    let frames: HashSet<_> = roots.iter().map(|&i| &doc.elements[i]).filter(|e| matches!(e, Element::Frame(_) | Element::MagicFrame(_))).map(Element::id).collect();
+    let mut units: Vec<Vec<usize>> = Vec::new();
+    let mut groups = HashMap::new();
+    for &i in roots {
+        let base = doc.elements[i].base();
+        if base.frame_id.as_deref().is_some_and(|id| frames.contains(id)) { continue; }
+        let index = base.group_ids.last().map_or(units.len(), |id| *groups.entry(id).or_insert(units.len()));
+        if index == units.len() { units.push(Vec::new()); }
+        units[index].push(i);
+    }
+    let horizontal = matches!(direction, AlignSelection::Horizontal);
+    let distribute = matches!(direction, AlignSelection::Horizontal | AlignSelection::Vertical);
+    if units.len() < if distribute { 3 } else { 2 } { return None; }
+    let mut units: Vec<_> = units.into_iter().filter_map(|unit| selection_bounds(doc, &unit).map(|b| (unit, b))).collect();
+    let all = units.iter().map(|(_, b)| *b).reduce(|a,b| a.union(&b))?;
+    units.sort_by(|(_, a), (_, b)| if horizontal { a.min_x.total_cmp(&b.min_x) } else { a.min_y.total_cmp(&b.min_y) });
+    let gap = if distribute {
+        let span = if horizontal { all.width() } else { all.height() };
+        (span - units.iter().map(|(_, b)| if horizontal { b.width() } else { b.height() }).sum::<f64>()) / (units.len() - 1) as f64
+    } else { 0. };
+    let mut at = if horizontal { all.min_x } else { all.min_y };
+    let mut next = doc.clone();
+    for (unit, b) in units {
+        let delta = match direction {
+            AlignSelection::Left => World::new(all.min_x - b.min_x, 0.), AlignSelection::Center => World::new(all.center().x - b.center().x, 0.),
+            AlignSelection::Right => World::new(all.max_x - b.max_x, 0.), AlignSelection::Top => World::new(0., all.min_y - b.min_y),
+            AlignSelection::Middle => World::new(0., all.center().y - b.center().y), AlignSelection::Bottom => World::new(0., all.max_y - b.max_y),
+            AlignSelection::Horizontal => { let delta = World::new(at - b.min_x, 0.); at += b.width() + gap; delta }
+            AlignSelection::Vertical => { let delta = World::new(0., at - b.min_y); at += b.height() + gap; delta }
+        };
+        for i in selection_indices(&next, &unit) { scene::transform::translate_element(&mut next.elements[i], delta.x, delta.y); }
+    }
+    refresh_scene(&mut next);
+    (next.elements != doc.elements).then_some(next)
+}
+
+fn flip_elements(doc: &mut Scene, roots: &[usize], b: Rect, horizontal: bool) {
+    let indices = selection_indices(doc, roots);
+    let ids: HashSet<_> = indices.iter().map(|&i| doc.elements[i].id().to_owned()).collect();
+    let axis = usize::from(!horizontal);
+    for i in indices {
+        let e = &mut doc.elements[i];
+        let map = |p: World| if horizontal { World::new(b.min_x + b.max_x - p.x, p.y) } else { World::new(p.x, b.min_y + b.max_y - p.y) };
+        if !set_points(e, map) {
+            let c = map(element_center(e)); let base = e.base_mut();
+            base.x = c.x - base.width / 2.; base.y = c.y - base.height / 2.;
+            base.angle = (-base.angle).rem_euclid(std::f64::consts::TAU);
+            if let Element::Image(image) = e { image.scale[axis] *= -1.; }
+        }
+        let linear = match e { Element::Arrow(a) => Some(&mut a.linear), Element::Line(l) => Some(&mut l.linear), _ => None };
+        if let Some(l) = linear {
+            for binding in [&mut l.start_binding, &mut l.end_binding].into_iter().flatten() {
+                if binding.mode == scene::element::BindMode::Inside && ids.contains(&binding.element_id) {
+                    binding.fixed_point[axis] = 1. - binding.fixed_point[axis];
+                }
+            }
+        }
+        touch(e);
+    }
+    refresh_scene(doc);
+}
+
 fn set_points(e: &mut Element, map: impl Fn(World) -> World) -> bool {
     let (angle, pivot) = (e.base().angle, element_center(e));
     let points = match e {
@@ -681,42 +745,8 @@ impl DrawingEditor {
 
     pub(super) fn align_selection(&mut self, direction: AlignSelection, cx: &mut Context<Self>) {
         if self.busy || self.selection.len() < 2 { return; }
-        let units = self.selection_units();
-        let Some(all) = selection_bounds(&self.doc.scene, &self.selection) else { return };
-        let horizontal = matches!(direction, AlignSelection::Horizontal);
-        let distribute = matches!(direction, AlignSelection::Horizontal | AlignSelection::Vertical);
-        if distribute && units.len() < 3 { return; }
-        let mut units: Vec<_> = units.into_iter().filter_map(|unit| selection_bounds(&self.doc.scene, &unit).map(|b| (unit, b))).collect();
-        units.sort_by(|(_, a), (_, b)| if horizontal { a.min_x.total_cmp(&b.min_x) } else { a.min_y.total_cmp(&b.min_y) });
-        let gap = if distribute {
-            let span = if horizontal { all.width() } else { all.height() };
-            (span - units.iter().map(|(_, b)| if horizontal { b.width() } else { b.height() }).sum::<f64>()) / (units.len() - 1) as f64
-        } else { 0. };
-        let mut at = if horizontal { all.min_x } else { all.min_y };
-        let mut next = self.doc.scene.clone();
-        for (unit, b) in units {
-            let delta = match direction {
-                AlignSelection::Left => World::new(all.min_x - b.min_x, 0.), AlignSelection::Center => World::new(all.center().x - b.center().x, 0.),
-                AlignSelection::Right => World::new(all.max_x - b.max_x, 0.), AlignSelection::Top => World::new(0., all.min_y - b.min_y),
-                AlignSelection::Middle => World::new(0., all.center().y - b.center().y), AlignSelection::Bottom => World::new(0., all.max_y - b.max_y),
-                AlignSelection::Horizontal => { let delta = World::new(at - b.min_x, 0.); at += b.width() + gap; delta }
-                AlignSelection::Vertical => { let delta = World::new(0., at - b.min_y); at += b.height() + gap; delta }
-            };
-            for i in selection_indices(&next, &unit) { scene::transform::translate_element(&mut next.elements[i], delta.x, delta.y); }
-        }
-        refresh_scene(&mut next);
-        if next.elements == self.doc.scene.elements { return; }
+        let Some(next) = aligned_scene(&self.doc.scene, &self.selection, direction) else { return };
         self.checkpoint(); self.doc.scene = next; self.touch_selection(); self.rebuild(); cx.notify();
-    }
-
-    fn selection_units(&self) -> Vec<Vec<usize>> {
-        let mut units: Vec<Vec<usize>> = Vec::new();
-        for &i in &self.selection {
-            let g = self.doc.scene.elements[i].base().group_ids.last();
-            if let Some(g) = g && let Some(unit) = units.iter_mut().find(|u| self.doc.scene.elements[u[0]].base().group_ids.last() == Some(g)) { unit.push(i); }
-            else { units.push(vec![i]); }
-        }
-        units
     }
 
     pub(super) fn lock_selection(&mut self, cx: &mut Context<Self>) {
@@ -736,18 +766,8 @@ impl DrawingEditor {
         if self.busy { return; }
         let Some(b) = selection_bounds(&self.doc.scene, &self.selection) else { return };
         self.checkpoint();
-        for i in selection_indices(&self.doc.scene, &self.selection) {
-            let e = &mut self.doc.scene.elements[i];
-            let map = |p: World| if horizontal { World::new(b.min_x + b.max_x - p.x, p.y) } else { World::new(p.x, b.min_y + b.max_y - p.y) };
-            if !set_points(e, map) {
-                let c = map(element_center(e)); let base = e.base_mut();
-                base.x = c.x - base.width / 2.; base.y = c.y - base.height / 2.;
-                base.angle = (-base.angle).rem_euclid(std::f64::consts::TAU);
-                if let Element::Image(image) = e { image.scale[if horizontal { 0 } else { 1 }] *= -1.; }
-            }
-            touch(e);
-        }
-        refresh_scene(&mut self.doc.scene); self.rebuild(); cx.notify();
+        flip_elements(&mut self.doc.scene, &self.selection, b, horizontal);
+        self.rebuild(); cx.notify();
     }
 
     pub(super) fn sync_selection_frames(&mut self) {
@@ -904,7 +924,7 @@ impl DrawingEditor {
         self.checkpoint(); self.doc = next;
         self.selection = indices.into_iter().filter(|i| !matches!(&self.doc.scene.elements[*i], Element::Text(t) if t.container_id.is_some())).collect();
         self.line_edit = None; self.crop = None; self.selected_points.clear();
-        self.tool = Tool::Select; self.panel = Some(Panel::Properties); self.load_images(window); self.rebuild(); cx.notify();
+        self.tool = Tool::Select; self.panel = Some(Panel::Properties); self.sync_images(window); self.rebuild(); cx.notify();
         true
     }
 }
@@ -916,6 +936,51 @@ pub(super) fn bounded_delta(b: Rect, delta: World) -> World {
 #[cfg(test)]
 mod tests {
     use super::{ArrowSnap, clone_elements, crop_image, move_vertices, refresh_scene, selection_indices, transform_selection, DrawingScene, Element, ElementOptions, Rect, Scene, World, factory, Arrowhead};
+    use super::{AlignSelection, aligned_scene, flip_elements, scene};
+
+    #[test]
+    fn aligning_and_distributing_all_keeps_members_relative_to_the_frame() {
+        let o = ElementOptions::default();
+        let frame = factory::new_frame(200., 30., 200., 190., None, &o);
+        let mut child = factory::new_rectangle(250., 50., 50., 75., &o);
+        child.base_mut().frame_id = Some(frame.id().into());
+        let doc = Scene { elements: vec![factory::new_rectangle(0., 50., 70., 75., &o), frame, child,
+            factory::new_rectangle(700., 50., 70., 75., &o)] };
+        assert!(aligned_scene(&doc, &[1, 2], AlignSelection::Left).is_none());
+        for (direction, x) in [(AlignSelection::Left, 0.), (AlignSelection::Horizontal, 285.)] {
+            let mut file = DrawingScene::new();
+            file.scene = aligned_scene(&doc, &[2, 0, 1, 3], direction).unwrap();
+            let saved = DrawingScene::load(&file.json().unwrap()).unwrap();
+            let elements = saved.scene.elements;
+            assert_eq!(elements[1].base().x, x);
+            assert_eq!(elements[2].base().x, x + 50.);
+            assert_eq!(elements[2].base().frame_id.as_deref(), Some(elements[1].id()));
+        }
+    }
+
+    #[test]
+    fn flipping_connectors_twice_restores_their_points_and_bindings() {
+        let o = ElementOptions::default();
+        let a = factory::new_rectangle(100., 100., 100., 100., &o);
+        let b = factory::new_rectangle(600., 600., 100., 100., &o);
+        let start = World::new(200., 150.); let end = World::new(650., 600.);
+        let mut arrow = factory::new_arrow(vec![start, end], None, Some(Arrowhead::Arrow), &o);
+        let Element::Arrow(line) = &mut arrow else { unreachable!() };
+        line.linear.start_binding = Some(scene::binding::make_binding(&a, start));
+        line.linear.end_binding = Some(scene::binding::make_binding(&b, end));
+        let mut doc = Scene { elements: vec![a, b, arrow] };
+        let bounds = Rect::new(100., 100., 700., 700.);
+        for (horizontal, expected) in [(true, [World::new(600., 150.), World::new(150., 600.)]),
+            (false, [World::new(200., 650.), World::new(650., 200.)])] {
+            for points in [expected, [start, end]] {
+                flip_elements(&mut doc, &[0, 1, 2], bounds, horizontal);
+                let Element::Arrow(line) = &doc.elements[2] else { unreachable!() };
+                assert_eq!(line.linear.points, points);
+                assert_eq!(line.linear.start_binding, Some(scene::binding::make_binding(&doc.elements[0], points[0])));
+                assert_eq!(line.linear.end_binding, Some(scene::binding::make_binding(&doc.elements[1], points[1])));
+            }
+        }
+    }
 
     #[test]
     fn dragging_the_middle_control_creates_a_curve_with_fixed_endpoints() {

@@ -703,3 +703,123 @@ fn invalid_untracked_note_does_not_block_adoption() {
     assert_eq!(std::fs::read(&bad).unwrap(), [0xff]);
     assert!(s.warnings.iter().any(|w| w.contains(bad.file_name().unwrap().to_str().unwrap())));
 }
+
+#[test]
+fn tree_refresh_keeps_conflict_baselines_and_cannot_recreate_removed_notes() {
+    let lib = Library::new(); let mut s = lib.open(); let mut peer = lib.open();
+    let id = s.create_from(&doc("Same")).unwrap();
+    let other = s.create_from(&doc("Same")).unwrap();
+    let mut stale = s.load_for_edit(&id, false).unwrap();
+    peer.delete(&id).unwrap();
+    let mut worker = s.tree_writer();
+    worker.delete(&other).unwrap();
+    s.receive_tree(worker);
+    assert!(s.edit_baseline(&id).is_some());
+    peer.restore(&id).unwrap();
+    let mut current = peer.load_for_edit(&id, false).unwrap();
+    current.blocks = vec![crate::model::Block::text("New")];
+    peer.save_for_edit(&id, &current).unwrap();
+    std::fs::create_dir_all(lib.0.join("Drawings")).unwrap();
+    std::fs::write(lib.0.join("Drawings/one.excalidraw"), b"{}").unwrap();
+    stale.blocks = docxml::parse(r#"<drawing path="Drawings/one.excalidraw"/>"#).unwrap().blocks;
+    for _ in 0..3 { assert!(s.save_for_edit(&id, &stale).is_err()); }
+    assert!(!lib.0.join("Drawings").join(&id).exists());
+    assert_eq!(s.load(&id).unwrap().plain_text(), "New");
+    s.forget_loaded(&id);
+    assert!(s.save_for_edit(&id, &stale).is_err());
+    s.load_for_edit(&id, false).unwrap();
+    peer.delete(&id).unwrap();
+    peer.permanently_delete(&id).unwrap();
+    assert!(s.save(&id, &stale).is_err());
+    assert!(!lib.0.join(format!("Notes/{id}.xml")).exists());
+    assert!(s.list().is_empty());
+}
+
+#[test]
+fn stale_undo_cannot_split_a_new_trash_group() {
+    let lib = Library::new(); let mut s = lib.open(); let mut peer = lib.open();
+    let q = s.create_from(&doc("Q")).unwrap();
+    let x = s.create_from(&doc("X")).unwrap();
+    let journal = s.track_file_changes();
+    s.delete(&x).unwrap();
+    let old = journal.take();
+    peer.restore(&x).unwrap();
+    peer.set_parent(&x, Some(&q)).unwrap();
+    let c = peer.create_from_in(&doc("C"), Some(&x)).unwrap();
+    peer.delete(&q).unwrap();
+    assert!(s.apply_file_history(&old, false).is_err());
+    let mut fresh = lib.open();
+    assert!(fresh.list().is_empty());
+    assert_eq!(fresh.list_trash_in(Some(&q))[0].id, x);
+    assert_eq!(fresh.list_trash_in(Some(&x))[0].id, c);
+}
+
+#[test]
+fn missing_assets_do_not_block_adoption_of_other_files() {
+    let lib = Library::new(); let mut s = lib.open();
+    let dir = lib.0.join("Notes");
+    for name in ["a.xml", "b.xml", "c.xml"] { std::fs::write(dir.join(name), "<title>Valid</title>").unwrap(); }
+    let first = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(first, format!(r#"<img path="Images/{}/missing.png"/>"#, uuid::Uuid::new_v4())).unwrap();
+    assert_eq!(s.list().len(), 2);
+    assert!(!s.take_warnings().is_empty());
+    assert_eq!(s.list().len(), 2);
+}
+
+#[test]
+fn batch_import_relinks_forward_and_reverse_mentions_by_source_path() {
+    let lib = Library::new(); let mut s = lib.open();
+    let src = lib.0.join("src");
+    std::fs::create_dir_all(src.join("sub")).unwrap();
+    std::fs::write(src.join("a.xml"), r#"<p><cite type="doc" href="sub/b.xml">B</cite><cite type="doc" href="outside.xml">External</cite></p>"#).unwrap();
+    std::fs::write(src.join("sub/b.xml"), r#"<p><cite type="doc" href="../a.xml">A</cite></p>"#).unwrap();
+    std::fs::write(src.join("b.xml"), "<title>Different B</title>").unwrap();
+    s.begin_batch().unwrap();
+    let a = s.import(&src.join("a.xml")).unwrap();
+    s.import(&src.join("b.xml")).unwrap();
+    let b = s.batch(|s| s.import(&src.join("sub/b.xml"))).unwrap().unwrap();
+    s.end_batch().unwrap();
+    let fresh = lib.open();
+    let links = fresh.load(&a).unwrap().doc_links();
+    assert_eq!(links[0].target, b);
+    assert_eq!(links[1].target, "outside.xml");
+    assert_eq!(fresh.load(&b).unwrap().doc_links()[0].target, a);
+    assert!(s.list().iter().any(|e| e.links.iter().any(|l| l.target == b)));
+}
+
+#[test]
+fn stale_restore_undo_cannot_hide_a_child_under_an_active_parent() {
+    let lib = Library::new(); let mut s = lib.open(); let mut peer = lib.open();
+    let p = s.create_from(&doc("P")).unwrap();
+    let x = s.create_from_in(&doc("X"), Some(&p)).unwrap();
+    let c = s.create_from_in(&doc("C"), Some(&x)).unwrap();
+    s.delete(&p).unwrap();
+    let journal = s.track_file_changes();
+    s.restore(&c).unwrap();
+    let old = journal.take();
+    peer.restore(&x).unwrap();
+    assert!(s.apply_file_history(&old, false).is_err());
+    assert_eq!(s.list().len(), 2);
+    assert_eq!(s.list_trash()[0].id, p);
+    assert!(s.trash_meta(&c).is_none());
+}
+
+#[test]
+fn batch_import_skips_conflicting_body_and_still_relinks_other_notes() {
+    let lib = Library::new(); let mut s = lib.open();
+    let src = lib.0.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    for name in ["a.xml", "c.xml"] {
+        std::fs::write(src.join(name), r#"<p><cite type="doc" href="b.xml">B</cite></p>"#).unwrap();
+    }
+    std::fs::write(src.join("b.xml"), "<title>B</title>").unwrap();
+    s.begin_batch().unwrap();
+    let a = s.import(&src.join("a.xml")).unwrap();
+    let c = s.import(&src.join("c.xml")).unwrap();
+    let b = s.import(&src.join("b.xml")).unwrap();
+    s.save(&a, &doc("Edited")).unwrap();
+    assert!(s.end_batch().is_err());
+    let fresh = lib.open();
+    assert_eq!(fresh.load(&a).unwrap().title.text, "Edited");
+    assert_eq!(fresh.load(&c).unwrap().doc_links()[0].target, b);
+}

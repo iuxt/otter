@@ -147,7 +147,7 @@ impl<'a> Writer<'a> {
             BlockKind::Image { src, caption, .. } => match self.opts.assets {
                 Some(dir) => {
                     let alt = caption.clone().unwrap_or_default();
-                    format!("![{}]({})", escape(&alt), self.image(src, dir).replace(' ', "%20"))
+                    format!("![{}]({})", escape(&alt), export_target(&self.image(src, dir)))
                 }
                 None => String::new(),
             },
@@ -172,9 +172,7 @@ impl<'a> Writer<'a> {
         }
         let dir = self.opts.assets.filter(|_| file.src_kind == "path")?;
         let link = self.image(&file.src, dir);
-        (!link.is_empty()).then(|| {
-            if link.contains("://") || link.starts_with("data:") { link_target(&link) } else { asset_link_target(&link) }
-        })
+        (!link.is_empty()).then(|| export_target(&link))
     }
 
     fn text_link(&mut self, link: &str) -> Option<String> {
@@ -214,8 +212,8 @@ impl<'a> Writer<'a> {
             };
             (Some(plan.png.clone()), plan.source.clone())
         } else { return String::new() };
-        let image = preview.map_or_else(String::new, |url| format!("![Excalidraw]({})", link_target(&url)));
-        match source { Some(url) => format!("{image} [Excalidraw]({})", link_target(&url)).trim_start().to_string(), None => image }
+        let image = preview.map_or_else(String::new, |url| format!("![Excalidraw]({})", export_target(&url)));
+        match source { Some(url) => format!("{image} [Excalidraw]({})", asset_link_target(&url)).trim_start().to_string(), None => image }
     }
 
     /// Resolve a local resource for Copy as Markdown.
@@ -270,6 +268,19 @@ pub fn exported_attachment(link: &str) -> Option<String> {
     if !dir.ends_with(".assets") || dir == ".assets" || matches!(name.as_str(), "" | "." | "..")
         || [dir.as_str(), &name].iter().any(|part| part.contains(['/', '\\', ':'])) { return None; }
     Some(format!("{dir}/{name}"))
+}
+
+fn export_target(link: &str) -> String {
+    if link.contains("://") || link.starts_with("data:") { link_target(link) } else { asset_link_target(link) }
+}
+
+/// The preview and editable source written together by drawing().
+pub(crate) fn exported_drawing(line: &str) -> Option<&str> {
+    let (png, source) = line.strip_prefix("![Excalidraw](")?.strip_suffix(')')?.split_once(") [Excalidraw](")?;
+    let preview = exported_attachment(png)?;
+    let drawing = exported_attachment(source)?;
+    (preview.ends_with(".png") && drawing.ends_with(".excalidraw")
+        && Path::new(&preview).parent() == Path::new(&drawing).parent()).then_some(source)
 }
 
 /// A link target that survives the parser: spaces and parentheses escaped.
@@ -675,6 +686,21 @@ fn inline(t: &RichText, writer: &mut Writer<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exported_images_and_editable_drawings_survive_escaped_asset_paths() {
+        let root = std::env::temp_dir().join(format!("otter-export-{}", uuid::Uuid::new_v4()));
+        let doc = crate::docxml::parse(r#"<title>T</title><img path="Images/pic.png"/><drawing path="Drawings/d.excalidraw"/>"#).unwrap();
+        std::fs::create_dir_all(root.join("Images")).unwrap();
+        std::fs::write(root.join("Images/pic.png"), b"image").unwrap();
+        let dir = "Doc (1) #20%.assets";
+        let out = export(&doc, &Options { assets: Some(dir), library_root: Some(&root), ..Default::default() });
+        let parsed = parse_file(&out.text, "T", Some(&root));
+        assert!(parsed.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Image { src, .. } if Path::new(src) == root.join(dir).join("pic.png"))));
+        assert!(parsed.blocks.iter().any(|b| matches!(&b.kind, BlockKind::Drawing(d) if Path::new(&d.source) == root.join(dir).join("d.excalidraw"))));
+        assert!(exported_drawing("![Excalidraw](a.assets/a.png) [Excalidraw](b.assets/b.excalidraw)").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn table_export_keeps_nested_blocks_and_distinct_assets() {

@@ -200,10 +200,21 @@ impl Workspace {
     }
 
     pub(crate) fn git_action(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
-        self.when_git_ready(window, cx, move |w, window, cx| w.run_local_git(action, window, cx));
+        let plan = if matches!(action, Action::Commit) {
+            let Some(plan) = self.git.as_ref().and_then(|p| p.status.as_ref()).and_then(Status::commit_plan) else { return };
+            Some(plan)
+        } else { None };
+        self.when_git_ready(window, cx, move |w, window, cx| w.run_local_git(action, plan, window, cx));
     }
 
-    fn run_local_git(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_local_git(&mut self, action: Action, plan: Option<fdl_core::git::CommitPlan>, window: &mut Window, cx: &mut Context<Self>) {
+        // Discard can reload an editor or close it through a manifest change. A drawing
+        // lives outside the document until its own save/discard decision is complete.
+        if matches!(action, Action::Discard(_)) && (self.drawing_open(cx) || cx.windows().into_iter()
+            .filter(|h| h.window_id() != window.window_handle().window_id()).filter_map(|h| h.downcast::<Workspace>())
+            .any(|h| !h.read(cx).is_ok_and(|w| !w.drawing_open(cx)))) {
+            return self.show_toast_kind(ui::ToastKind::Error, tr("请先保存或关闭画板，再丢弃修改", "Save or close the drawing before discarding changes"), cx);
+        }
         let Some(open_ids) = self.flush_git_windows(window, cx) else { return };
         let baselines = open_ids.into_iter().filter_map(|id| self.store.edit_baseline(&id).map(|body| (id, body))).collect::<HashMap<_, _>>();
         let saved_minutes = auto_pull::settings(cx).0;
@@ -222,13 +233,15 @@ impl Workspace {
         let mut saved = None;
         let message = panel.message.read(cx).text.clone();
         let Some(guard) = self.store.begin_file_task() else { return };
-        let mut status_cache = refresh.map(|_| std::mem::take(&mut panel.status_cache));
+        let mut status_cache = matches!(action, Action::Refresh { .. } | Action::Stage(_) | Action::Unstage(_))
+            .then(|| std::mem::take(&mut panel.status_cache));
         let remote_auth = refresh.map(|_| auth.clone());
         let mut writer = self.store.tree_writer();
         let task = cx.background_executor().spawn(async move {
             let mut restored = BTreeSet::new();
             let mut refresh_all = false;
             let mut adopt_tree = false;
+            let mut retry_status = None;
             let result = (|| -> anyhow::Result<_> {
                 if enabling { writer.enable_git()?; }
                 let repo = LibraryRepo::open(writer.library_root())?;
@@ -240,7 +253,9 @@ impl Workspace {
                     },
                     Action::Commit => {
                         // Commit under the same library lock as autosaves and tree operations.
-                        if writer.git_commit_restoring(&message, &mut restored)?.is_some() { tr("本地版本已保存", "Local version saved").to_string() }
+                        let result = writer.git_commit_reviewed(&message, plan.expect("commit requires a reviewed status"), &mut restored);
+                        if result.is_err() { retry_status = Some(repo.status().ok()); }
+                        if result?.is_some() { tr("本地版本已保存", "Local version saved").to_string() }
                         else { tr("内容没有变化，无需新增提交", "No changes; no commit needed").to_string() }
                     },
                     Action::Refresh { .. } => String::new(),
@@ -260,11 +275,11 @@ impl Workspace {
                     else if refresh_all { repo.status().ok() } else { Some(repo.status()?) };
                 Ok((status, notice))
             })().map_err(|e| format!("{e:#}"));
-            (writer, result, restored, adopt_tree, refresh_all, saved, status_cache)
+            (writer, result, restored, adopt_tree, refresh_all, saved, status_cache, retry_status)
         });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (writer, result, restored, adopt_tree, refresh_all, saved, status_cache) = task.await;
+            let (writer, result, restored, adopt_tree, refresh_all, saved, status_cache, retry_status) = task.await;
             if let Some((config, auth)) = saved {
                 let _ = AsyncApp::update(cx, |cx| auto_pull::configure(&config, auth, cx));
                 let _ = this.update(cx, |w, _| { if let Some(panel) = &mut w.git { panel.auto_pull_minutes = None; } });
@@ -279,6 +294,7 @@ impl Workspace {
                         if !notice.is_empty() { w.show_toast(&notice, cx); }
                     },
                     Err(error) => {
+                        if let Some(status) = retry_status && let Some(panel) = &mut w.git { panel.set_status(status); }
                         let error = crate::settings::diagnostic(&error);
                         if enabling {
                             if let Some(panel) = w.git.as_mut() { panel.settings_errors.insert("repository", error); }

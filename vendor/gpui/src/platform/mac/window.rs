@@ -949,6 +949,9 @@ impl Drop for MacWindow {
         this.renderer.destroy();
         let window = this.native_window;
         this.display_link.take();
+        // Otter: AppKit can still deliver a queued displayLayer: before
+        // the asynchronous close below. The GPUI window is already gone.
+        this.request_frame_callback.take();
         unsafe {
             this.native_window.setDelegate_(nil);
         }

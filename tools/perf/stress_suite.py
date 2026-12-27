@@ -47,17 +47,9 @@ def library(root, docs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--cases", default="idle,million,undo,five-million,markdown,paragraph,code,table,library-1000,library-10000,search-hits,search-long,search-refine,windows,photos,switching")
+    parser.add_argument("--cases", help="Comma-separated subset of scenarios (default: all)")
     args = parser.parse_args()
     root = args.output.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    if (root / "results.json").exists():
-        parser.error("results.json already exists; choose a fresh output directory")
-    seed = root / "million-seed"
-    if not (seed / "metadata.json").is_file():
-        subprocess.run([sys.executable, str(HERE / "gen_library.py"), str(seed)], check=True)
-    million = max((seed / "Notes").glob("*.xml"), key=lambda p: p.stat().st_size).read_text()
-    million = re.sub(r"^<title>.*?</title>\s*", "", million)
     small = [("Resource baseline", "<p>Resource stress test baseline.</p>", "xml")]
     cases = {}
     cases["idle"] = (small, PRELUDE + edit_note(small[0][0]) + "phase idle-before\nidle 60000\nphase sustained-edit\n" +
@@ -65,6 +57,7 @@ def main():
                      ("type x\nkey backspace\nwait 800\n" * 8) + "phase save-clean\nbench 50 key cmd-s\nwait 2000\n"
                      "phase idle-after\nidle 60000\n", 210)
     edit = "phase typing\nbench 200 type x\nphase backspace\nbench 200 key backspace\nphase scrolling\nbench 200 wheel 900 500 40\n"
+    million = None  # Generated only after validating the selected cases.
     cases["million"] = ([("Million", million, "xml")], PRELUDE + edit_note("Million", mixed=True) + edit +
                         "phase settle\nwait 3000\nphase idle-large\nidle 40000\n", 180)
     # Fill the history, then measure the 20 steps guaranteed by the undo budget.
@@ -72,11 +65,14 @@ def main():
                      "phase checkpoints\nbench 550 key enter\nphase undo\nbench 20 key cmd-z\n"
                      "phase redo\nbench 20 key cmd-shift-z\nphase leave\n" + open_note("Release", 3000) +
                      "phase idle-released\nidle 40000\n", 240)
-    cases["five-million"] = ([("Five million", million * 5, "xml")], PRELUDE + edit_note("Five million", mixed=True) + edit +
+    cases["five-million"] = ([("Five million", million, "xml")], PRELUDE + edit_note("Five million", mixed=True) + edit +
                              "phase idle-large\nidle 40000\n", 240)
-    prose = "<title>Large prose</title>\n" + "\n".join(f"<p>Paragraph {i:05d}. " + "Long text 中文测试. " * 8 + "</p>" for i in range(6000))
+    prose = "\n".join(f"<p>Paragraph {i:05d}. " + "Long text 中文测试. " * 8 + "</p>" for i in range(6000))
     cases["prose"] = ([("Large prose", prose, "xml")], PRELUDE + edit_note("Large prose") + edit +
                          "phase idle-large\nidle 15000\n", 180)
+    incoming = root / "markdown" / "Large Markdown.md"
+    cases["markdown"] = (small, PRELUDE + f"phase import-markdown\npick {incoming}\nkey cmd-shift-i\nwait 3500\n" +
+                         edit_note("Large Markdown") + edit + "phase settled\nidle 5000\n", 180)
     cases["paragraph"] = ([("Long paragraph", "<p>" + "中文 mixed text 0123456789 " * 8000 + "</p>", "xml")],
                           PRELUDE + edit_note("Long paragraph") + edit + "phase settled\nidle 5000\n", 150)
     code = escape("\n".join(f'let value_{i} = "A long highlighted line with 中文, 0123456789";' for i in range(10000)))
@@ -129,11 +125,31 @@ def main():
         steps += f"phase switch-idle-{cycle}\nidle 10000\n"
     cases["switching"] = (docs, steps, 300)
     results, failed = [], False
-    for name in args.cases.split(","):
+    names = args.cases.split(",") if args.cases is not None else list(cases)
+    for name in names:
+        if name not in cases:
+            parser.error(f"unknown case {name!r}; choose from {', '.join(cases)}")
+    if len(names) != len(set(names)):
+        parser.error("each case can only run once")
+    root.mkdir(parents=True, exist_ok=True)
+    if (root / "results.json").exists():
+        parser.error("results.json already exists; choose a fresh output directory")
+    if any(name in names for name in ("million", "five-million", "undo")):
+        seed = root / "million-seed"
+        if not (seed / "metadata.json").is_file():
+            subprocess.run([sys.executable, str(HERE / "gen_library.py"), str(seed)], check=True)
+        million = max((seed / "Notes").glob("*.xml"), key=lambda p: p.stat().st_size).read_text()
+        million = re.sub(r"^<title>.*?</title>\s*", "", million)
+    for name in names:
         docs, steps, deadline = cases[name]
+        if name in ("million", "five-million", "undo"):
+            docs = [(title, body if body is not None else million * (5 if name == "five-million" else 1), ext)
+                    for title, body, ext in docs]
         case = root / name
         source = case / "source"
         library(source, docs)
+        if name == "markdown":
+            incoming.write_text("\n\n".join(f"Paragraph {i:05d}. " + "Long **text** 中文测试. " * 8 for i in range(6000)))
         if name == "photos":
             from PIL import Image
             photos = source / "assets/photos"
@@ -147,10 +163,13 @@ def main():
         run = subprocess.run([sys.executable, str(HERE / "resource_probe.py"), str(script), str(source), str(case / "run"),
                               "--timeout", str(deadline)])
         result = json.loads((case / "run/resources.json").read_text())
+        if name == "markdown" and not run.returncode:
+            imported = [p for p in (case / "run/lib/Notes").glob("*.xml") if "Paragraph 05999." in p.read_text()]
+            result["import_verified"] = len(imported) == 1 and imported[0].read_text().count("Paragraph ") == 6000
         result["case"] = name
         results.append(result)
         (root / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n")
-        if run.returncode:
+        if run.returncode or not result.get("import_verified", True):
             failed = True
             print(f"CASE {name} failed or timed out; see {case / 'run/log'}", flush=True)
     print(f"Results: {root / 'results.json'}", flush=True)

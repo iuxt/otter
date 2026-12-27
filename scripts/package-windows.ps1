@@ -30,11 +30,8 @@ try {
     # The dist profile (Cargo.toml), minus `strip`: MSVC keeps symbols out of
     # the exe anyway, and stripping would drop the .pdb kept below.
     $env:CARGO_PROFILE_DIST_STRIP = 'none'
-    & cargo build --profile dist --locked
+    $version = & python scripts/package_binary.py $stage --windows
     if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
-    $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-    New-Item -ItemType Directory -Force $stage | Out-Null
-    Copy-Item target/dist/otter.exe $stage -Force
     if (!$env:VCToolsRedistDir) { throw 'Run from a Visual Studio developer shell to locate the C++ runtime' }
     $runtime = Get-ChildItem (Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC*.CRT/vcruntime140.dll') | Select-Object -First 1
     if (!$runtime) { throw 'The redistributable x64 vcruntime140.dll was not found' }
@@ -63,6 +60,6 @@ try {
     [System.IO.File]::WriteAllText("$installer.sha256", "$hash  $name`n", [System.Text.Encoding]::ASCII)
     Copy-Item $installer, "$installer.sha256" $output -Force
     # Debug symbols for the logged panic addresses; kept, not published.
-    Copy-Item target/dist/otter.pdb (Join-Path $output "otter-$version-windows-x64.pdb") -Force
+    Move-Item -LiteralPath "$stage/otter.pdb" -Destination (Join-Path $output "otter-$version-windows-x64.pdb") -Force
     Write-Output "$mode installer: $(Join-Path $output $name)"
 } finally { Pop-Location }

@@ -1,25 +1,13 @@
-//! Store base64 images as ordinary document assets during import and save.
-//!
-//! A content hash lets repeated references to the same image reuse one file.
-
-use std::path::Path;
+//! Decode base64 images for the document asset writer.
 
 use base64::Engine;
-
-use sha2::{Digest, Sha256};
 
 /// Longest payload that is written out; one image pasted by hand is capped at
 /// the same 20 MB (`src/editor/image.rs`).
 const MAX_BYTES: u64 = 20 * 1024 * 1024;
 
-pub(crate) fn store_inline(root: &Path, id: &str, src: &str) -> anyhow::Result<Option<String>> {
-    let Some((bytes, ext)) = inline_image(src) else { return Ok(None) };
-    let name = format!("b64-{:x}.{ext}", Sha256::digest(&bytes));
-    crate::store::write_image(root, id, &name, &bytes).map(Some)
-}
-
 /// The bytes and extension of a `data:image/…;base64,…` source.
-fn inline_image(src: &str) -> Option<(Vec<u8>, &'static str)> {
+pub(crate) fn inline_image(src: &str) -> Option<(Vec<u8>, &'static str)> {
     let data = src.strip_prefix("data:image/")?;
     let (head, payload) = data.split_once(',')?;
     if !head.ends_with(";base64") {
@@ -106,8 +94,6 @@ mod tests {
 
     #[test]
     fn what_is_not_a_picture_stays_inline() {
-        let root = std::env::temp_dir().join(format!("otter-b64-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join(IMAGE)).unwrap();
         let cases = [
             "data:image/svg+xml;base64,PHN2Zz4=".to_string(),
             "data:image/png;base64,<not base64>".to_string(),
@@ -117,9 +103,8 @@ mod tests {
             "Images/pasted.png".to_string(),
         ];
         for src in cases {
-            assert!(store_inline(&root, ID, &src).unwrap().is_none(), "{src}");
+            assert!(inline_image(&src).is_none(), "{src}");
         }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

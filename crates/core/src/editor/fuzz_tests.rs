@@ -118,7 +118,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(27) {
+    match rng.below(28) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -242,6 +242,22 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
         25 => {
             c.trailing_line();
             "trailing_line".into()
+        }
+        26 => {
+            if rng.chance(50) {
+                c.cell_sel = None;
+                c.sel = Selection::caret(Pos::new(TITLE, offset_in(c, TITLE, rng)));
+                let block = *rng.pick(&["<blockquote><p>quote</p></blockquote>", "<ul><li>a<ul><li>b</li></ul></li></ul>", "<table><tbody><tr><td><p>cell</p></td></tr></tbody></table>"]);
+                c.paste_blocks(parse(block).unwrap().blocks);
+                format!("paste_at_title({block})")
+            } else {
+                if c.cell_sel.is_none() && c.sel.head.block != c.sel.anchor.block {
+                    let clip = c.selected_blocks_content();
+                    c.delete_selection();
+                    c.paste_blocks(clip);
+                }
+                "cut_and_paste".into()
+            }
         }
         _ => {
             let toggle = rng.chance(50);

@@ -5,6 +5,7 @@ use otter_excalidraw::render::shape::linear_label_hole;
 #[derive(Clone, Copy)]
 pub(super) struct Geometry {
     pub bounds: scene::Bounds,
+    overflow: f64,
     pub pivot: World,
     pub angle: f64,
     pub frame: Option<usize>,
@@ -12,9 +13,33 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    fn new(e: &Element) -> Self {
-        Self { bounds: element_bounds(e), pivot: element_center(e), angle: e.base().angle, frame: None,
-            is_frame: matches!(e, Element::Frame(_) | Element::MagicFrame(_)) }
+    fn new(e: &Element, drawables: &[Drawable]) -> Self {
+        let bounds = element_bounds(e); let pivot = element_center(e); let angle = e.base().angle;
+        // Bézier curves stay within the hull of their control points. Include rough
+        // strokes and miter joins before culling. Text and rasters keep the old margin.
+        let mut overflow = 0_f64;
+        for d in drawables {
+            if d.text.is_some() || d.image.is_some() { overflow = f64::INFINITY; break; }
+            let extra = d.options.stroke_width * f64::from(StrokeOptions::default().miter_limit);
+            let mut include = |x, y| {
+                let p = World::new(x, y).rotate(angle, pivot);
+                overflow = overflow.max((bounds.min_x - p.x).max(p.x - bounds.max_x)
+                    .max(bounds.min_y - p.y).max(p.y - bounds.max_y) + extra);
+            };
+            for op in d.sets.iter().flatten().chain(d.fill_path.iter().flatten()).chain(d.ink.iter().flatten()) {
+                match *op {
+                    Op::MoveTo(x, y) | Op::LineTo(x, y) => include(x, y),
+                    Op::QuadraticTo(a, b, x, y) => { include(a,b); include(x,y); }
+                    Op::CubicTo(a, b, c, d, x, y) => { include(a,b); include(c,d); include(x,y); }
+                    Op::Close => {}
+                }
+            }
+        }
+        Self { bounds, overflow, pivot, angle, frame: None, is_frame: matches!(e, Element::Frame(_) | Element::MagicFrame(_)) }
+    }
+
+    pub(super) fn in_view(&self, view: &scene::Bounds, zoom: f64) -> bool {
+        view.expand((self.overflow + 2. / zoom).min(96. / zoom)).intersects(&self.bounds)
     }
 }
 
@@ -22,6 +47,44 @@ pub(super) struct ElementPaint {
     pub drawables: Rc<Vec<Drawable>>,
     pub hole: Option<scene::Bounds>,
     pub geometry: Geometry,
+}
+
+type Paths = Vec<(Path<Pixels>, Hsla)>;
+
+// Tessellate dense vector layers in parallel, leaving text, images, clipped labels
+// and any failed worker launches on the normal paint path. GPUI still receives
+// each element in the original order and with the original frame mask.
+pub(super) fn prepare_paths(visible: &[(usize, &ElementPaint)], origin: Point<Pixels>, zoom: f64, dark: bool) -> Vec<(usize, Option<Paths>)> {
+    if visible.len() < 256 { return Vec::new(); }
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    if workers < 2 { return Vec::new(); }
+    let jobs = visible.iter().filter_map(|&(i, art)| {
+        if art.hole.is_some() || art.drawables.iter().any(|d| d.text.is_some() || d.image.is_some() || d.ink.is_some()) { return None; }
+        Some((i, art.geometry, art.drawables.as_slice()))
+    }).take(4096).collect::<Vec<_>>();
+    if jobs.len() < 256 { return Vec::new(); }
+    let mut prepared: Vec<_> = jobs.iter().map(|&(i, _, _)| (i, None)).collect();
+    let build = |jobs: &[(usize, Geometry, &[Drawable])], batch: &mut [(usize, Option<Paths>)]| {
+        for ((_, g, drawables), (_, result)) in jobs.iter().zip(batch) {
+            let map = |p: World| {
+                let p = p.rotate(g.angle, g.pivot);
+                origin + point(px((p.x * zoom) as f32), px((p.y * zoom) as f32))
+            };
+            let mut paths = Vec::new();
+            for d in *drawables { vector_paths(d, map, zoom, dark, |path, color| paths.push((path, color))); }
+            *result = Some(paths);
+        }
+    };
+    std::thread::scope(|scope| {
+        let size = jobs.len().div_ceil(workers);
+        let mut chunks = jobs.chunks(size).zip(prepared.chunks_mut(size));
+        let first = chunks.next().unwrap();
+        for (jobs, batch) in chunks {
+            let _ = std::thread::Builder::new().spawn_scoped(scope, move || build(jobs, batch));
+        }
+        build(first.0, first.1);
+    });
+    prepared
 }
 
 struct CachedElement {
@@ -42,9 +105,9 @@ impl DrawingPaint {
         let elements = doc.elements.iter().map(|e| {
             let old = self.indices.get(e.id()).map(|&i| &self.elements[i]).filter(|old| *old.source == *e);
             let source = old.map_or_else(|| Rc::new(e.clone()), |old| old.source.clone());
-            let mut geometry = old.map_or_else(|| Geometry::new(e), |old| old.paint.geometry);
-            geometry.frame = e.base().frame_id.as_deref().and_then(|id| indices.get(id).copied());
             let drawables = old.map_or_else(|| draw(e), |old| old.paint.drawables.clone());
+            let mut geometry = old.map_or_else(|| Geometry::new(e, &drawables), |old| old.paint.geometry);
+            geometry.frame = e.base().frame_id.as_deref().and_then(|id| indices.get(id).copied());
             let hole = label_hole(e, doc, &indices);
             CachedElement { source, paint: ElementPaint { drawables, hole, geometry } }
         }).collect();
@@ -68,9 +131,10 @@ impl DrawingPaint {
             if !changed && hole == old.paint.hole { return None; }
             let mut geometry = old.paint.geometry;
             let drawables = if changed {
-                geometry = Geometry::new(e);
+                let drawables = draw(e);
+                geometry = Geometry::new(e, &drawables);
                 geometry.frame = e.base().frame_id.as_deref().and_then(|id| self.indices.get(id).copied());
-                draw(e)
+                drawables
             } else { old.paint.drawables.clone() };
             Some((i, ElementPaint { drawables, hole, geometry }))
         }).collect()
@@ -91,6 +155,20 @@ mod tests {
     use super::{DrawingPaint, ElementPaint, ElementOptions, Scene, World, Rc, factory, scene, Arrowhead, element_bounds, element_center};
     use scene::element::{BoundElement, BoundElementType};
     use otter_excalidraw::render::shape::render_element_with_lookup;
+
+    #[test]
+    fn drawing_view_keeps_overlapping_strokes_but_culls_distant_vectors() {
+        let options = ElementOptions { stroke_width: 12., roughness: 0., ..Default::default() };
+        let doc = Scene { elements: vec![factory::new_rectangle(0., 0., 100., 100., &options),
+            factory::new_text(0., 0., "label", 20., &options)] };
+        let paint = DrawingPaint::default().rebuild(&doc);
+        let rect = paint.get(0).geometry;
+        assert!(rect.in_view(&scene::Bounds::new(105., 0., 200., 100.), 1.));
+        assert!(!rect.in_view(&scene::Bounds::new(175., 0., 200., 100.), 1.));
+        let label = paint.get(1).geometry;
+        let edge = label.bounds.max_x;
+        assert!(label.in_view(&scene::Bounds::new(edge + 75., 0., edge + 100., 100.), 1.));
+    }
 
     #[test]
     fn drawing_paint_clips_the_stroke_of_a_child_just_inside_its_frame() {

@@ -1710,6 +1710,17 @@ mod tests {
     }
 
     #[test]
+    fn long_paragraph_edits_match_native_shaping() {
+        let text = "中文 mixed text 0123456789 ".repeat(8000);
+        for (range, insert) in [(0..0, "a"), (text.len() / 2..text.len() / 2 + 3, "新内容"),
+            (text.len() - 5..text.len(), ""), (8..8, "flight AV"), (34992..34998, "新内容")] {
+            let mut edited = text.clone();
+            edited.replace_range(range, insert);
+            gpui::check_long_line_edit(&text, &edited).unwrap();
+        }
+    }
+
+    #[test]
     fn field_scroll() {
         use super::hscroll;
         use gpui::px;

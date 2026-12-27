@@ -71,7 +71,7 @@ def saved_matches(folder, expected):
 
 def setup(selection=False):
     return ("key cmd-f\ntype CARET_ANCHOR\nkey escape\n" + ("" if selection else "key left\n")
-            + "wheel 1100 500 700\nwait 500\nmove 1150 820\nwait 200\nshot before\n")
+            + "wait 300\nwheel 1100 500 700\nwait 500\nmove 1150 820\nwait 200\nshot before\n")
 
 
 save = "wait 700\nkey cmd-s\nwait 300\n"
@@ -86,7 +86,7 @@ def fold(name, selection=False, expand=False, hidden=False):
     if hidden:
         # Put the caret in the section, then move its heading close to the
         # bottom edge. Collapsing must relocate and reveal the hidden caret.
-        steps += "click 450 380\nwheel 1100 500 -470\nwait 500\nshot before\n"
+        steps += "click 450 380\nwait 300\nwheel 1100 500 -470\nwait 500\nshot before\n"
         steps += fold_click.replace("339", "809")
     elif expand:
         # With the section initially folded the heading sits one row lower.

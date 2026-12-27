@@ -76,6 +76,20 @@ impl InstanceBufferPool {
         self.buffers.clear();
     }
 
+    // Otter: offscreen captures may be the first draw of a dense scene. Use
+    // the same bounded retries as presentation, even for an occluded window.
+    fn grow_for_retry(&mut self, failed_size: usize) -> bool {
+        if self.buffer_size > failed_size {
+            return true;
+        }
+        if self.buffer_size >= 256 * 1024 * 1024 {
+            return false;
+        }
+        self.reset(self.buffer_size * 2);
+        log::info!("increased instance buffer size to {}", self.buffer_size);
+        true
+    }
+
     pub(crate) fn acquire(&mut self, device: &metal::Device) -> InstanceBuffer {
         let buffer = self.buffers.pop().unwrap_or_else(|| {
             device.new_buffer(
@@ -451,21 +465,10 @@ impl MetalRenderer {
                     return;
                 }
                 Err(err) => {
-                    log::error!(
-                        "failed to render: {}. retrying with larger instance buffer size",
-                        err
-                    );
-                    let mut instance_buffer_pool = self.instance_buffer_pool.lock();
-                    let buffer_size = instance_buffer_pool.buffer_size;
-                    if buffer_size >= 256 * 1024 * 1024 {
-                        log::error!("instance buffer size grew too large: {}", buffer_size);
+                    if !self.instance_buffer_pool.lock().grow_for_retry(instance_buffer.size) {
+                        log::error!("failed to render at maximum instance buffer size: {err}");
                         break;
                     }
-                    instance_buffer_pool.reset(buffer_size * 2);
-                    log::info!(
-                        "increased instance buffer size to {}",
-                        instance_buffer_pool.buffer_size
-                    );
                 }
             }
         }
@@ -488,17 +491,24 @@ impl MetalRenderer {
         descriptor.set_storage_mode(metal::MTLStorageMode::Managed);
         descriptor.set_usage(metal::MTLTextureUsage::RenderTarget | metal::MTLTextureUsage::ShaderRead);
         let texture = self.device.new_texture(&descriptor);
-        let mut instance_buffer = self.instance_buffer_pool.lock().acquire(&self.device);
-        let command_buffer = self.draw_primitives(scene, &mut instance_buffer, &texture, viewport_size).ok();
-        if let Some(command_buffer) = &command_buffer {
-            let blit = command_buffer.new_blit_command_encoder();
-            blit.synchronize_resource(&texture);
-            blit.end_encoding();
-            command_buffer.commit();
-            command_buffer.wait_until_completed();
-        }
+        let (instance_buffer, command_buffer) = loop {
+            let mut buffer = self.instance_buffer_pool.lock().acquire(&self.device);
+            match self.draw_primitives(scene, &mut buffer, &texture, viewport_size) {
+                Ok(command) => break (buffer, command),
+                Err(err) => {
+                    if !self.instance_buffer_pool.lock().grow_for_retry(buffer.size) {
+                        log::error!("failed to capture at maximum instance buffer size: {err}");
+                        return None;
+                    }
+                }
+            }
+        };
+        let blit = command_buffer.new_blit_command_encoder();
+        blit.synchronize_resource(&texture);
+        blit.end_encoding();
+        command_buffer.commit();
+        command_buffer.wait_until_completed();
         self.instance_buffer_pool.lock().release(instance_buffer);
-        command_buffer?;
         let stride = w as usize * 4;
         let mut out = vec![0u8; stride * h as usize];
         texture.get_bytes(

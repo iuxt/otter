@@ -32,7 +32,7 @@ diff -ru $R/block-0.1.6/src vendor/block/src
 | 7 | `elements/list.rs` | `ListState::estimated_scroll_metrics` / `scroll_to_estimated_offset`：未量过的行按平均行高估算 | 长文档的滚动条和拖动滚动条 |
 | 8 | `platform.rs`、`platform/mac/platform.rs` | `PathPromptOptions.extensions`：限制 NSOpenPanel 可选的文件类型 | 导入对话框只列出 Markdown / 文本和 .xml 文件 |
 | 9 | `platform/mac/window.rs` | `mouseDownCanMoveWindow` 返回 NO，新增 `start_window_move`（延后执行 `performWindowDragWithEvent`） | 透明标题栏不再自己拖动窗口，也不再盖住应用按钮；应用自己标出可拖动区域 |
-| 10 | `platform/mac/metal_renderer.rs`、`window.rs`、`platform.rs` | `render_to_bgra` / `Window::render_offscreen`：把场景渲染到离屏纹理再读回；`Window::needs_draw` | 脚本截图和录屏，窗口被遮挡或锁屏时也能用（devtools） |
+| 10 | `platform/mac/metal_renderer.rs`、`window.rs`、`platform.rs` | `render_to_bgra` / `Window::render_offscreen` 把场景渲染到离屏纹理再读回，实例缓冲区不足时与正常绘制共用扩容重试逻辑，上限 256 MiB。提供 `Window::needs_draw` | 脚本截图和录屏。窗口被遮挡或锁屏时也能捕获密集画板（devtools） |
 | 11 | `window.rs` | `DispatchEventResult` 改为 `pub`（`Window::dispatch_event` 的返回类型） | devtools 回放事件时调用 `dispatch_event` |
 | 12 | `platform/mac/text_system.rs` | 合成斜体：要斜体而字体没有斜体字面时（含 CoreText 回退到的字体），换成一个「倾斜孪生」FontId，光栅化时错切 14°（WebKit 的合成倾斜角），字形边界相应加宽 | 中文斜体像浏览器一样倾斜；原来苹方没有斜体，中文斜体显示为正体 |
 | 13 | `text_system/line.rs` | 文字与背景装饰的场景排序边界包含居中、右对齐后的字形位置及超宽文字 | 图片描述不再穿透浮动工具栏，避免工具栏看起来透明 |
@@ -63,6 +63,8 @@ diff -ru $R/block-0.1.6/src vendor/block/src
 | 36 | `elements/list.rs` | `ListState::set_measure_all` 支持切换完整 / 可见行测量 | 小搜索结果保持精确滚动条，大结果恢复虚拟测量，避免全量布局 |
 | 37 | `window.rs` | 对应用层开放已有的 `with_element_opacity` | 画板手动绘制图片时可应用透明度 |
 | 38 | 交互事件、各平台指针事件 | 传递可选归一化笔压，macOS 读取 AppKit tablet-point subtype | 画板按采样位置保存和渲染真实压力 |
+| 39 | `platform/mac/text_system.rs`、`platform/mac.rs`、`platform.rs` | 为单一样式、仅含汉字和可打印 ASCII 的长行保留一份带 CoreText 原始字形前进量的有界缓存。小范围编辑在上下文中排版并核对拼接点，其余情况整行排版。开放 `check_long_line_edit` 供回归测试 | 避免超长单段每次按键重新排版整行，继续使用原换行与绘制逻辑 |
+| 40 | `platform/mac/window.rs` | 在 GPUI 窗口销毁时同步撤下帧回调 | 避免原生窗口异步关闭前排队的图层显示请求再次访问已移除的窗口 |
 
 ## taffy 0.9.0
 

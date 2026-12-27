@@ -25,4 +25,4 @@ env = {'HOME': os.path.expanduser('~'), 'OTTER_HOME': os.path.realpath(lib), 'FD
        'FDL_SHOTS': work, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin'}
 for k in ('FDL_TRACE', 'FDL_NOPARK', 'FDL_WINDOW_CAPTURE', 'FDL_NOBLINK', 'FDL_RECORD_FPS', 'OTTER_ONBOARDING'):
     if k in os.environ: env[k] = os.environ[k]
-subprocess.run(binary, env=env, cwd=work, stdout=open(os.path.join(work, 'log'), 'w'), stderr=subprocess.STDOUT)
+subprocess.run(binary, env=env, cwd=work, stdout=open(os.path.join(work, 'log'), 'w'), stderr=subprocess.STDOUT, check=True)

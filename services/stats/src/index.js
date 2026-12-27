@@ -1,6 +1,7 @@
 // Daily GitHub repository counts and release downloads, stored in D1.
 const GITHUB_PLATFORMS = { 'macos-arm64.zip': 'macos-arm64', 'windows-x64-setup.exe': 'windows-x64', 'macos-x86_64.zip': 'macos-x86_64', 'x86_64.AppImage': 'linux-x86_64',
-  'macos-arm64-unsigned.zip': 'macos-arm64', 'macos-x86_64-unsigned.zip': 'macos-x86_64' };
+  'macos-arm64-unsigned.zip': 'macos-arm64', 'macos-x86_64-unsigned.zip': 'macos-x86_64',
+  'macos-arm64-unsigned.dmg': 'macos-arm64', 'macos-x86_64-unsigned.dmg': 'macos-x86_64' };
 
 export default {
   async scheduled(_event, env, ctx) {

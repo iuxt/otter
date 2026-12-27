@@ -175,6 +175,15 @@ bound = [element("rectangle", "left", 100, 100, 100, 100), element("rectangle", 
                  endBinding=dict(elementId="right", fixedPoint=[0, 0.5], mode="inside"),
                  startArrowhead=None, endArrowhead="arrow", elbowed=False)]
 click_bound = copy.deepcopy(bound)
+scene = run("flip-bound-arrow", "key cmd-a\nkey shift-h\n", bound)
+connector, = live(scene, "arrow")
+assert (connector["x"], connector["points"]) == (600, [[0, 0], [-400, 0]])
+assert connector["startBinding"]["fixedPoint"] == [0, 0.5] and connector["endBinding"]["fixedPoint"] == [1, 0.5]
+scene = run("flip-bound-arrow-back", "key cmd-a\nkey shift-h\n", scene["elements"])
+connector, = live(scene, "arrow")
+for field in ("x", "points", "startBinding", "endBinding"):
+    assert connector[field] == bound[-1][field], field
+
 click_bound[1].update(backgroundColor="#ffffff", fillStyle="solid")
 # A legacy binding can preserve a visible gap in the imported arrow geometry.
 click_bound[-1].update(width=380, points=[[0, 0], [380, 0]], endBinding=dict(elementId="right", focus=0, gap=20))
@@ -282,6 +291,13 @@ assert (live(scene, "rectangle")[-1]["x"], live(scene, "rectangle")[-1]["y"]) ==
 scene = run("align", "key cmd-a\nkey cmd-shift-left\n")
 assert [e["x"] for e in live(scene, "rectangle")] == [100, 100, 100]
 
+framed = [element("rectangle", "outside", 0, 50, 70, 75),
+          element("frame", "area", 200, 30, 200, 190, name="Area"),
+          dict(element("rectangle", "child", 250, 50, 50, 75), frameId="area")]
+scene = run("align-frame-with-members", "key cmd-a\nkey cmd-shift-left\nkey cmd-z\nkey cmd-shift-z\n", framed)
+outside, frame, child = live(scene)
+assert frame["x"] == outside["x"] == 0 and child["x"] == 50 and child["frameId"] == frame["id"]
+
 scene = run("group-resize", "key cmd-a\ndrag 900 639 1000 739\n")
 assert all(abs(e["width"] - 100 * 7 / 6) < 0.001 for e in live(scene, "rectangle"))
 
@@ -388,6 +404,16 @@ def png(width, height):
 image_bytes = png(200, 100)
 image_path = work / "clipboard.png"
 image_path.write_bytes(image_bytes)
+large_image = work / "large.png"
+large_image.write_bytes(png(3000, 3000))
+pick_large = f"pick {large_image}\nkey 9\nwait 900\nclick 550 420\nwait 500\n"
+scene = run("image-budget-after-undo", pick_large + "key cmd-z\nwait 400\n" + pick_large, [])
+image, = live(scene, "image")
+assert list(scene["files"]) == [image["fileId"]]
+scene = run("image-budget-after-delete", pick_large + "key backspace\n" + pick_large + "key cmd-z\nkey cmd-z\n", [])
+image, = live(scene, "image")
+assert list(scene["files"]) == [image["fileId"]]
+
 scene = run("paste-image", f"clip clear\nclip image {image_path}\nmove 600 450\nkey cmd-v\nwait 500\n", [])
 assert len(live(scene, "image")) == 1 and len(scene["files"]) == 1
 
@@ -426,6 +452,7 @@ assert label["containerId"] == rect["id"] and label["originalText"] == "需求�
 assert rect["y"] == 412 and label["y"] + label["height"] / 2 == 472
 
 scene = run("escape-after-drawing", """key r
+wait 250
 click 64 158
 drag 390 300 610 420
 key escape

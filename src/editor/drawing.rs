@@ -358,7 +358,29 @@ impl DrawingEditor {
 
     fn load_images(&mut self, window: &mut Window) {
         self.drop_images(window); self.raster_artwork.borrow_mut().clear();
-        self.images = Rc::new(self.doc.files.iter().filter_map(|(id, file)| Some((id.clone(), Self::decode_image(file)?))).collect());
+        self.images = Rc::default();
+        self.sync_images(window);
+    }
+
+    // Undo keeps compressed originals. Only live files need decoded pixels or atlas tiles.
+    fn sync_images(&mut self, window: &mut Window) {
+        if self.doc.files.is_empty() && self.images.is_empty() { return; }
+        let used: std::collections::HashSet<_> = drawing_scene::image_ids(&self.doc.scene).collect();
+        let images = Rc::make_mut(&mut self.images);
+        if images.keys().any(|id| !used.contains(id.as_str())) {
+            window.refresh();
+            images.retain(|id, image| {
+                if used.contains(id.as_str()) { true } else { let _ = window.drop_image(image.clone()); false }
+            });
+        }
+        for id in used {
+            if !images.contains_key(id) && let Some(image) = self.doc.files.get(id).and_then(Self::decode_image) {
+                images.insert(id.to_owned(), image);
+            }
+        }
+        if images.len() < self.doc.files.len() {
+            self.doc.retain_files_for_history(self.undo.iter().chain(&self.redo).map(|s| &s.scene));
+        }
     }
 
     fn dirty(&self) -> bool {
@@ -372,7 +394,7 @@ impl DrawingEditor {
         self.redo.clear();
     }
 
-    fn history(&mut self, redo: bool, cx: &mut Context<Self>) {
+    fn history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.view_only { return; }
         self.last_wrap = None;
         if !self.polyline.is_empty() { if !redo { self.polyline.pop(); cx.notify(); } return; }
@@ -382,6 +404,7 @@ impl DrawingEditor {
             if let Some(state) = self.redo.pop() { let current = self.swap_state(state); self.undo.push_back(current); }
         } else if let Some(state) = self.undo.pop_back() { let current = self.swap_state(state); self.redo.push(current); }
         self.selection.clear();
+        self.sync_images(window);
         self.rebuild();
         cx.notify();
     }
@@ -560,7 +583,7 @@ impl DrawingEditor {
                     Ok((Some(doc),_)) if insert => { let _ = d.insert_scene(doc, at, w, cx); }
                     Ok((Some(doc),_)) => d.receive_import(doc,w,cx),
                     Ok((None,images)) => for (i,image) in images.into_iter().enumerate() {
-                        d.pending_image = Some(image); d.place_image(at + World::new(i as f64*20.,i as f64*20.),cx);
+                        d.pending_image = Some(image); d.place_image(at + World::new(i as f64*20.,i as f64*20.),w,cx);
                     },
                     Err(e) => { log::warn!("drop drawing file: {e:#}"); d.error = Some(drawing_error(&e, tr("无法导入所选文件","Could not import the selected files"))); }
                 }
@@ -801,7 +824,7 @@ impl DrawingEditor {
             let target = self.text_target(p, event.modifiers.secondary());
             self.gesture = Some(Gesture::Text { start: p, end: p, target });
         } else if self.tool == Tool::Image {
-            if self.pending_image.is_some() { self.place_image(p, cx); } else { self.pick_image(window, cx); }
+            if self.pending_image.is_some() { self.place_image(p, window, cx); } else { self.pick_image(window, cx); }
         } else if self.tool == Tool::Eraser {
             self.gesture = Some(Gesture::Erase { indices: self.select_at(p).map(|i| self.expand_selection(&[i])).unwrap_or_default(), last: p });
         } else if !self.polyline.is_empty() {
@@ -1533,12 +1556,13 @@ impl DrawingEditor {
         }).detach();
     }
 
-    fn place_image(&mut self, point: World, cx: &mut Context<Self>) {
+    fn place_image(&mut self, point: World, window: &mut Window, cx: &mut Context<Self>) {
         let Some((file, w, h)) = self.pending_image.take() else { return };
-        let pixels: u64 = self.images.values().map(|img| {
+        let used: std::collections::HashSet<_> = drawing_scene::image_ids(&self.doc.scene).collect();
+        let pixels: u64 = used.iter().filter_map(|id| self.images.get(*id)).map(|img| {
             let size = img.size(0); size.width.0 as u64 * size.height.0 as u64
         }).sum();
-        if self.doc.scene.non_deleted().count() >= MAX_ELEMENTS || self.doc.files.len() >= drawing_scene::MAX_IMAGES
+        if self.doc.scene.non_deleted().count() >= MAX_ELEMENTS || used.len() >= drawing_scene::MAX_IMAGES
             || pixels + u64::from(w) * u64::from(h) > drawing_scene::MAX_IMAGE_PIXELS {
             self.error = Some(tr("画板已达到图片容量上限", "Drawing image limit reached"));
             return cx.notify();
@@ -1550,14 +1574,14 @@ impl DrawingEditor {
         let index = self.doc.scene.elements.len();
         let mut next = self.doc.clone();
         next.scene.elements.push(el);
-        next.files.insert(id.clone(), file);
+        next.files.insert(id, file);
         if next.json().is_err() {
             self.error = Some(tr("画板已达到图片容量上限", "Drawing image limit reached"));
             return cx.notify();
         }
         self.checkpoint();
         self.doc = next;
-        if let Some(image) = Self::decode_image(&self.doc.files[&id]) { Rc::make_mut(&mut self.images).insert(id, image); }
+        self.sync_images(window);
         self.after_drawing(index);
         self.rebuild();
         cx.notify();
@@ -2071,15 +2095,21 @@ impl Render for DrawingEditor {
             if let Some((size, step)) = grid { paint_grid(bounds, origin, size, step, zoom, window); }
             let screen = |p: World| origin + point(px((p.x * zoom) as f32), px((p.y * zoom) as f32));
             let world = |p: Point<Pixels>| World::new(f64::from(p.x - origin.x) / zoom, f64::from(p.y - origin.y) / zoom);
-            let view = scene::Bounds::from_points(&[world(bounds.origin), world(bounds.bottom_right())]).expand(96. / zoom);
-            for (i, original) in art.iter().enumerate() {
+            let view = scene::Bounds::from_points(&[world(bounds.origin), world(bounds.bottom_right())]);
+            let visible = art.iter().enumerate().filter_map(|(i, original)| {
+                let copy = copy_preview && selection.contains(&i);
                 let artwork = transformed.get(&i).unwrap_or(original);
+                if !show_frames && artwork.geometry.is_frame || artwork.drawables.is_empty() || erasing.contains(&i) || editing_text == Some(i) { return None; }
+                (copy || artwork.geometry.in_view(&view, zoom)).then_some((i, artwork))
+            }).collect::<Vec<_>>();
+            let mut prepared = painting::prepare_paths(&visible, origin, zoom, dark).into_iter().peekable();
+            for (i, artwork) in visible {
                 let geometry = artwork.geometry;
-                if !show_frames && geometry.is_frame || artwork.drawables.is_empty() || erasing.contains(&i) || editing_text == Some(i) { continue; }
                 if copy_preview && selection.contains(&i) {
-                    paint_artwork(original, origin, zoom, dark, &images, window, cx);
+                    paint_artwork(art.get(i), origin, zoom, dark, &images, window, cx);
                 }
-                if !view.intersects(&geometry.bounds) { continue; }
+                let paths = prepared.next_if(|(index, _)| *index == i).and_then(|(_, paths)| paths);
+                if copy_preview && !geometry.in_view(&view, zoom) { continue; }
                 let mask = geometry.frame.filter(|_| show_frames).map(|frame| {
                     let rect = transformed.get(&frame).unwrap_or_else(|| art.get(frame)).geometry.bounds;
                     ContentMask { bounds: Bounds::from_corners(screen(World::new(rect.min_x, rect.min_y)), screen(World::new(rect.max_x, rect.max_y))) }
@@ -2088,6 +2118,8 @@ impl Render for DrawingEditor {
                 if let Some((image, rect)) = rasters.get(&i) {
                     let b = Bounds::from_corners(screen(World::new(rect.min_x, rect.min_y)), screen(World::new(rect.max_x, rect.max_y)));
                     let _ = window.paint_image(b, Corners::default(), image.clone(), 0, false);
+                } else if let Some(paths) = paths {
+                    for (path, color) in paths { window.paint_path(path, color); }
                 } else {
                     paint_artwork(artwork, origin, zoom, dark, &images, window, cx);
                 }
@@ -2141,8 +2173,8 @@ impl Render for DrawingEditor {
             .relative().flex().flex_col().overflow_hidden().track_focus(&self.focus).key_context("DrawingEditor")
             .when(self.panel != Some(Panel::Export), |card| card
             .on_action(cx.listener(|d, _: &SaveDrawing, w, cx| { if !d.discard && !d.reset_confirmation { d.save(w, cx); } }))
-            .on_action(cx.listener(|d, _: &UndoDrawing, _, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(false, cx); } }))
-            .on_action(cx.listener(|d, _: &RedoDrawing, _, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(true, cx); } }))
+            .on_action(cx.listener(|d, _: &UndoDrawing, w, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(false, w, cx); } }))
+            .on_action(cx.listener(|d, _: &RedoDrawing, w, cx| { if !d.busy && !d.discard && !d.reset_confirmation && !d.view_only { d.history(true, w, cx); } }))
             .on_action(cx.listener(|d, _: &CopyDrawing, _, cx| { if d.editable() { d.copy_selection(false, cx); } }))
             .on_action(cx.listener(|d, _: &CutDrawing, _, cx| { if d.editable() { d.copy_selection(true, cx); } }))
             .on_action(cx.listener(|d, _: &PasteDrawing, w, cx| { if d.editable() { d.paste_selection(w, cx); } }))
@@ -2267,7 +2299,6 @@ fn paint(d: &Drawable, map: impl Fn(World) -> Point<Pixels>, zoom: f64, dark: bo
     masks: Option<&[ContentMask<Pixels>]>, window: &mut Window, cx: &mut App) {
     let p = |x, y| map(World::new(x, y));
     let alpha = d.options.opacity / 100.;
-    let stroke = drawable_ink(d.options.stroke_color, alpha, dark);
     if let Some(t) = &d.text {
         let font_size = px((t.font_size * zoom) as f32);
         let line_height = t.font_size * t.line_height;
@@ -2291,6 +2322,18 @@ fn paint(d: &Drawable, map: impl Fn(World) -> Point<Pixels>, zoom: f64, dark: bo
         } else { window.paint_quad(fill(bounds, Theme::bg_overlay())); }
         return;
     }
+    vector_paths(d, map, zoom, dark, |path, color| {
+        if let Some((last, rest)) = masks.and_then(<[_]>::split_last) {
+            for mask in rest { window.with_content_mask(Some(mask.clone()), |w| w.paint_path(path.clone(), color)); }
+            window.with_content_mask(Some(last.clone()), |w| w.paint_path(path, color));
+        } else { window.paint_path(path, color); }
+    });
+}
+
+fn vector_paths(d: &Drawable, map: impl Fn(World) -> Point<Pixels>, zoom: f64, dark: bool, mut emit: impl FnMut(Path<Pixels>, Hsla)) {
+    let p = |x, y| map(World::new(x, y));
+    let alpha = d.options.opacity / 100.;
+    let stroke = drawable_ink(d.options.stroke_color, alpha, dark);
     let mut path = |ops: &mut dyn Iterator<Item = &Op>, mut builder: PathBuilder, color| {
         for op in ops {
             match *op {
@@ -2301,12 +2344,7 @@ fn paint(d: &Drawable, map: impl Fn(World) -> Point<Pixels>, zoom: f64, dark: bo
                 Op::Close => builder.close(),
             }
         }
-        if let Ok(path) = builder.build() {
-            if let Some((last, rest)) = masks.and_then(<[_]>::split_last) {
-                for mask in rest { window.with_content_mask(Some(mask.clone()), |w| w.paint_path(path.clone(), color)); }
-                window.with_content_mask(Some(last.clone()), |w| w.paint_path(path, color));
-            } else { window.paint_path(path, color); }
-        }
+        if let Ok(path) = builder.build() { emit(path, color); }
     };
     if let Some(ink) = &d.ink { path(&mut ink.iter(), PathBuilder::fill(), stroke); return; }
     if d.options.fill_style == scene::types::FillStyle::Solid && let (Some(ops), Some(color)) = (&d.fill_path, d.options.fill_color) {

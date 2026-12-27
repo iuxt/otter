@@ -36,7 +36,7 @@ impl MergeReview {
         let edit = cx.subscribe(&field, |w, field, event, cx| {
             if *event == TextFieldEvent::Changed && let Some(m) = w.git.as_mut().and_then(|p| p.merge.as_mut()) && let Step::Edit(i) = m.step
                 && m.plan.conflicts()[i].editable {
-                m.choices[i] = Some(Choice::Edit(field.read(cx).text.clone()));
+                m.choices[i] = Some(Choice::edited(m.choices[i].as_ref(), field.read(cx).text.clone()));
                 m.confirmed[i] = false;
                 cx.notify();
             }
@@ -61,7 +61,7 @@ impl MergeReview {
         self.parents = false;
         let c = &self.plan.conflicts()[i];
         let value = match &self.choices[i] {
-            Some(Choice::Edit(text)) => text,
+            Some(Choice::Edit(text) | Choice::EditRemote(text)) => text,
             Some(Choice::Remote) => &c.remote.text,
             _ if c.local.deleted => &c.remote.text,
             _ => &c.local.text,
@@ -81,7 +81,7 @@ impl MergeReview {
             Some(Choice::Local) => tr("采用本地", "Use local"),
             Some(Choice::Remote) => tr("采用远程", "Use remote"),
             Some(Choice::Both) => return both(c).to_string(),
-            Some(Choice::Edit(text)) => return format!("{} · {text}", tr("手动编辑", "Manual edit")),
+            Some(Choice::Edit(text) | Choice::EditRemote(text)) => return format!("{} · {text}", tr("手动编辑", "Manual edit")),
             Some(Choice::Parent(p)) => return p.as_ref().and_then(|id| self.plan.parents().get(id)).cloned()
                 .unwrap_or_else(|| tr("我的文档", "My documents").into()),
             None => return tr("请选择一个版本或编辑合并结果", "Choose a version or edit the result").into(),
@@ -330,7 +330,7 @@ impl Workspace {
             actions = actions.child(ui::secondary_button("merge-move", tr("其他位置", "Other location"))
                 .on_click(cx.listener(|w, _, _, cx| { if let Some(m) = w.merge_mut(cx) { m.parents = !m.parents; cx.notify(); } })));
         }
-        let detail = if matches!(m.choices[i], Some(Choice::Edit(_))) { tr("手动编辑", "Manual edit").to_string() }
+        let detail = if matches!(m.choices[i], Some(Choice::Edit(_) | Choice::EditRemote(_))) { tr("手动编辑", "Manual edit").to_string() }
             else { m.description(i) };
         body = body.child(sides).child(actions).child(caption(detail).mt(px(10.)).truncate());
         if m.parents {
@@ -380,7 +380,7 @@ pub(crate) fn check_merge_windows(phase: &str, cx: &mut App) {
                 window.remove_window();
             }).unwrap();
             let draft = main.read(cx).unwrap().git.as_ref().unwrap().merge.as_ref().unwrap();
-            assert!(draft.choices.iter().any(|c| matches!(c, Some(Choice::Edit(_)))));
+            assert!(draft.choices.iter().any(|c| matches!(c, Some(Choice::Edit(_) | Choice::EditRemote(_)))));
         }
         "submit" => main.update(cx, |w, window, cx| {
             let m = w.merge_mut(cx).unwrap();

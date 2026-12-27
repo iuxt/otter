@@ -380,6 +380,9 @@ pub struct Workspace {
 }
 
 
+struct ReminderThrough(i64);
+impl Global for ReminderThrough {}
+
 /// A macOS notification (only logged when scripted).
 fn notify_system(title: &str, body: &str) {
     if crate::devtools::scripted() {
@@ -471,8 +474,8 @@ impl Workspace {
             // go through `save_before` and ask when the save fails.
             cx.on_app_quit(|this, cx| {
                 crate::quick_note::persist(cx);
-                if !this.store.file_task_busy() && !this.flush_before_leaving(cx) && let Some(ed) = &this.editor
-                    && let Err(error) = this.store.recover_later(&ed.read(cx).core.doc) {
+                let store = this.store.clone();
+                if let Some(doc) = this.quit_recovery(cx) && let Err(error) = store.recover_later(doc) {
                     crate::logging::write(&format!("Could not preserve unsaved document: {error:#}"));
                 }
                 async {}
@@ -696,7 +699,7 @@ impl Workspace {
         } else {
             (Core::new(doc.expect("new document was loaded")), self.store.scroll_top(id))
         };
-        if let Some(peer) = peer && core.doc != peer.doc { Editor::receive_core(&mut core, &peer); }
+        if let Some((peer, _)) = &peer && core.doc != peer.doc { Editor::receive_core(&mut core, peer); }
         if !self.quick_note && !trashed { self.tabs.select_document(id, new_tab); }
         self.leave_document(window, cx);
         self.view = View::Doc;
@@ -789,7 +792,11 @@ impl Workspace {
         self.trash_document = trashed;
         if !trashed { crate::quick_note::used(id, cx); self.reveal_in_tree(id); }
         self.sync_sub_pages(cx);
-        self.status = SaveStatus::Idle;
+        if let Some((_, Some(status))) = peer {
+            self.unsaved = true;
+            self.dirty_since = Some(Instant::now());
+            self.status = status;
+        }
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
@@ -1012,33 +1019,35 @@ impl Workspace {
         let title = r.field.read(cx).text.trim().to_string();
         let old = self.entries.iter().find(|e| e.id == r.id).map(|e| e.title.trim().to_string());
         if commit && old.is_some_and(|o| o != title) {
-            if let Some(peer) = self.document_peers(&r.id, window, cx).first() {
-                peer.update(cx, |e, cx| e.set_title(&title, cx));
-            } else {
-                if !self.flush(cx) { return; }
-                let file_before = self.store.track_file_changes();
-                match self.store.rename(&r.id, &title) {
-                    Ok(meta) => {
-                        if let Some(e) = self.entries.iter_mut().find(|e| e.id == r.id) {
-                            e.title = title.clone();
-                            e.meta = meta;
-                        }
-                        self.sort();
-                        if self.current.as_deref() == Some(&r.id) { self.receive_file_title(&title, cx); }
-                        // Only previews can remain here. Keep their live documents in sync too.
-                        for peer in cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id()).filter_map(|w| w.downcast::<Workspace>()) {
-                            let _ = peer.update(cx, |ws, _, cx| {
-                                if let Some(entry) = ws.entries.iter_mut().find(|e| e.id == r.id) { entry.title = title.clone(); }
-                                if ws.current.as_deref() == Some(&r.id) && ws.preview.is_some() {
-                                    ws.receive_file_title(&title, cx);
-                                }
-                                cx.notify();
-                            });
-                        }
-                        self.remember_files(file_before, crate::settings::tr("重命名", "Rename"));
-                    }
-                    Err(e) => self.status = SaveStatus::Failed(crate::localized_format!("重命名失败：{}", "Could not rename document: {}", crate::settings::diagnostic(&e.to_string()))),
+            if !self.flush_before_leaving(cx) { return; }
+            let peers: Vec<_> = cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id())
+                .filter_map(|w| w.downcast::<Workspace>()).collect();
+            for peer in &peers {
+                if !peer.update(cx, |ws, _, cx| ws.current.as_ref() != Some(&r.id) || ws.flush_before_leaving(cx)).unwrap_or(false) {
+                    self.show_toast_kind(ToastKind::Error, crate::settings::tr("其他窗口有未保存的修改", "Another window has unsaved changes"), cx);
+                    return;
                 }
+            }
+            let file_before = self.store.track_file_changes();
+            match self.store.rename(&r.id, &title) {
+                Ok(meta) => {
+                    let update = |ws: &mut Self, cx: &mut Context<Self>| {
+                        if let Some(e) = ws.entries.iter_mut().find(|e| e.id == r.id) {
+                            e.title = title.clone();
+                            e.meta = meta.clone();
+                        }
+                        if ws.current.as_deref() == Some(&r.id) { ws.receive_file_title(&title, cx); }
+                        ws.sort();
+                        ws.sync_sub_pages(cx);
+                        cx.notify();
+                    };
+                    update(self, cx);
+                    for peer in peers {
+                        let _ = peer.update(cx, |ws, _, cx| update(ws, cx));
+                    }
+                    self.remember_files(file_before, crate::settings::tr("重命名", "Rename"));
+                }
+                Err(e) => self.status = SaveStatus::Failed(crate::localized_format!("重命名失败：{}", "Could not rename document: {}", crate::settings::diagnostic(&e.to_string()))),
             }
         }
         if refocus
@@ -1057,20 +1066,22 @@ impl Workspace {
         }
     }
 
-    pub(crate) fn document_peers(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> Vec<Entity<Editor>> {
-        cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id())
-            .filter_map(|w| w.downcast::<Workspace>())
-            .filter_map(|w| w.update(cx, |ws, _, _| {
-                (ws.current.as_deref() == Some(id) && !ws.trash_document && ws.preview.is_none()).then(|| ws.editor.clone()).flatten()
-            }).ok().flatten()).collect()
+    fn quit_recovery<'a>(&'a mut self, cx: &'a mut Context<Self>) -> Option<&'a crate::model::Document> {
+        if !self.unsaved || (!self.store.file_task_busy() && self.flush_before_leaving(cx)) { return None }
+        self.live_document(cx)
     }
 
-    pub(crate) fn document_peer_core(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> Option<crate::editor::core::Core> {
+    fn live_document<'a>(&'a self, cx: &'a App) -> Option<&'a crate::model::Document> {
+        self.preview.as_ref().map(|p| &p.core.doc).or_else(|| self.editor.as_ref().map(|e| &e.read(cx).core.doc))
+    }
+
+    pub(crate) fn document_peer_core(&self, id: &str, window: &Window, cx: &mut Context<Self>) -> Option<(crate::editor::core::Core, Option<SaveStatus>)> {
         cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id())
             .filter_map(|w| w.downcast::<Workspace>())
             .find_map(|w| w.update(cx, |ws, _, cx| {
                 if ws.current.as_deref() != Some(id) || ws.trash_document { return None }
-                ws.preview.as_ref().map(|p| p.core.clone()).or_else(|| ws.editor.as_ref().map(|e| e.read(cx).core.clone()))
+                let core = ws.preview.as_ref().map(|p| p.core.clone()).or_else(|| ws.editor.as_ref().map(|e| e.read(cx).core.clone()))?;
+                Some((core, ws.unsaved.then(|| ws.status.clone())))
             }).ok().flatten())
     }
 
@@ -1158,16 +1169,32 @@ impl Workspace {
     }
 
     fn check_reminders(&mut self, from: i64, to: i64, cx: &mut Context<Self>) {
-        // The open document's reminders are read live (unsaved edits too).
-        let open = self.preview.as_ref().map(|p| &p.core.doc)
-            .or_else(|| self.editor.as_ref().map(|e| &e.read(cx).core.doc)).map(|doc| doc.reminders());
-        for e in &self.entries {
-            let rs = match &open {
-                Some(rs) if self.current.as_deref() == Some(e.id.as_str()) => rs,
-                _ => &e.reminders,
-            };
-            for r in rs.iter().filter(|r| r.should_notify && from < r.notify && r.notify <= to) {
-                notify_system(&display_title(&e.title), &crate::editor::reminder::notification(r));
+        // All windows share a library. Check each interval once, including live edits in peers.
+        let from = cx.try_global::<ReminderThrough>().map_or(from, |t| from.max(t.0));
+        if from >= to { return; }
+        let mut open = std::collections::HashMap::new();
+        let mut pending = std::collections::HashMap::new();
+        let due = |r: &crate::model::InlineReminder| r.should_notify && from < r.notify && r.notify <= to;
+        let mut remember = |ws: &Self, cx: &App| {
+            if !ws.trash_document && let Some(id) = &ws.current && let Some(doc) = ws.live_document(cx) {
+                open.entry(id.clone()).or_insert_with(|| (doc.title.text.clone(), doc.reminders()));
+            }
+            for e in &ws.entries {
+                if e.reminders.iter().any(due) {
+                    pending.entry(e.id.clone()).or_insert_with(|| (e.title.clone(), e.reminders.clone()));
+                }
+            }
+        };
+        remember(self, cx);
+        for peer in cx.windows().into_iter().filter_map(|w| w.downcast::<Workspace>()) {
+            if peer.is_active(cx).is_none() || peer.entity(cx).is_ok_and(|e| e.entity_id() == cx.entity_id()) { continue }
+            if let Ok(ws) = peer.read(cx) { remember(ws, cx); }
+        }
+        pending.extend(open);
+        cx.set_global(ReminderThrough(to));
+        for (title, reminders) in pending.into_values() {
+            for r in reminders.into_iter().filter(due) {
+                notify_system(&display_title(&title), &crate::editor::reminder::notification(&r));
             }
         }
     }
@@ -1923,6 +1950,9 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
         }).unwrap();
         assert!(peer.read(cx).unwrap().unsaved);
         if phase == "restore-pending" {
+            let busy = store.begin_file_task().unwrap();
+            a.update(cx, |w, _, cx| assert_eq!(w.quit_recovery(cx).unwrap().plain_text(), "Original from B")).unwrap();
+            drop(busy);
             assert_eq!(store.load(&id).unwrap().plain_text(), "Original");
             a.update(cx, |w, window, cx| w.restore_selected(window, cx)).unwrap();
             b.update(cx, |w, window, cx| {
@@ -1940,6 +1970,7 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
         }
         // Saving B acknowledges both active and preview peers, but never a divergent edit.
         let different = make_window(cx, id.clone());
+        assert!(different.read(cx).unwrap().unsaved);
         different.update(cx, |w, _, cx| {
             w.editor.as_ref().unwrap().update(cx, |e, _| {
                 e.core.checkpoint(EditKind::Typing);
@@ -2001,7 +2032,9 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
                 "cells-selected" => assert_eq!(w.editor.as_ref().unwrap().read(cx).core.selected_cells(), [(0, 0), (0, 1)]),
                 "preview-reminders" => {
                     assert!(w.preview.is_some());
+                    // Overlapping timer ticks must still deliver just one notification.
                     w.check_reminders(1_899_999_999_999, 1_900_000_000_000, cx);
+                    w.check_reminders(1_899_999_999_999, 1_900_000_000_001, cx);
                 }
                 "preview-saved" => {
                     assert_eq!(w.editor.as_ref().unwrap().read(cx).core.doc.plain_text(), "过去");

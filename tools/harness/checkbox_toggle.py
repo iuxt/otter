@@ -110,7 +110,7 @@ def run(name, theme="craft", context="body", selection=False, below=False, finis
     setup = f"key cmd-f\ntype {anchor}\nkey escape\n"
     if not selection:
         setup += "key left\n"
-    setup += f"wheel 1100 500 {'-700' if below else '700'}\nwait 500\nmove 1150 820\nwait 200\nshot before"
+    setup += f"wait 300\nwheel 1100 500 {'-700' if below else '700'}\nwait 500\nmove 1150 820\nwait 200\nshot before"
     # Calibrate using a disposable run; the second run starts from the same
     # untouched fixture so finding a task never changes the old text caret.
     probe = run_script(name + "-probe", source, setup)

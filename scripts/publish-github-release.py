@@ -167,12 +167,28 @@ def require_draft(state, tag):
         raise ValueError(f"Release {tag} must be a stable draft to resume")
 
 
+def published_tags():
+    tags = run("gh", "api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq",
+               ".[] | select(.draft == false and .prerelease == false) | .tag_name", capture=True)
+    return set(tags.splitlines())
+
+
 def changelog(release):
     sys.dont_write_bytecode = True
     from changelog import generate
-    tags = run("gh", "api", "--paginate", f"repos/{REPO}/releases?per_page=100", "--jq",
-               ".[] | select(.draft == false and .prerelease == false) | .tag_name", capture=True)
-    return generate(ROOT, REPO, release, set(tags.splitlines()))
+    return generate(ROOT, REPO, release, published_tags())
+
+
+def make_latest(release):
+    # An older failed workflow can be retried after a later version went public.
+    sys.dont_write_bytecode = True
+    from changelog import VERSION
+    current = tuple(map(int, release.split(".")))
+    for tag in published_tags():
+        match = re.fullmatch(rf"v?({VERSION})", tag)
+        if match and tuple(map(int, match[1].split("."))) > current:
+            return False
+    return True
 
 
 def resume_assets(state, tag, output, assets, expected, release, signer):
@@ -267,7 +283,7 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
     # Everything is present and verified before the release becomes public.
     if remote_tag_commit(tag) != commit:
         raise ValueError("The remote release tag must also point at HEAD")
-    flags = ["--prerelease=false", "--latest=true"]
+    flags = ["--prerelease=false", "--latest=true" if make_latest(release) else "--latest=false"]
     run("gh", "release", "edit", tag, "--repo", REPO, "--draft=false", *flags)
     state = release_state(tag)
     if state is None or state.get("tagName") != tag or state.get("isDraft") is not False or state.get("isPrerelease") is not False:

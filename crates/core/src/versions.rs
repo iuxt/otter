@@ -125,12 +125,18 @@ pub(super) fn snapshot_with<'a>(root: &Path, id: &str, text: impl FnOnce() -> Re
     Ok(created.is_some())
 }
 
+fn check_snapshot_size(bytes: u64) -> Result<()> {
+    anyhow::ensure!(bytes <= LIBRARY_BUDGET, "正文超过版本历史大小限制，无法备份当前版本");
+    Ok(())
+}
+
 /// Save the previous body without evicting anything until the restore succeeds.
 pub(super) fn write_snapshot<'a>(root: &Path, id: &str, text: impl FnOnce() -> Result<std::borrow::Cow<'a, str>>, ms: u64, force: bool) -> Result<Option<String>> {
     let last = list(root, id, false).into_iter().next();
     // Check the interval before parsing the previous body on every autosave.
     if !force && last.as_ref().is_some_and(|v| ms.saturating_sub(v.ms) < MIN_INTERVAL * 1000) { return Ok(None) }
     let previous = text()?;
+    check_snapshot_size(previous.len() as u64)?;
     if previous.is_empty() { return Ok(None) }
     if let Some(last) = &last && read(root, id, &last.name, false).is_ok_and(|s| s == previous) { return Ok(None) }
     // Consecutive manual snapshots in the same millisecond must sort in write order.
@@ -232,6 +238,12 @@ pub fn restore_from_trash(root: &Path, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_budget_includes_the_exact_limit() {
+        assert!(check_snapshot_size(LIBRARY_BUDGET).is_ok());
+        assert!(check_snapshot_size(LIBRARY_BUDGET + 1).is_err());
+    }
 
     fn lib() -> PathBuf {
         let d = std::env::temp_dir().join(format!("otter-versions-{}", uuid::Uuid::new_v4()));

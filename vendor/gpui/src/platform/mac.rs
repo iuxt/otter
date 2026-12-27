@@ -54,7 +54,7 @@ pub(crate) use window::*;
 
 #[cfg(feature = "font-kit")]
 pub(crate) use text_system::*;
-pub use text_system::check_fallback_glyphs;
+pub use text_system::{check_fallback_glyphs, check_long_line_edit};
 
 /// A frame of video captured from a screen.
 pub(crate) type PlatformScreenCaptureFrame = CVImageBuffer;

@@ -205,9 +205,9 @@ impl DrawingEditor {
             .child(icon_button("drawing-delete", "trash-2", tr("删除", "Delete"), Some("Delete"), false, has_selection)
                 .on_click(cx.listener(|d, _, _, cx| { if !d.busy { d.delete(cx); } })))
             .child(icon_button("drawing-undo", "undo", tr("撤销", "Undo"), None, false, enabled && !self.undo.is_empty())
-                .on_click(cx.listener(|d, _, w, cx| { if !d.busy { d.finish_field(w, cx); d.history(false, cx); } })))
+                .on_click(cx.listener(|d, _, w, cx| { if !d.busy { d.finish_field(w, cx); d.history(false, w, cx); } })))
             .child(icon_button("drawing-redo", "redo", tr("重做", "Redo"), None, false, enabled && !self.redo.is_empty())
-                .on_click(cx.listener(|d, _, w, cx| { if !d.busy { d.finish_field(w, cx); d.history(true, cx); } }))))
+                .on_click(cx.listener(|d, _, w, cx| { if !d.busy { d.finish_field(w, cx); d.history(true, w, cx); } }))))
     }
 
     fn zoom_tray(&self, cx: &mut Context<Self>) -> Stateful<Div> {

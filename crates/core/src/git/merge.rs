@@ -56,7 +56,15 @@ pub struct PullUpdate { pull: PreparedPull, remote: Oid, index: Oid, next: Oid }
 pub enum PullResult { Updated(bool), Review(Arc<MergePlan>) }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MergeChoice { Local, Remote, Both, Edit(String), Parent(Option<String>) }
+pub enum MergeChoice { Local, Remote, Both, Edit(String), EditRemote(String), Parent(Option<String>) }
+
+impl MergeChoice {
+    /// Keep the selected side across successive changes to the plain-text field.
+    pub fn edited(previous: Option<&Self>, value: String) -> Self {
+        if matches!(previous, Some(Self::Remote | Self::EditRemote(_))) { Self::EditRemote(value) }
+        else { Self::Edit(value) }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeKind { Body, Title, Parent, Deletion, Image, Drawing, Attachment, Properties, File }
@@ -347,7 +355,7 @@ impl MergePlan {
                     };
                     self.conflicts.push(MergeConflict { id: id.clone(), title: l.or(r).or(b).unwrap().note.title.clone(),
                         kind: if b.is_none() { MergeKind::Body } else { MergeKind::Deletion },
-                        local: side(l)?, remote: side(r)?, base: Some(side(b)?), editable: false, both: true,
+                        local: side(l)?, remote: side(r)?, base: Some(side(b)?), editable: false, both: l.is_some() || r.is_some(),
                         op: Operation::Whole(Box::new([l.cloned(), r.cloned()])) });
                     l.cloned()
                 };
@@ -508,9 +516,10 @@ impl MergePlan {
             match (&c.op, choice) {
                 (Operation::Whole(sides), Remote | Both) => {
                     let [local, remote] = sides.as_ref();
-                    let trashed = |e: &Option<Entry>| e.as_ref().is_none_or(|e| e.trash.is_some());
+                    // Accept the stronger deletion (purge before trash), copying the surviving body.
                     let (original, copy) = if choice == &Remote { (remote, None) }
-                        else if trashed(remote) { (remote, local.as_ref()) } else { (local, remote.as_ref()) };
+                        else if remote.is_none() || (local.is_some() && c.remote.trashed) { (remote, local.as_ref()) }
+                        else { (local, remote.as_ref()) };
                     out.notes.remove(id);
                     if let Some(e) = original { out.notes.insert(id.clone(), e.clone()); }
                     if let Some(e) = copy {
@@ -561,8 +570,8 @@ impl MergePlan {
                     } else if let Some(oid) = oid { files.insert(path.clone(), *oid); }
                     else { files.remove(path); }
                 }
-                (Operation::Title, Remote | Edit(_)) => {
-                    let title = if let Edit(text) = choice { text } else { &c.remote.text };
+                (Operation::Title, Remote | Edit(_) | EditRemote(_)) => {
+                    let title = if let Edit(text) | EditRemote(text) = choice { text } else { &c.remote.text };
                     out.notes.get_mut(id).unwrap().note.title.clone_from(title);
                 }
                 (Operation::Parent(sides), Local | Remote | Parent(_)) => {
@@ -581,11 +590,12 @@ impl MergePlan {
                     doc.cover.clone_from(&other.cover);
                     doc.title.clone_from(&other.title);
                 }
-                (Operation::Body { range, remote }, Remote | Edit(_) | Both) => {
+                (Operation::Body { range, remote }, Remote | Edit(_) | EditRemote(_) | Both) => {
                     let doc = bodies.get_mut(id).unwrap();
-                    if let Edit(text) = choice {
+                    if let Edit(text) | EditRemote(text) = choice {
                         ensure!(c.editable, "此冲突无法直接编辑");
-                        let mut blocks = if range.is_empty() { remote.clone() } else { doc.blocks[range.clone()].to_vec() };
+                        let mut blocks = if range.is_empty() || matches!(choice, EditRemote(_)) { remote.clone() } else { doc.blocks[range.clone()].to_vec() };
+                        ensure!(!blocks.is_empty(), "无法编辑已删除的正文");
                         body::edit(&mut blocks, text);
                         doc.blocks.splice(range.clone(), blocks);
                     } else {

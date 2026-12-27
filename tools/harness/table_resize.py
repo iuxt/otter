@@ -51,15 +51,15 @@ move 1100 700
 {setup}
 move 1100 700
 wait 200
-move 586 320
+move 586 354
 wait 200
 shot before
-down 586 320
+down 586 354
 wait 100
-dragto {end_x} 320
+dragto {end_x} 354
 wait 200
 shot during
-up {end_x} 320
+up {end_x} 354
 move 1100 700
 wait 400
 shot after

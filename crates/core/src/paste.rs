@@ -1066,7 +1066,8 @@ fn md_blocks(lines: &[&str], off: Off) -> Vec<Block> {
             i += n;
             continue;
         }
-        if let Some((alt, src)) = image_line(body).filter(|_| off.file) {
+        if off.file && let Some((alt, src)) = image_line(body)
+            .or_else(|| crate::markdown::exported_drawing(body).map(|src| ("Excalidraw", src))) {
             let caption = (off.alt && !alt.is_empty()).then(|| md_inline(alt).text);
             let mut b = Block::new(
                 BlockKind::Image { src_kind: "src".into(), src: src.to_string(), width: None, height: None, caption, crop: None },

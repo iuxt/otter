@@ -15,7 +15,7 @@ use fdl_core::changes::Change;
 use fdl_core::model::BlockId;
 use fdl_core::versions::Version;
 use gpui::{prelude::FluentBuilder, *};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 /// The drawer sits inside the note, flush with its right edge.
 pub const DRAWER_W: f32 = 300.;
@@ -40,6 +40,7 @@ pub struct HistoryView {
     /// `+lines −lines` per snapshot, against the one before it.
     delta: HashMap<String, Option<(usize, usize)>>,
     delta_task: Option<Task<()>>,
+    git_request: Option<Arc<()>>,
     pub error: Option<String>,
     pub list_scroll: ScrollHandle,
     list_height: f32,
@@ -57,6 +58,7 @@ impl HistoryView {
             named_only: false,
             delta: HashMap::new(),
             delta_task: None,
+            git_request: None,
             error: None,
             list_scroll: ScrollHandle::new(),
             list_height: 0.,
@@ -74,6 +76,24 @@ impl HistoryView {
     fn page_versions(&self) -> impl Iterator<Item = &Version> {
         let range = &self.pages[self.page];
         self.visible_versions().skip(range.start).take(range.len())
+    }
+
+    fn previous_version(&self) -> Option<&str> {
+        let name = self.selected.as_ref()?;
+        let index = self.versions.iter().position(|v| &v.name == name)?;
+        self.versions.get(index + 1).map(|v| v.name.as_str())
+    }
+
+    fn add_git_versions(&mut self, versions: Vec<Version>) {
+        let visible = self.selected.as_ref().is_some_and(|name| self.page_versions().any(|v| &v.name == name));
+        self.versions.extend(versions);
+        self.versions.sort_by_key(|v| std::cmp::Reverse(v.ms));
+        self.delta.clear();
+        self.paginate();
+        let selected = self.visible_versions().position(|v| Some(&v.name) == self.selected.as_ref());
+        if visible && let Some(index) = selected && let Some(page) = self.pages.iter().position(|range| range.contains(&index)) {
+            self.set_page(page);
+        }
     }
 
     fn paginate(&mut self) {
@@ -207,6 +227,7 @@ impl Workspace {
         self.doc_menu = false;
         self.doc_sub = None;
         self.mark_history_drawer(true, cx);
+        self.load_git_versions(window, cx);
         match first {
             Some(name) => self.preview_version(&name, window, cx),
             None => {
@@ -215,6 +236,49 @@ impl Workspace {
                 cx.notify();
             }
         }
+    }
+
+    fn load_git_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(h) = &mut self.history else { return };
+        if !self.store.with(|store| store.git_enabled()) { return }
+        let id = h.id.clone();
+        let root = self.store.library_root();
+        let generation = self.editor.as_ref().map(|e| e.read(cx).core.generation);
+        let request = Arc::downgrade(h.git_request.insert(Arc::new(())));
+        let pending = request.clone();
+        let task = cx.background_executor().spawn(async move {
+            crate::store::Store::git_versions_at(&root, &id, || pending.strong_count() != 0)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            if request.strong_count() == 0 { return }
+            let _ = this.update_in(cx, |w, window, cx| {
+                let Some(h) = w.history.as_mut().filter(|_| request.strong_count() != 0) else { return };
+                h.git_request = None;
+                cx.notify();
+                let versions = match result {
+                    Ok(versions) if versions.is_empty() => return,
+                    Ok(versions) => versions,
+                    Err(error) => return w.set_history_error(crate::settings::diagnostic(&format!("{error:#}")), cx),
+                };
+                let previous = h.previous_version().map(str::to_owned);
+                // A slow query must not take over an editor already used since the drawer opened.
+                let empty = h.versions.is_empty() && !h.named_only && !w.unsaved && !w.store.file_task_busy()
+                    && w.editor.as_ref().is_some_and(|e| {
+                        let editor = e.read(cx);
+                        editor.drawing.is_none() && Some(editor.core.generation) == generation
+                    });
+                h.add_git_versions(versions);
+                if empty {
+                    let name = h.versions[0].name.clone();
+                    w.preview_version(&name, window, cx);
+                } else {
+                    // Preserve the current selection and scroll offset when its comparison changes.
+                    if h.marks && previous.as_deref() != h.previous_version() { w.refresh_history_marks(cx); }
+                    w.queue_history_deltas(cx);
+                }
+            });
+        }).detach();
     }
 
     fn queue_history_deltas(&mut self, cx: &mut Context<Self>) {
@@ -336,15 +400,18 @@ impl Workspace {
     pub fn toggle_history_marks(&mut self, cx: &mut Context<Self>) {
         let Some(h) = self.history.as_mut() else { return };
         h.marks = !h.marks;
+        self.refresh_history_marks(cx);
+    }
+
+    fn refresh_history_marks(&mut self, cx: &mut Context<Self>) {
+        let Some(h) = self.history.as_ref().filter(|h| h.selected.is_some()) else { return };
         let on = h.marks;
-        let Some(name) = h.selected.clone() else { return };
-        let (id, versions) = (h.id.clone(), h.versions.clone());
-        let previous = versions.iter().position(|v| v.name == name).and_then(|i| versions.get(i + 1).map(|v| v.name.clone()));
+        let previous = h.previous_version();
         // The snapshot on screen is the one the ids must match, so compare
         // against the editor's own document rather than a fresh parse.
         let shown = self.editor.as_ref().map(|ed| ed.read(cx).core.doc.clone());
         let marks: HashMap<BlockId, Change> = match (previous.filter(|_| on), shown) {
-            (Some(prev), Some(shown)) => self.store.version_document(&id, &prev).ok()
+            (Some(prev), Some(shown)) => self.store.version_document(&h.id, prev).ok()
                 .map(|older| fdl_core::changes::block_changes(&older, &shown))
                 .unwrap_or_default().into_iter().collect(),
             _ => HashMap::new(),
@@ -399,7 +466,10 @@ impl Workspace {
         let Some(h) = self.history.as_ref() else { return };
         let id = h.id.clone();
         let keep = h.selected.clone();
-        let versions = self.store.history_versions(&id);
+        let mut versions = self.store.history_versions(&id);
+        // Only local snapshots can be renamed or removed while the drawer stays open.
+        versions.extend(h.versions.iter().filter(|v| v.name.starts_with("git:")).cloned());
+        versions.sort_by_key(|v| std::cmp::Reverse(v.ms));
         // Only follow a version if the page was already showing one: 保存当前
         // 版本 from the live document must leave the user on the live document.
         let was_previewing = self.preview.is_some();
@@ -666,7 +736,9 @@ impl Workspace {
             .flex().flex_col().py(px(LIST_PAD))
             .when(visible.is_empty(), |d| d.child(
                 div().px(px(20.)).py(px(28.)).text_size(px(12.)).line_height(px(19.)).text_color(Theme::text_caption())
-                    .child(if h.versions.is_empty() {
+                    .child(if h.versions.is_empty() && h.git_request.is_some() {
+                        crate::settings::tr("正在载入…", "Loading…")
+                    } else if h.versions.is_empty() {
                         crate::settings::tr("还没有历史版本。继续编辑，保存时会自动记录。", "No versions yet. They are recorded as you edit.")
                     } else {
                         crate::settings::tr("还没有命名版本。把鼠标移到某一版上，点「命名」。", "Nothing named yet. Hover a version and choose Name.")
@@ -735,6 +807,23 @@ mod tests {
         HistoryView::new("", (0..count).map(|i| Version {
             name: i.to_string(), ms: (count - i) as u64, size: 0, label: None,
         }).collect())
+    }
+
+    #[test]
+    fn background_history_keeps_a_visible_selection_and_invalidates_old_deltas() {
+        let mut h = history(6);
+        h.resize_list(DAY_H + 2. * 46. + PAGER_H + FOOTER_GAP);
+        h.selected = Some("1".into());
+        assert_eq!(h.previous_version(), Some("2"));
+        h.delta.insert("1".into(), Some((1, 1)));
+        let git = |name: &str, ms| Version { name: format!("git:{name}"), ms, size: 0, label: Some("Git".into()) };
+        h.add_git_versions(vec![git("newer", 9), git("same-time", 5)]);
+        assert_eq!(h.page, 1);
+        assert_eq!(h.selected.as_deref(), Some("1"));
+        assert_eq!(h.previous_version(), Some("git:same-time"));
+        assert_eq!(h.pending_deltas()[0], ("1".into(), "git:same-time".into()));
+        h.named_only = true;
+        assert_eq!(h.visible_versions().count(), 0);
     }
 
     #[test]

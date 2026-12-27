@@ -158,7 +158,10 @@ impl Workspace {
                         if redo { w.file_history.redo.pop(); w.file_history.undo.push(record.clone()); }
                         else { w.file_history.undo.pop(); w.file_history.redo.push(record.clone()); }
                         if let Some(id) = w.current.clone() {
-                            if let Some(entry) = w.entries.iter().find(|e| e.id == id) {
+                            if w.trash_document && w.store.trash_meta(&id).is_none() {
+                                if w.view == View::Doc { w.open(&id, window, cx); }
+                                else { w.leave_document(window, cx); }
+                            } else if let Some(entry) = w.entries.iter().find(|e| e.id == id) {
                                 let title = entry.title.clone();
                                 let _ = w.store.accept_file_title(&id, &title);
                                 w.receive_file_title(&title, cx);

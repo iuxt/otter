@@ -618,20 +618,6 @@ impl Editor {
         cx.notify();
     }
 
-    pub fn set_title(&mut self, title: &str, cx: &mut Context<Self>) {
-        if self.core.doc.title.text == title {
-            return;
-        }
-        self.core.checkpoint(core::EditKind::Other);
-        self.core.doc.title = RichText::plain(title);
-        self.core.fix_selection();
-        self.core.dirty = false;
-        self.keep_read_only_title();
-        self.refresh_find(false, cx);
-        cx.emit(EditorEvent::Changed);
-        cx.notify();
-    }
-
     fn guard(&self, window: &Window, cx: &mut Context<Self>) -> bool {
         if self.focus.is_focused(window) {
             true

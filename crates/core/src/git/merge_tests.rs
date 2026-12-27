@@ -134,6 +134,52 @@ fn mixed_resolutions_preserve_other_edits_and_reject_stale_plans() {
 }
 
 #[test]
+fn editing_a_remote_choice_preserves_its_heading_and_marks() {
+    let p = Pair::new();
+    let mut remote = p.first.store();
+    let mut note = remote.load(&p.id).unwrap();
+    let mut text = RichText::default();
+    text.push("REMOTE", crate::model::Marks { bold: true, ..Default::default() });
+    note.blocks[0] = Block::new(BlockKind::Heading { level: 1, seq_auto: false }, text);
+    remote.save(&p.id, &note).unwrap();
+    p.edit(&p.second, "one", "local");
+    let plan = p.plan();
+    let first = MergeChoice::edited(Some(&MergeChoice::Remote), "REMOTE!".into());
+    let next = MergeChoice::edited(Some(&first), "REMOTE!!".into());
+    let mut store = p.second.store();
+    store.git_merge(&plan, &[next], "edit remote", &Auth::default()).unwrap();
+    let merged = store.load(&p.id).unwrap();
+    assert_eq!(merged.blocks[0].kind, note.blocks[0].kind);
+    assert_eq!(merged.blocks[0].text.text, "REMOTE!!");
+    assert!(merged.blocks[0].text.marks_at(8).bold);
+}
+
+#[test]
+fn both_purges_the_original_and_copies_the_trashed_note_on_either_side() {
+    for purge_remote in [false, true] {
+        let p = Pair::new();
+        p.first.store().delete(&p.id).unwrap();
+        p.second.store().delete(&p.id).unwrap();
+        let purged = if purge_remote { &p.first } else { &p.second };
+        purged.store().permanently_delete(&p.id).unwrap();
+        let plan = p.plan();
+        let mut store = p.second.store();
+        store.git_merge(&plan, &[MergeChoice::Both], "copy", &Auth::default()).unwrap();
+        assert!(store.list_trash().is_empty());
+        let active = store.list();
+        assert_eq!(active.len(), 1);
+        let copy = &active[0].id;
+        assert_ne!(copy, &p.id);
+        let doc = store.load(copy).unwrap();
+        assert_eq!(doc.plain_text(), "one\ntwo\nthree\nfour");
+        let asset = &doc.asset_sources()[0];
+        assert_eq!(crate::store::explicit_owner(asset), Some(copy.as_str()));
+        assert_eq!(fs::read(p.second.0.join(asset)).unwrap(), b"original");
+        assert!(p.second.git().status().unwrap().changes.is_empty());
+    }
+}
+
+#[test]
 fn modified_vs_trash_can_save_an_independent_copy() {
     let p = Pair::new();
     p.first.store().delete(&p.id).unwrap();

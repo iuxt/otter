@@ -1,7 +1,18 @@
 //! Explicit index operations; assets use the same LFS representation as full commits.
 use super::*;
 
-pub(crate) enum CommitScope { All, Staged, Auto }
+pub(crate) enum CommitScope { All, Staged, Auto, Reviewed(CommitPlan) }
+
+/// Pin the scope shown by the panel before waiting for settings writes or the library lock.
+#[derive(Clone)]
+pub struct CommitPlan { branch: String, head: Option<String>, trees: LocalTrees, staged: bool }
+
+impl Status {
+    pub fn commit_plan(&self) -> Option<CommitPlan> {
+        Some(CommitPlan { branch: self.branch.clone(), head: self.head.clone(), trees: self.local_trees?,
+            staged: self.visible_changes().any(|c| c.staged) })
+    }
+}
 
 impl LibraryRepo {
     pub(super) fn index_tree(&self) -> Result<git2::Tree<'_>> {
@@ -11,13 +22,19 @@ impl LibraryRepo {
     }
 
     pub fn stage(&self, path: &str) -> Result<()> {
-        safe_path(&self.root, path)?;
-        let working = self.repo.find_tree(self.working_tree(true)?)?;
+        let file = safe_path(&self.root, path)?;
+        // Match files() without opening, hashing or caching any other asset.
+        let managed = if is_asset_path(path) { path.split('/').all(managed_asset_name) }
+            else { self.manifest_files()?.contains(path) };
+        let entry = if managed && file.try_exists()? {
+            ensure!(file.is_file(), "只能暂存文档库文件");
+            Some(self.worktree_entry(path, &file, true, None)?.0)
+        } else { None };
         let head = self.repo.head().ok().and_then(|h| h.peel_to_tree().ok());
         let mut index = self.repo.index()?; index.read(true)?;
         ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
-        if let Ok(entry) = working.get_path(Path::new(path)) {
-            self.index_blob(&mut index, path, &entry)?;
+        if let Some(entry) = entry {
+            index.add(&entry)?;
         } else {
             ensure!(index.get_path(Path::new(path), 0).is_some() || head.as_ref().is_some_and(|t| t.get_path(Path::new(path)).is_ok()), "这个文件不在 Git 管理的文档库中");
             index.remove_path(Path::new(path))?;
@@ -87,10 +104,17 @@ impl LibraryRepo {
         let working = self.repo.find_tree(self.working_tree(false)?)?;
         let indexed = self.index_tree()?;
         let changes = self.changes_between(before.as_ref(), &indexed, &working)?;
+        let reviewed = matches!(scope, CommitScope::Reviewed(_));
+        let stale = "Git 提交范围已变化，请刷新后重新确认";
         let staged = match scope {
             CommitScope::All => false,
             CommitScope::Staged => true,
             CommitScope::Auto => changes.iter().any(|c| c.staged && !c.auto_restore),
+            CommitScope::Reviewed(plan) => {
+                ensure!(plan.branch == config.branch && plan.head == parent.as_ref().map(|p| p.id().to_string())
+                    && plan.trees.index == indexed.id() && (plan.staged || plan.trees.working == working.id()), "{stale}");
+                plan.staged
+            }
         };
         let source = if staged { &indexed } else {
             ensure!(self.working_tree(true)? == working.id(), "提交期间文档库内容发生变化，请重试");
@@ -139,6 +163,11 @@ impl LibraryRepo {
             }
             let lfs = lfs::Lfs::new(self.repo.path());
             for pointer in self.pointers(None, &tree)? { lfs.copy_to(&pointer, &mut std::io::sink())?; }
+        }
+        // An external Git client may update the index during a long LFS verification.
+        if reviewed {
+            ensure!(self.index_tree()?.id() == indexed.id() && self.head_oid() == parent.as_ref().map_or(Oid::ZERO_SHA1, |p| p.id())
+                && self.config()?.branch == config.branch, "{stale}");
         }
         for (path, expected, original) in restore {
             let target = safe_path(&self.root, path)?;

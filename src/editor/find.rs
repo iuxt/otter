@@ -94,24 +94,25 @@ impl Editor {
         let Some(old) = self.find.take() else { return };
         let q = self.find_field.read(cx).text.clone();
         let units = self.core.units();
+        let anchor = if from_caret {
+            Some(self.core.ordered().0)
+        } else {
+            old.current.and_then(|i| old.matches.get(i)).map(|(id, r)| Pos::new(*id, r.start))
+        };
         let mut matches = vec![];
-        for u in units.iter().filter(|u| u.text) {
-            if let Some(t) = self.core.text_of(u.id) {
-                matches.extend(find_in(t, &q).into_iter().map(|r| (u.id, r)));
+        let mut current = None;
+        let mut reached = anchor.is_none();
+        for u in &units {
+            let here = anchor.filter(|a| a.block == u.id);
+            reached |= here.is_some();
+            if u.text && let Some(t) = self.core.text_of(u.id) {
+                for r in find_in(t, &q) {
+                    if current.is_none() && reached && here.is_none_or(|a| r.start >= a.offset) { current = Some(matches.len()); }
+                    matches.push((u.id, r));
+                }
             }
         }
-        let order = |id: BlockId| units.iter().position(|u| u.id == id).unwrap_or(usize::MAX);
-        let anchor = if from_caret {
-            let h = self.core.ordered().0;
-            Some((order(h.block), h.offset))
-        } else {
-            old.current.and_then(|i| old.matches.get(i)).map(|(id, r)| (order(*id), r.start))
-        };
-        let current = (!matches.is_empty()).then(|| {
-            anchor
-                .and_then(|a| matches.iter().position(|(id, r)| (order(*id), r.start) >= a))
-                .unwrap_or(0)
-        });
+        let current = current.or_else(|| (!matches.is_empty()).then_some(0));
         self.find = Some(Find { replace: old.replace, matches, current });
     }
 

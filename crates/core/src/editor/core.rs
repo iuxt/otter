@@ -834,6 +834,31 @@ impl Core {
         self.ensure_non_empty();
     }
 
+    // A container has no caret stop of its own. Crossing both its edges
+    // selects the whole object, not a sequence of unrelated cell paragraphs.
+    fn selection_middle(&self, us: &[Unit], si: usize, ei: usize) -> Vec<BlockId> {
+        if si + 1 >= ei { return vec![] }
+        let start = self.path(us[si].id).unwrap_or_default();
+        let end = self.path(us[ei].id).unwrap_or_default();
+        let mut ids = vec![];
+        for u in &us[si + 1..ei] {
+            let Some(path) = self.path(u.id) else { continue };
+            let mut id = u.id;
+            for n in 1..path.len() {
+                let parent = &path[..n];
+                if start.starts_with(parent) || end.starts_with(parent) { continue }
+                if let Some(b) = block_at(&self.doc.blocks, parent)
+                    && matches!(b.kind, BlockKind::Table(_) | BlockKind::Grid | BlockKind::Quote | BlockKind::Callout { .. })
+                {
+                    id = b.id;
+                    break;
+                }
+            }
+            if ids.last() != Some(&id) { ids.push(id); }
+        }
+        ids
+    }
+
     /// Delete the current selection (if any). Returns the collapsed caret.
     fn delete_selection_inner(&mut self) -> Pos {
         let (s, e) = self.ordered();
@@ -863,15 +888,15 @@ impl Core {
         } else {
             RichText::default()
         };
-        let middle: Vec<BlockId> = us[si + 1..ei].iter().map(|u| u.id).collect();
+        for id in self.selection_middle(&us, si, ei).into_iter().rev() {
+            if self.kind_of(id).is_some_and(BlockKind::is_container) { self.remove_subtree(id); }
+            else { self.remove_lift(id); }
+        }
         if start_unit.text {
             let tail = if self.is_code(s.block) { RichText::plain(tail.plain_text()) } else { tail };
             if let Some(t) = self.text_mut(s.block) {
                 let len = t.len();
                 t.replace(s.offset..len, &tail);
-            }
-            for id in middle.iter().rev() {
-                self.remove_lift(*id);
             }
             if e.block != TITLE {
                 // Children of the end block move under the start block when
@@ -892,9 +917,6 @@ impl Core {
             s
         } else {
             // Selection starts on an atomic block: remove everything up to the end.
-            for id in middle.iter().rev() {
-                self.remove_lift(*id);
-            }
             if end_unit.text {
                 if let Some(t) = self.text_mut(e.block) {
                     t.replace(0..e.offset, &RichText::default());
@@ -3127,16 +3149,17 @@ impl Core {
         }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
-        let p = self.delete_selection_inner();
-        let mut blocks: Vec<Block> = blocks.iter().map(|b| b.fresh_ids()).collect();
         let is_plain = |b: &Block| matches!(b.kind, BlockKind::Text) && b.children.is_empty();
+        let title_line = is_plain(&blocks[0]) && blocks[0].text.runs.iter().all(|r| r.marks.inline.is_none());
+        let p = if !title_line && self.sel.head.block == TITLE && self.sel.anchor.block == TITLE {
+            self.sel.head
+        } else { self.delete_selection_inner() };
+        let mut blocks: Vec<Block> = blocks.iter().map(|b| b.fresh_ids()).collect();
         if p.block == TITLE {
-            // Only the first block's text goes into the title; the rest
-            // starts the body.
-            let first = blocks.remove(0);
-            let text = first.text.plain_text().replace('\n', " ");
-            // A cut across the title joined the body's unselected suffix onto it.
-            let tail = if blocks.is_empty() { RichText::default() } else { self.doc.title.split_off(p.offset) };
+            // Only a standalone text paragraph can be consumed by the title.
+            // Keep a leading structured block intact below the unmodified title.
+            let text = if title_line { blocks.remove(0).text.text.replace('\n', " ") } else { String::new() };
+            let tail = if !title_line || blocks.is_empty() { RichText::default() } else { self.doc.title.split_off(p.offset) };
             // Reuse the placeholder paragraph left when the whole body was cut.
             if !blocks.is_empty() && matches!(self.doc.blocks.as_slice(), [b] if is_plain(b) && b.text.is_empty() && b.bg.is_none() && b.align == Align::Left) {
                 self.doc.blocks.clear();
@@ -3342,7 +3365,10 @@ impl Core {
             let i = *pos.get(&id)?;
             (si..=ei).contains(&i).then_some((if i == si { s.offset } else { 0 })..(if i == ei { e.offset } else { len }))
         };
-        for id in self.selected_blocks() {
+        let mut ids = vec![s.block];
+        ids.extend(self.selection_middle(&us, si, ei));
+        ids.push(e.block);
+        for id in self.topmost_in(&ids, &path_index(&self.doc.blocks)) {
             let Some(b) = index.get(&id) else { continue };
             let mut b = (*b).clone();
             if let Some(r) = range(id, b.text.len()) {
@@ -4172,6 +4198,43 @@ mod tests {
         assert_eq!((xml(&c), c.sel), before);
         assert!(c.redo());
         assert_eq!((xml(&c), c.sel), after);
+    }
+
+    #[test]
+    fn structured_paste_at_title_preserves_block_and_title() {
+        for block in [
+            "<blockquote><p>quote</p></blockquote>",
+            "<ul><li>parent<ul><li>nested</li></ul></li></ul>",
+            "<table><tbody><tr><td><p>cell</p></td></tr></tbody></table>",
+            "<p>inline <latex>x</latex></p>", "<img src=\"a.png\"/>",
+        ] {
+            let mut c = doc("<title>Title</title><p>Keep</p>");
+            c.sel = Selection { anchor: Pos::new(TITLE, 1), head: Pos::new(TITLE, 3) };
+            let before = xml(&c);
+            c.paste_blocks(doc(block).doc.blocks);
+            assert_eq!(xml(&c), xml(&doc(&format!("<title>Title</title>{block}<p>Keep</p>"))));
+            assert!(c.undo());
+            assert_eq!(xml(&c), before);
+        }
+    }
+
+    #[test]
+    fn cut_across_containers_round_trips() {
+        for middle in [
+            "<blockquote><p>quote</p></blockquote>",
+            "<callout><p>a</p><p>b</p></callout>",
+            "<table><tbody><tr><td><p>A</p></td><td><p>B</p></td></tr></tbody></table>",
+            "<grid><column width-ratio=\"0.5\"><p>left</p></column><column width-ratio=\"0.5\"><p>right</p></column></grid>",
+        ] {
+            let mut c = doc(&format!("<p>abc</p>{middle}<p>def</p>"));
+            let before = xml(&c);
+            c.sel = Selection { anchor: Pos::new(c.doc.blocks[2].id, 2), head: Pos::new(c.doc.blocks[0].id, 1) };
+            let clip = Document { blocks: c.selected_blocks_content(), ..Default::default() };
+            c.delete_selection();
+            assert_eq!(xml(&c), xml(&doc("<p>af</p>")));
+            c.paste_blocks(crate::docxml::parse(&crate::docxml::serialize(&clip)).unwrap().blocks);
+            assert_eq!(xml(&c), before);
+        }
     }
 
     #[test]

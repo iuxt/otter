@@ -1,7 +1,7 @@
 #!/bin/zsh
 # Build, sign, notarize and package Otter as a .dmg for distribution.
 #
-#   scripts/package.sh [version]
+#   scripts/package.sh [expected-version]
 #
 # Needs a "Developer ID Application" certificate in the keychain and a
 # notarytool keychain profile. Create the profile once:
@@ -15,7 +15,6 @@
 #   BUNDLE_ID      bundle identifier，默认 com.iuxt.otter（发布前改成你自己的反向域名）
 set -e
 cd "$(dirname "$0")/.."
-version=${1:-$(python3 scripts/version.py)}
 bundle_id=${BUNDLE_ID:-com.iuxt.otter}
 profile=${NOTARY_PROFILE:-otter}
 sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)}
@@ -25,19 +24,20 @@ sign_id=${CODESIGN_ID:-$(security find-identity -v -p codesigning | sed -n 's/.*
   exit 1
 }
 
+echo "== 编译"
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+version=$(python3 scripts/package_binary.py "$stage" --expect "${1:-}")
 out=dist
 app="$out/Otter.app"
 dmg="$out/Otter-$version.dmg"
 
-echo "== 编译 $version"
-cargo build --profile dist --locked
-
 echo "== 组装 $app"
-rm -rf "$out"
+rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/"
 cp -R assets/licenses "$app/Contents/Resources/"
-cp target/dist/otter "$app/Contents/MacOS/otter"
+cp "$stage/otter" "$app/Contents/MacOS/otter"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

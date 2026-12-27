@@ -17,6 +17,7 @@ mod merge;
 pub use merge::{Diverged, DraftConflict, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullPlan, PullResult, PullUpdate};
 pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
+pub use staging::CommitPlan;
 pub(crate) use staging::CommitScope;
 pub use status_cache::StatusCache;
 pub use sync::CommitAndPush;
@@ -191,11 +192,16 @@ impl LibraryRepo {
         Ok(Self { root, repo })
     }
 
-    fn files(&self) -> Result<BTreeSet<String>> {
+    fn manifest_files(&self) -> Result<BTreeSet<String>> {
         let bytes = crate::store::read_bounded(&safe_path(&self.root, MANIFEST)?, crate::manifest::MAX_BYTES as u64)?;
         let entries = manifest(&bytes)?;
         let mut files: BTreeSet<_> = [MANIFEST, ".gitattributes", ".gitignore"].into_iter().map(str::to_string).collect();
         files.extend(entries.into_keys());
+        Ok(files)
+    }
+
+    fn files(&self) -> Result<BTreeSet<String>> {
+        let mut files = self.manifest_files()?;
         for dir in RESOURCE_DIRS { collect(&self.root, dir, &mut files)?; }
         Ok(files)
     }
@@ -204,36 +210,39 @@ impl LibraryRepo {
 
     fn read_worktree(&self, cache: bool, mut status_cache: Option<&mut StatusCache>) -> Result<Worktree> {
         let mut index = Index::new()?;
-        let lfs = lfs::Lfs::new(self.repo.path());
         let mut placeholders = BTreeSet::new();
         let files = self.files()?;
         if let Some(cache) = &mut status_cache { cache.retain(&self.root, &files); }
         for path in files {
             let file = safe_path(&self.root, &path)?;
-            if !file.exists() { continue }
-            let content = if is_asset_path(&path) {
-                let (pointer, placeholder) = if let Some(status_cache) = &mut status_cache { status_cache.pointer(&path, &file)? }
-                else {
-                    use std::io::Seek;
-                    let mut file = std::fs::File::open(&file)?;
-                    let (pointer, placeholder) = Pointer::inspect(&mut file)?;
-                    if cache && !placeholder {
-                        file.rewind()?;
-                        lfs.store_from(&pointer, file)?;
-                    }
-                    (pointer, placeholder)
-                };
-                if placeholder {
-                    lfs.copy_to(&pointer, &mut std::io::sink()).context("工作区存在未下载的 LFS 指针，未提交")?;
-                    placeholders.insert(path.clone());
-                }
-                pointer.text().into_bytes()
-            } else { crate::store::read_bounded(&file, crate::store::EXPORT_FILE_LIMIT)? };
-            let id = self.repo.blob(&content)?;
-            index.add(&IndexEntry { ctime: IndexTime::new(0, 0), mtime: IndexTime::new(0, 0), dev: 0, ino: 0,
-                mode: 0o100644, uid: 0, gid: 0, file_size: content.len() as u32, id, flags: 0, flags_extended: 0, path: path.into_bytes() })?;
+            if !file.try_exists()? { continue }
+            let (entry, placeholder) = self.worktree_entry(&path, &file, cache, status_cache.as_deref_mut())?;
+            index.add(&entry)?;
+            if placeholder { placeholders.insert(path); }
         }
         Ok(Worktree { id: index.write_tree_to(&self.repo)?, placeholders })
+    }
+
+    fn worktree_entry(&self, path: &str, file: &Path, cache: bool, status: Option<&mut StatusCache>) -> Result<(IndexEntry, bool)> {
+        let (content, placeholder) = if is_asset_path(path) {
+            let lfs = lfs::Lfs::new(self.repo.path());
+            let (pointer, placeholder) = if let Some(status) = status { status.pointer(path, file)? }
+            else {
+                use std::io::Seek;
+                let mut file = std::fs::File::open(file)?;
+                let (pointer, placeholder) = Pointer::inspect(&mut file)?;
+                if cache && !placeholder {
+                    file.rewind()?;
+                    lfs.store_from(&pointer, file)?;
+                }
+                (pointer, placeholder)
+            };
+            if placeholder { lfs.copy_to(&pointer, &mut std::io::sink()).context("工作区存在未下载的 LFS 指针，未提交")?; }
+            (pointer.text().into_bytes(), placeholder)
+        } else { (crate::store::read_bounded(file, crate::store::EXPORT_FILE_LIMIT)?, false) };
+        let id = self.repo.blob(&content)?;
+        Ok((IndexEntry { ctime: IndexTime::new(0, 0), mtime: IndexTime::new(0, 0), dev: 0, ino: 0,
+            mode: 0o100644, uid: 0, gid: 0, file_size: content.len() as u32, id, flags: 0, flags_extended: 0, path: path.as_bytes().to_vec() }, placeholder))
     }
 
     pub fn status(&self) -> Result<Status> { self.scan_status(None) }
@@ -370,42 +379,55 @@ impl LibraryRepo {
     }
 
     pub fn history(&self, document: Option<&str>, limit: usize) -> Result<Vec<Commit>> {
+        self.history_while(document, limit, || true)
+    }
+
+    pub(super) fn history_while(&self, document: Option<&str>, limit: usize, current: impl Fn() -> bool) -> Result<Vec<Commit>> {
+        if limit == 0 || !current() { return Ok(vec![]) }
         let mut walk = self.repo.revwalk()?;
         if walk.push_head().is_err() { return Ok(vec![]) }
         walk.set_sorting(git2::Sort::TOPOLOGICAL | git2::Sort::TIME)?;
         let mut out = vec![];
-        let mut asset_paths = HashMap::new();
+        let mut history = document.map(|id| DocumentHistory { id, path: format!("{NOTES}/{id}.xml"),
+            manifests: HashMap::new(), asset_paths: HashMap::new() });
         for id in walk {
+            if !current() { break }
             let commit = self.repo.find_commit(id?)?;
             let tree = commit.tree()?;
-            let Ok(entries) = self.tree_manifest(&tree) else { continue };
-            if let Some(doc) = document {
-                let Some(current) = self.document_key(&tree, &entries, doc, &mut asset_paths)? else { continue };
+            if let Some(history) = &mut history {
+                let Some(key) = self.document_key(&tree, history)? else { continue };
                 let previous = if let Ok(parent) = commit.parent(0) {
-                    let tree = parent.tree()?;
-                    match self.tree_manifest(&tree) {
-                        Ok(entries) => self.document_key(&tree, &entries, doc, &mut asset_paths)?,
-                        Err(_) => None,
-                    }
+                    self.document_key(&parent.tree()?, history)?
                 } else { None };
-                if previous.as_ref() == Some(&current) { continue }
-            }
+                if previous.as_ref() == Some(&key) { continue }
+            } else if self.tree_manifest(&tree).is_err() { continue }
             out.push(Commit::from(&commit));
             if out.len() >= limit.min(200) { break }
         }
         Ok(out)
     }
 
-    fn document_key(&self, tree: &git2::Tree<'_>, entries: &BTreeMap<String, Metadata>, document: &str,
-        asset_paths: &mut HashMap<Oid, BTreeSet<String>>) -> Result<Option<DocumentKey>> {
-        let Some((path, meta)) = entries.iter().find(|(_, meta)| meta.id == document) else { return Ok(None) };
-        let Ok(entry) = tree.get_path(Path::new(path)) else { return Ok(None) };
-        let paths = match asset_paths.entry(entry.id()) {
+    fn document_key(&self, tree: &git2::Tree<'_>, history: &mut DocumentHistory<'_>) -> Result<Option<DocumentKey>> {
+        let Ok(entry) = tree.get_path(Path::new(&history.path)) else { return Ok(None) };
+        let Some(manifest) = tree.get_name(MANIFEST) else { return Ok(None) };
+        // A parent is usually the next commit in the walk. Validate each manifest once,
+        // retaining just this UUID's metadata rather than a full index per revision.
+        if history.manifests.len() >= 64 { history.manifests.clear(); }
+        let metadata = history.manifests.entry(manifest.id()).or_insert_with(|| {
+            let blob = self.repo.find_blob(manifest.id()).ok()?;
+            let mut shared = Manifest::parse(blob.content()).ok()?;
+            shared.notes.retain(|n| n.id == history.id);
+            shared.trash.retain(|n| n.id == history.id);
+            let meta = manifest_entries(shared).remove(&history.path)?;
+            serde_json::to_string(&meta).ok()
+        });
+        let Some(metadata) = metadata else { return Ok(None) };
+        let paths = match history.asset_paths.entry(entry.id()) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::hash_map::Entry::Vacant(slot) => slot.insert(self.note_assets(entry.id())?),
         };
         let assets = paths.iter().map(|path| (path.clone(), tree.get_path(Path::new(path)).ok().map(|asset| asset.id()))).collect();
-        Ok(Some(DocumentKey { body: entry.id(), path: path.clone(), metadata: serde_json::to_string(meta)?, assets }))
+        Ok(Some(DocumentKey { body: entry.id(), metadata: metadata.clone(), assets }))
     }
 
     pub fn revision(&self, commit: &str, document: &str) -> Result<String> {
@@ -839,7 +861,11 @@ pub(crate) fn safe_path(root: &Path, path: &str) -> Result<PathBuf> {
 struct Metadata { id: String, extra: BTreeMap<String, serde_json::Value> }
 
 #[derive(PartialEq, Eq)]
-struct DocumentKey { body: Oid, path: String, metadata: String, assets: BTreeMap<String, Option<Oid>> }
+struct DocumentKey { body: Oid, metadata: String, assets: BTreeMap<String, Option<Oid>> }
+
+struct DocumentHistory<'a> {
+    id: &'a str, path: String, manifests: HashMap<Oid, Option<String>>, asset_paths: HashMap<Oid, BTreeSet<String>>,
+}
 
 fn manifest(bytes: &[u8]) -> Result<BTreeMap<String, Metadata>> {
     Ok(manifest_entries(Manifest::parse(bytes)?))

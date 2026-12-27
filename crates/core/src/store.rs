@@ -297,9 +297,13 @@ impl Drop for WriteLock {
 /// A batch of writes (`Store::batch`): the lock is held throughout and the
 /// index is written once at the end, not once per document.
 #[derive(Default)]
-struct Batch { lock: Option<WriteLock>, depth: u32, index: std::cell::Cell<bool>, dirs: std::cell::RefCell<Vec<PathBuf>> }
+struct Batch {
+    lock: Option<WriteLock>, depth: u32, index: std::cell::Cell<bool>, dirs: std::cell::RefCell<Vec<PathBuf>>,
+    imports: HashMap<PathBuf, String>,
+    linked: Vec<(PathBuf, String, Arc<String>)>,
+}
 
-enum DocWrite<'a> { Save, Restore(Option<&'a Document>) }
+enum DocWrite<'a> { Create, Save, Restore(Option<&'a Document>) }
 
 pub const INTERNAL: &str = ".otter";
 pub const IMAGE: &str = "Images";
@@ -758,10 +762,11 @@ impl Store {
         anyhow::ensure!(self.batch.depth > 0, "没有进行中的批量写入");
         self.batch.depth -= 1;
         if self.batch.depth > 0 { return Ok(()); }
+        let links = self.relink_imports();
         let lock = self.batch.lock.take();
         let result = self.sync_batch_dirs().and_then(|()| if self.batch.index.take() { self.save_index() } else { Ok(()) });
         drop(lock);
-        result
+        result.and(links)
     }
 
     /// Persist directory entries before publishing metadata that names them.
@@ -916,27 +921,25 @@ impl Store {
     pub fn forget_loaded(&self, id: &str) { self.loaded.borrow_mut().remove(id); self.loaded_titles.borrow_mut().remove(id); }
 
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
-        Ok(self.save_for_edit(id, doc)?.0)
+        let _lock = self.begin_write()?;
+        Ok(self.write_doc(id, doc, DocWrite::Save)?.0)
     }
 
     /// Return the saved document when its asset references were rewritten.
     pub fn save_for_edit(&mut self, id: &str, doc: &Document) -> Result<(Meta, Option<Document>)> {
         let _lock = self.begin_write()?;
-        self.save_in(id, doc, None)
+        anyhow::ensure!(self.loaded.borrow().contains_key(id), "编辑基线已失效，请重新载入磁盘版本");
+        self.write_doc(id, doc, DocWrite::Save)
     }
 
-    /// Save under the write lock. A new id becomes a DocxXML file in Notes/.
-    fn save_in(&mut self, id: &str, doc: &Document, parent: Option<&str>) -> Result<(Meta, Option<Document>)> {
-        anyhow::ensure!(!self.trash.contains_key(id), "回收站文档恢复后才能编辑");
-        let new = !self.index.contains_key(id);
-        if new {
-            let t = now();
-            let rel = self.uuid_rel(NOTES, id, "xml")?;
-            let order = self.new_child_order(parent)?;
-            self.index.insert(id.to_string(), Meta { created: t, modified: t, rel, order, name: Some(doc.title.text.clone()), parent: parent.map(str::to_string), ..Default::default() });
-        }
-        let r = self.write_doc(id, doc, DocWrite::Save);
-        if r.is_err() && new { self.index.remove(id); }
+    fn create_in(&mut self, id: &str, doc: &Document, parent: Option<&str>) -> Result<(Meta, Option<Document>)> {
+        anyhow::ensure!(!self.index.contains_key(id) && !self.trash.contains_key(id), "文档 UUID 已存在");
+        let t = now();
+        let rel = self.uuid_rel(NOTES, id, "xml")?;
+        let order = self.new_child_order(parent)?;
+        self.index.insert(id.to_string(), Meta { created: t, modified: t, rel, order, name: Some(doc.title.text.clone()), parent: parent.map(str::to_string), ..Default::default() });
+        let r = self.write_doc(id, doc, DocWrite::Create);
+        if r.is_err() { self.index.remove(id); }
         r
     }
 
@@ -949,21 +952,22 @@ impl Store {
     }
 
     fn write_doc(&mut self, id: &str, doc: &Document, mode: DocWrite<'_>) -> Result<(Meta, Option<Document>)> {
+        anyhow::ensure!(!self.trash.contains_key(id), "回收站文档恢复后才能编辑");
+        anyhow::ensure!(self.index.contains_key(id), "文档不存在");
         crate::model::Table::check_blocks(&doc.blocks)?;
         if let Some(meta) = self.index.get(id)
             && let Some(expected) = self.loaded_titles.borrow().get(id) {
             let current = meta.name.as_deref().unwrap_or_default();
             anyhow::ensure!(current == expected || current == doc.title.text.trim(), "文档标题已被另一个实例修改，请重新载入磁盘版本");
         }
-        let disk = std::fs::read_to_string(self.path(id));
-        let disk = if matches!(mode, DocWrite::Restore(_)) { Some(disk?) } else { disk.ok() };
+        let disk = if matches!(mode, DocWrite::Create) { None } else { Some(std::fs::read_to_string(self.path(id)).context("无法读取文档")?) };
+        // Reject stale writes before normalizing assets can create any files.
+        if let Some(previous) = self.loaded.borrow().get(id) && let Some(text) = &disk {
+            anyhow::ensure!(text == previous.as_str() || *text == self.serialize_doc(id, doc), "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本");
+        }
         let owned = self.with_owned_assets(id, doc)?;
         let doc = owned.as_ref();
         let xml = self.serialize_doc(id, doc);
-        if let Some(previous) = self.loaded.borrow().get(id) {
-            let disk = disk.as_deref().ok_or_else(|| anyhow::anyhow!("无法读取文档"))?;
-            anyhow::ensure!(disk == previous.as_str() || disk == xml, "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本");
-        }
         let same = disk.as_deref() == Some(xml.as_str());
         let restore_backup = if let DocWrite::Restore(live) = mode {
             let live = if let Some(live) = live {
@@ -974,7 +978,6 @@ impl Store {
             let saved = disk.as_deref().map(|text| self.snapshot_text(id, text)).transpose()?;
             let previous = live.as_deref().filter(|s| *s != xml).or_else(|| saved.as_deref().filter(|s| *s != xml));
             if let Some(previous) = previous {
-                anyhow::ensure!(previous.len() as u64 <= crate::versions::LIBRARY_BUDGET, "正文超过版本历史大小限制，无法备份当前版本");
                 crate::versions::write_snapshot(&self.history_base(), id, || Ok(previous.into()), crate::time::now_ms(), true)?
             } else { None }
         } else { None };
@@ -1022,7 +1025,7 @@ impl Store {
         let id = uuid::Uuid::new_v4().to_string();
         let _lock = self.begin_write()?;
         self.validate_parent(None, parent)?;
-        self.save_in(&id, doc, parent)?;
+        self.create_in(&id, doc, parent)?;
         self.record_file_change(&id, None);
         Ok(id)
     }
@@ -1149,12 +1152,65 @@ impl Store {
 
     /// `import` under `parent`.
     pub fn import_into(&mut self, path: &std::path::Path, parent: Option<&str>) -> Result<String> {
+        let source = std::path::absolute(path)?;
         let xml = std::fs::read_to_string(path)?;
         let doc = docxml::parse(&xml)?;
         let id = uuid::Uuid::new_v4().to_string();
         let base = path.parent().map(|p| if p.ends_with(NOTES) { p.parent().unwrap_or(p) } else { p });
         self.import_document(&id, &doc, base, parent)?;
+        if self.batch.depth > 0 {
+            if !doc.doc_links().is_empty() {
+                self.batch.linked.push((source.clone(), id.clone(), self.loaded.borrow()[&id].clone()));
+            }
+            self.batch.imports.entry(source).or_insert_with(|| id.clone());
+        }
         Ok(id)
+    }
+
+    // Only successful imports get new targets. Resolve forward links and cycles
+    // once under the batch lock, before publishing the manifest.
+    fn relink_imports(&mut self) -> Result<()> {
+        let imports = std::mem::take(&mut self.batch.imports);
+        let mut result = Ok(());
+        for (source, id, initial) in std::mem::take(&mut self.batch.linked) {
+            if let Err(e) = self.relink_import(&imports, &source, &id, &initial) {
+                self.warnings.push(format!("更新导入文档链接失败：{}：{e}", source.display()));
+                if result.is_ok() { result = Err(e); }
+            }
+        }
+        result
+    }
+
+    fn relink_import(&mut self, imports: &HashMap<PathBuf, String>, source: &Path, id: &str, initial: &str) -> Result<()> {
+        let Some(dir) = source.parent() else { return Ok(()) };
+        if !self.index.contains_key(id) { return Ok(()) }
+        let mut doc = docxml::parse(initial)?;
+        let mut changed = false;
+        layout::each_inline(&mut doc, &mut |i| {
+            let Some(link) = i.doc_link() else { return };
+            let href = docxml::doc_link_href(&i.xml).unwrap_or_else(|| format!("{}.xml", link.id));
+            let Some(href) = href.split(['#', '?']).next().filter(|p| !p.contains("://")) else { return };
+            let mut target = dir.to_path_buf();
+            for part in Path::new(&href.replace('\\', "/")).components() {
+                match part {
+                    std::path::Component::Normal(name) => target.push(name),
+                    std::path::Component::CurDir => {}
+                    std::path::Component::ParentDir if target.pop() => {}
+                    _ => return,
+                }
+            }
+            let Some(to) = imports.get(&target).filter(|to| self.index.contains_key(*to)) else { return };
+            *i = docxml::to_inline(crate::model::InlineKind::DocLink(crate::model::InlineDocLink { id: to.clone(), title: link.title.clone() }));
+            changed = true;
+        });
+        if !changed { return Ok(()) }
+        let path = self.path(id);
+        anyhow::ensure!(std::fs::read(&path)? == initial.as_bytes(), "导入的文档已被修改，未覆盖磁盘内容");
+        let xml = self.serialize_doc(id, &doc);
+        self.write_file(&path, xml.as_bytes())?;
+        self.loaded.borrow_mut().insert(id.to_string(), xml.into());
+        self.parsed.remove(id);
+        Ok(())
     }
 
     /// Import a parsed document with a fresh UUID, resolving assets from its source directory.
@@ -1180,7 +1236,7 @@ impl Store {
             let doc = prepared.borrow();
             crate::model::Table::check_blocks(&doc.blocks)?;
             let doc = assets::normalize_assets_at(&self.root, id, doc, false, source_dir)?;
-            self.save_in(id, &doc, parent)?;
+            self.create_in(id, &doc, parent)?;
             Ok(())
         })();
         // A body already published to Notes can be adopted on the next open.

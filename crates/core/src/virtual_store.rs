@@ -146,8 +146,14 @@ impl Store {
             };
             let title = doc.title.text.clone();
             let rel = format!("{NOTES}/{id}.xml");
-            if let std::borrow::Cow::Owned(doc) = assets::normalize_assets(&self.root, &id, &doc, false)? {
-                write_atomic(&entry.path(), docxml::serialize(&doc).as_bytes())?;
+            match assets::normalize_assets(&self.root, &id, &doc, false) {
+                Ok(std::borrow::Cow::Owned(doc)) => write_atomic(&entry.path(), docxml::serialize(&doc).as_bytes())?,
+                Ok(_) => {}
+                Err(error) => {
+                    let warning = format!("无法收录正文 {name}：{error}");
+                    if !self.warnings.contains(&warning) { self.warnings.push(warning); }
+                    continue;
+                }
             }
             if rel != format!("{NOTES}/{name}") {
                 let to = self.uuid_rel(NOTES, &id, "xml")?;
@@ -187,7 +193,7 @@ impl Store {
         for (id, state) in before {
             self.forget_loaded(&id);
             crate::versions::move_to_trash(&self.history_base(), &id);
-            self.record_file_change(&id, state);
+            self.record_delta(&id, state, self.trash.get(&id).cloned());
         }
         Ok(())
     }

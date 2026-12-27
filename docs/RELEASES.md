@@ -41,7 +41,7 @@ macOS 打包版在有对应架构的签名更新清单时显示「更新并重�
 1. 递增版本号。如有升级注意事项等补充说明，可写入 `docs/releases/<版本号>.md`。
 2. 运行 `scripts/check.sh`，提交并推送到 `main`，保持工作区干净。
 3. `main` 收到包含 `VERSION` 变动的推送后，`.github/workflows/release.yml` 校验版本文件，并构建和检查该次推送对应提交的六个安装包。
-4. 打包成功后，发布任务为实际构建的提交创建 `v<版本号>` tag，校验安装包，再发布为正式 Release（`prerelease=false`）并标记为 Latest。已有 tag 只有指向同一提交时才会复用。
+4. 打包成功后，发布任务为实际构建的提交创建 `v<版本号>` tag，校验安装包，再发布为正式 Release（`prerelease=false`）。已有 tag 只有指向同一提交时才会复用。发布前会重新比较已公开的正式版，补发旧版本时保留较新版本的 Latest 标记。
 
 推送 tag、推送其他分支或向 `main` 推送未改动 `VERSION` 的提交，均不触发 Release 构建。CI 工作流保留手动验证入口。手动运行 Release 时选择 `main`，默认创建 tag 和验证过的草稿，勾选 `publish` 才公开。
 
@@ -70,7 +70,7 @@ git push origin <build-sha>:refs/tags/v<version>
 
 macOS 手动安装可打开 DMG，把 Otter 拖入 Applications。应用内更新继续使用 ZIP。GitHub 构建的 macOS 应用使用 ad-hoc 签名，跳过 Apple 公证，Windows 安装包未签名。每个安装包附带 SHA-256 校验文件，共 12 项资产，带两份签名清单时共 14 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
 
-各平台在打包前运行完整检查，发布任务复用同一提交的检查结果。发布任务创建 tag 和草稿、上传资产，然后逐项比较 GitHub 返回的资产名称、大小和 SHA-256。校验通过后公开为正式 Release 并标记 Latest，再复核发布状态与资产信息。只有在恢复完整草稿且它与本次构建产物不同时，脚本才会回下载草稿原包。写权限集中在最终发布任务。
+各平台在打包前运行完整检查，发布任务复用同一提交的检查结果。发布任务创建 tag 和草稿、上传资产，然后逐项比较 GitHub 返回的资产名称、大小和 SHA-256。校验通过后公开为正式 Release，若没有更高版本则标记 Latest，再复核发布状态与资产信息。只有在恢复完整草稿且它与本次构建产物不同时，脚本才会回下载草稿原包。写权限集中在最终发布任务。
 
 ### 本地构建 macOS 安装包
 
@@ -83,6 +83,8 @@ SIGNING_IDENTITY=- MACOS_TARGET=universal scripts/release.sh
 ```
 
 默认输出到 `dist-release/`，用 `RELEASE_OUT` 可指定其他目录。单独构建 Intel 或 Apple Silicon 版时分别设置 `MACOS_TARGET=x86_64-apple-darwin` 或 `MACOS_TARGET=aarch64-apple-darwin`。Universal 版合并两个架构，调试符号按架构归档。现有 Sparkle 清单只发布单架构 ZIP，Universal 版使用手动更新。
+
+使用 Developer ID 的 `scripts/package.sh [expected-version]` 只替换 `dist/Otter.app` 和本次版本的 DMG、校验文件。可选参数用于核对 `VERSION`。该脚本与 `scripts/package-windows.ps1` 都通过 Python 3 读取本次 Cargo 构建报告中的程序路径，支持自定义 `CARGO_TARGET_DIR`。
 
 `scripts/release.sh` 和 `scripts/package.sh` 都调用 `scripts/dmg.py`。Homebrew 的 `create-dmg` 只创建可写镜像，缺少工具时改用 `hdiutil`。两条路径都复制 `Resources/dmg.svg` 到卷内的 `.background/install.svg`，用卷名 `Otter <version>` 和卷内文件信息更新 `Resources/dmg.DS_Store` 模板中的背景 Alias。构建无需 Finder 或 AppleScript。
 

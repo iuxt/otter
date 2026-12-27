@@ -22,7 +22,7 @@ impl Store {
     }
 
     /// Adopt a completed worker's tree and parse cache, keeping open editors'
-    /// conflict baselines and attachment copies in this handle.
+    /// conflict baselines even if a peer temporarily trashed a document.
     pub fn receive_tree(&mut self, writer: Self) {
         assert_eq!(self.root, writer.root);
         self.index = writer.index; self.trash = writer.trash; self.manifest = writer.manifest;
@@ -30,8 +30,6 @@ impl Store {
         self.parsed = writer.parsed;
         self.parsed_disk = writer.parsed_disk;
         self.warnings.extend(writer.warnings);
-        self.loaded.get_mut().retain(|id, _| self.index.contains_key(id));
-        self.loaded_titles.get_mut().retain(|id, _| self.index.contains_key(id));
     }
 
     pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }

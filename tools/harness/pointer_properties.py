@@ -38,7 +38,7 @@ def fixture(name, target):
         "theme": "craft", "appearance": "light", "english": True, "quick_hotkey": False, "remote_images": False,
     }))
     xml = '<title>Pointer property regression</title>\n<p>CARET_ANCHOR</p>\n'
-    xml += ''.join(f'<p>Anchor {i:02d}: Before target paragraph</p>\n' for i in range(20))
+    xml += ''.join(f'<p>Anchor {i:02d}: Before target paragraph</p>\n' for i in range(19))
     xml += target + '\n'
     xml += ''.join(f'<p>After target paragraph {i:02d}</p>\n' for i in range(40))
     (source / "Notes" / (doc_id + ".xml")).write_text(xml)
@@ -82,7 +82,7 @@ def same_doc(folder, expected, saved=None):
 
 def setup(activate=""):
     return ("key cmd-f\ntype CARET_ANCHOR\nkey escape\nkey left\n"
-            "wheel 1100 500 700\nwait 500\n" + activate
+            "wait 300\nwheel 1100 500 700\nwait 500\n" + activate
             + "move 1150 820\nwait 200\nshot before\n")
 
 
@@ -215,8 +215,8 @@ def countdown_date(expected, saved):
 
 
 count_hover = 'move 1000 340\nwait 200\n'
-count_color = count_hover + 'move 1112 304\nwait 250\nclick 916 342\n'
-count_settings = count_hover + 'click 1080 304\nwait 250\nclick 448 382\nkey cmd-a\ntype 1\nkey tab\nclick 852 567\n'
+count_color = count_hover + 'move 1112 339\nwait 250\nclick 916 377\n'
+count_settings = count_hover + 'click 1080 339\nwait 250\nclick 448 382\nkey cmd-a\ntype 1\nkey tab\nclick 852 567\n'
 cell_select = 'move 450 332\nwait 200\nclick 465 307\nwait 250\n'
 cell_align = 'click 465 270\nwait 250\n'
 cell_bg = 'click 354 270\nwait 250\n'
@@ -227,8 +227,8 @@ specs = {
     'image_center': (image, image_select, 'click 537 281\n', attribute('img', 'align', 'center'), 'atomic', True),
     'image_right': (image, image_select, 'click 569 281\n', attribute('img', 'align', 'right'), 'atomic', True),
     'image_left': (image.replace('align="left"', 'align="center"'), 'click 740 350\nwait 300\n', 'click 749 281\n', attribute('img', 'align', 'left'), 'atomic', True),
-    'file_preview': (file_card, file_select, 'click 631 301\n', attribute('figure', 'view-type', 'Preview'), 'atomic', True),
-    'file_card': (file_card.replace('Card', 'Preview'), file_select, 'click 793 229\n', attribute('figure', 'view-type', 'Card'), 'atomic', True),
+    'file_preview': (file_card, file_select, 'click 631 266\n', attribute('figure', 'view-type', 'Preview'), 'atomic', True),
+    'file_card': (file_card.replace('Card', 'Preview'), file_select, 'click 793 194\n', attribute('figure', 'view-type', 'Card'), 'atomic', True),
     'callout_text': (callout, '', palette_open+'click 700 350\n', attribute('callout', 'text-color', 'red'), 'anchor', True),
     'callout_border': (callout, '', palette_open+'click 804 408\n', attribute('callout', 'border-color', 'blue'), 'anchor', True),
     'callout_fill': (callout, '', palette_open+'click 804 465\n', attribute('callout', 'background-color', 'light-blue'), 'anchor', True),
@@ -253,7 +253,7 @@ specs.update({
     'table_bottom': (table, cell_select, cell_align+'click 490 486\n', cell_attribute('vertical-align', 'bottom'), 'cell', True),
     'table_top': (table.replace('<td>', '<td vertical-align="middle">'), cell_select, cell_align+'click 490 422\n', cell_attribute('vertical-align', None), 'cell', True),
     'table_bg_reset': (table.replace('<td>', '<td background-color="light-blue">'), cell_select, cell_bg+'click 460 410\n', cell_attribute('background-color', None), 'cell', True),
-    'countdown_date': (countdown.replace('/>', ' date="2030-01-01" time="16:00"/>'), '', count_hover+'click 1080 304\nwait 250\nclick 350 458\nclick 852 567\n', countdown_date, 'anchor', False),
+    'countdown_date': (countdown.replace('/>', ' date="2030-01-01" time="16:00"/>'), '', count_hover+'click 1080 339\nwait 250\nclick 350 458\nclick 852 567\n', countdown_date, 'anchor', False),
 })
 
 

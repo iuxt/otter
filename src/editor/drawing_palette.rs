@@ -64,7 +64,7 @@ impl DrawingEditor {
             Import => self.import(w,cx), Find => self.start_find(w,cx), Library => self.panel = Some(Panel::Library), Help => self.panel = Some(Panel::Help),
             Dark => self.dark_canvas = !self.dark_canvas, Grid => self.toggle_grid(cx), Snap => self.objects_snap = !self.objects_snap,
             Zen => self.zen = !self.zen, View => { self.view_only = !self.view_only; self.selection.clear(); },
-            Undo => self.history(false,cx), Redo => self.history(true,cx), Duplicate => self.duplicate(cx), Delete => self.delete(cx),
+            Undo => self.history(false,w,cx), Redo => self.history(true,w,cx), Duplicate => self.duplicate(cx), Delete => self.delete(cx),
             Wrap => self.toggle_text_binding(w,cx), Group => self.group_selection(false,cx), Ungroup => self.group_selection(true,cx),
             Lock => self.lock_selection(cx), Copy => self.copy_selection(false,cx), Paste => self.paste_selection(w,cx),
             Svg => self.copy_formatted(true,cx), Text => self.copy_formatted(false,cx), Link => self.open_link_editor(w,cx),

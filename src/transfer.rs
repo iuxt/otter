@@ -850,13 +850,22 @@ mod tests {
 
         let full = tmp.join("full.md");
         assert_eq!(write_markdown_export(&root, &doc, &[], &full, true).unwrap(), 0);
-        let md = std::fs::read_to_string(full).unwrap();
+        let md = std::fs::read_to_string(&full).unwrap();
         assert!(md.contains(&format!("![Excalidraw](full.assets/{stem}.png)")));
         assert!(md.contains(&format!("[Excalidraw](full.assets/{stem}.excalidraw)")));
         assert_eq!(std::fs::read(tmp.join(format!("full.assets/{stem}.excalidraw"))).unwrap(), scene);
         let png = std::fs::read(tmp.join(format!("full.assets/{stem}.png"))).unwrap();
         assert_eq!(image::load_from_memory(&png).unwrap().into_rgba8().get_pixel(120, 120).0, [26, 43, 60, 255]);
         assert_eq!(std::fs::read_dir(root.join("Drawings")).unwrap().count(), 1);
+        let mut other = crate::store::Store::open_at(tmp.join("import")).unwrap();
+        let id = super::import_markdown(&mut other, &full, None, None).unwrap();
+        let parsed = other.load(&id).unwrap();
+        let imported = parsed.blocks.iter().find_map(|b| match &b.kind { BlockKind::Drawing(d) => Some(d), _ => None }).unwrap();
+        assert!(std::path::Path::new(&imported.source).starts_with(std::path::Path::new("Drawings").join(&id)));
+        let saved = std::fs::read(tmp.join("import").join(&imported.source)).unwrap();
+        let data: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(data["appState"]["viewBackgroundColor"], "#1a2b3c");
+        assert_eq!(data["type"], "excalidraw");
         std::fs::remove_dir_all(tmp).unwrap();
     }
 

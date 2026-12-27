@@ -98,6 +98,58 @@ fn failed_commit_keeps_head_and_index_for_retry() {
 }
 
 #[test]
+fn reviewed_commit_rejects_changed_index_head_or_all_files_without_redeciding_scope() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let a = store.create_from(&doc("A")).unwrap(); let b = store.create_from(&doc("B")).unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let head = repo.head_oid();
+    let (pa, pb) = (format!("Notes/{a}.xml"), format!("Notes/{b}.xml"));
+    for path in [&pa, &pb] { std::fs::write(lib.0.join(path), "<p>changed</p>").unwrap(); }
+    let all = repo.status().unwrap().commit_plan().unwrap();
+    store.git_stage(&pa, true).unwrap();
+    let staged = repo.status().unwrap().commit_plan().unwrap();
+    let mut peer = store.tree_writer();
+    let mut restored = BTreeSet::new();
+    assert!(store.git_commit_reviewed("all", all.clone(), &mut restored).is_err());
+    peer.git_stage_all(false).unwrap();
+    assert!(store.git_commit_reviewed("A", staged.clone(), &mut restored).is_err());
+    peer.git_stage(&pb, true).unwrap();
+    assert!(store.git_commit_reviewed("A", staged.clone(), &mut restored).is_err());
+    assert_eq!(repo.head_oid(), head);
+    assert!(repo.status().unwrap().visible_changes().any(|c| c.path == pb && c.staged));
+    peer.git_stage_all(false).unwrap();
+    std::fs::write(lib.0.join(&pb), "<p>later</p>").unwrap();
+    assert!(store.git_commit_reviewed("all", all, &mut restored).is_err());
+    peer.git_stage(&pa, true).unwrap();
+    let committed = store.git_commit_reviewed("A", staged.clone(), &mut restored).unwrap().unwrap();
+    assert!(repo.revision(&committed, &a).unwrap().contains("changed"));
+    assert!(!repo.revision(&committed, &b).unwrap().contains("later"));
+    assert!(store.git_commit_reviewed("old HEAD", staged, &mut restored).is_err());
+    assert!(restored.is_empty());
+}
+
+#[test]
+fn single_path_staging_does_not_read_or_cache_other_assets() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let id = store.create_from(&doc("A")).unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let path = format!("Notes/{id}.xml");
+    std::fs::write(lib.0.join(&path), "<p>changed</p>").unwrap();
+    let dir = lib.0.join("Files"); std::fs::create_dir_all(&dir).unwrap();
+    let bytes = b"unrelated attachment";
+    std::fs::write(dir.join("other.bin"), bytes).unwrap();
+    let lfs = lfs::Lfs::new(repo.repo.path());
+    let pointer = Pointer::of(bytes);
+    store.git_stage(&path, true).unwrap();
+    assert!(lfs.read(&pointer).is_err());
+    std::fs::write(dir.join("missing.bin"), Pointer::of(b"not here").text()).unwrap();
+    store.git_stage("Files/other.bin", true).unwrap();
+    assert_eq!(lfs.read(&pointer).unwrap(), bytes);
+    assert!(store.git_stage("Files/missing.bin", true).is_err());
+    assert!(store.git_commit("incomplete").is_err());
+}
+
+#[test]
 fn staged_commits_keep_the_snapshot_and_leave_other_changes_uncommitted() {
     let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
     let first = store.create_from(&doc("First")).unwrap(); let second = store.create_from(&doc("Second")).unwrap();
@@ -498,6 +550,29 @@ fn commits_reject_cross_document_assets_in_inline_files_and_links() {
     let error = repo.prepare_pull(repo.config().unwrap(), incoming, None, &Auth::default()).err().unwrap();
     assert!(error.to_string().contains("不属于该文档"));
     assert_eq!(repo.head_oid(), head.id());
+}
+
+#[test]
+fn document_history_can_be_cancelled_between_unrelated_commits() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let id = store.create_from(&doc("Read")).unwrap();
+    let other = store.create_from(&doc("Other")).unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let first = repo.commit("initial").unwrap().unwrap();
+    for title in ["one", "two", "three"] {
+        store.rename(&other, title).unwrap();
+        repo.commit(title).unwrap().unwrap();
+    }
+    let checks = std::cell::Cell::new(0);
+    let stopped = Store::git_versions_at(&lib.0, &id, || {
+        checks.set(checks.get() + 1);
+        checks.get() < 3
+    }).unwrap();
+    assert_eq!(checks.get(), 3);
+    assert!(stopped.is_empty());
+    let full = store.git_versions(&id).unwrap();
+    assert_eq!(full.len(), 1);
+    assert!(full[0].name.ends_with(&first));
 }
 
 #[test]

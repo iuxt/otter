@@ -23,13 +23,21 @@ impl Store {
     }
 
     pub fn git_commit_restoring(&mut self, message: &str, restored: &mut BTreeSet<String>) -> Result<Option<String>> {
-        let _lock = self.begin_write()?;
-        let repo = crate::git::LibraryRepo::open(&self.root)?;
-        self.commit_restoring(&repo, message, restored)
+        self.git_commit_scope(message, crate::git::CommitScope::Auto, restored)
     }
 
-    fn commit_restoring(&mut self, repo: &crate::git::LibraryRepo, message: &str, restored: &mut BTreeSet<String>) -> Result<Option<String>> {
-        let result = repo.commit_changes(message, crate::git::CommitScope::Auto, restored);
+    pub fn git_commit_reviewed(&mut self, message: &str, plan: crate::git::CommitPlan, restored: &mut BTreeSet<String>) -> Result<Option<String>> {
+        self.git_commit_scope(message, crate::git::CommitScope::Reviewed(plan), restored)
+    }
+
+    fn git_commit_scope(&mut self, message: &str, scope: crate::git::CommitScope, restored: &mut BTreeSet<String>) -> Result<Option<String>> {
+        let _lock = self.begin_write()?;
+        let repo = crate::git::LibraryRepo::open(&self.root)?;
+        self.commit_restoring(&repo, message, scope, restored)
+    }
+
+    fn commit_restoring(&mut self, repo: &crate::git::LibraryRepo, message: &str, scope: crate::git::CommitScope, restored: &mut BTreeSet<String>) -> Result<Option<String>> {
+        let result = repo.commit_changes(message, scope, restored);
         for (id, meta) in &self.index {
             if restored.contains(&meta.rel) { self.parsed.remove(id); self.forget_loaded(id); }
         }
@@ -40,7 +48,7 @@ impl Store {
         let lock = self.begin_write()?;
         let repo = crate::git::LibraryRepo::open(&self.root)?;
         repo.check_sync_branch()?;
-        let committed = self.commit_restoring(&repo, message, restored)?.is_some();
+        let committed = self.commit_restoring(&repo, message, crate::git::CommitScope::Auto, restored)?.is_some();
         let mut integrated = false;
         let sync = (|| {
             integrated = repo.integrate_for_push(auth)?;
@@ -74,7 +82,11 @@ impl Store {
     }
 
     pub fn git_versions(&self, id: &str) -> Result<Vec<crate::versions::Version>> {
-        crate::git::LibraryRepo::open(&self.root)?.history(Some(id), 80).map(|commits| commits.into_iter().map(|c| {
+        Self::git_versions_at(&self.root, id, || true)
+    }
+
+    pub fn git_versions_at(root: &Path, id: &str, current: impl Fn() -> bool) -> Result<Vec<crate::versions::Version>> {
+        crate::git::LibraryRepo::open(root)?.history_while(Some(id), 80, current).map(|commits| commits.into_iter().map(|c| {
             let ms = c.time.max(0) as u64 * 1000;
             crate::versions::Version { name: format!("git:{ms}-{}", c.id), ms, size: 0, label: Some(format!("Git · {}", c.message)) }
         }).collect())

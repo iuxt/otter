@@ -78,6 +78,10 @@ pub(super) struct DrawingScene {
     original: HashMap<String, (Map<String, Value>, Map<String, Value>)>,
 }
 
+pub(super) fn image_ids(scene: &Scene) -> impl Iterator<Item = &str> {
+    scene.non_deleted().filter_map(|e| if let Element::Image(i) = e { i.file_id.as_deref() } else { None })
+}
+
 fn element_points(element: &mut Element) -> Option<&mut Vec<Point>> {
     match element {
         Element::Line(l) => Some(&mut l.linear.points),
@@ -348,7 +352,12 @@ impl DrawingScene {
     }
 
     pub(super) fn retain_used_files(&mut self) {
-        let used: HashSet<_> = self.scene.non_deleted().filter_map(|e| if let Element::Image(i) = e { i.file_id.as_deref() } else { None }).collect();
+        self.retain_files_for_history(std::iter::empty());
+    }
+
+    pub(super) fn retain_files_for_history<'a>(&mut self, history: impl Iterator<Item = &'a Scene>) {
+        let mut used: HashSet<_> = image_ids(&self.scene).collect();
+        for scene in history { used.extend(image_ids(scene)); }
         self.files.retain(|id, _| used.contains(id.as_str()));
         if let Some(Value::Object(files)) = self.template.get_mut("files") { files.retain(|id, _| used.contains(id.as_str())); }
     }
@@ -403,7 +412,7 @@ impl DrawingScene {
             }
         }
         if let Some(files) = template.get_mut("files").filter(|f| !f.is_null()) {
-            let used: HashSet<_> = result.scene.non_deleted().filter_map(|e| match e { Element::Image(i) => i.file_id.as_deref(), _ => None }).collect();
+            let used: HashSet<_> = image_ids(&result.scene).collect();
             if let Value::Object(map) = files { map.retain(|id, _| used.contains(id.as_str())); }
             let mut files: HashMap<String, BinaryFileData> = serde_json::from_value(files.clone())?;
             ensure!(files.len() <= MAX_IMAGES, SceneLimit::Images);
@@ -854,7 +863,13 @@ mod tests {
         assert_eq!(raster.get_pixel(raster.width() / 2, raster.height() / 2).0, [0, 0, 255, 255]);
         let mut doc = DrawingScene::load(&doc.json().unwrap()).unwrap();
         assert_eq!(doc.files.len(), 1);
-        doc.scene.elements.clear(); doc.retain_used_files();
+        let undo = doc.scene.clone();
+        doc.scene.elements.clear(); doc.retain_files_for_history(std::iter::once(&undo));
+        assert_eq!(doc.files.len(), 1);
+        assert!(DrawingScene::load(&doc.json().unwrap()).unwrap().files.is_empty());
+        doc.scene = undo;
+        assert_eq!(DrawingScene::load(&doc.json().unwrap()).unwrap().files.len(), 1);
+        doc.scene.elements[0].base_mut().is_deleted = true; doc.retain_used_files();
         assert!(doc.files.is_empty());
         let json: Value = serde_json::from_slice(&doc.json().unwrap()).unwrap();
         assert_eq!(json["files"], json!({}));

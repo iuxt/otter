@@ -59,7 +59,7 @@ def main():
     parser.add_argument("script", type=Path)
     parser.add_argument("library", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--binary", type=Path, default=Path(__file__).resolve().parents[2] / "target/release/otter")
+    parser.add_argument("--binary", type=Path, default=os.environ.get("FDL_BIN") or Path(__file__).resolve().parents[2] / "target/release/otter")
     parser.add_argument("--timeout", type=float, default=300)
     parser.add_argument("--watch", action="append", default=[], help="library-relative file to track for identical rewrites")
     parser.add_argument("--no-blink", action="store_true", help="diagnostic control: disable caret blinking")

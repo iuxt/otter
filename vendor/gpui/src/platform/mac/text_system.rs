@@ -76,6 +76,50 @@ struct MacTextSystemState {
     /// (PingFang), as browsers do.
     oblique: collections::HashSet<FontId>,
     oblique_twins: HashMap<FontId, FontId>,
+    // Otter: one bounded reference line, never a chain of rounded deltas.
+    long_line: Option<(FontId, Pixels, String, ExactLine)>,
+}
+
+// Otter: replay native advances in their original order. Even translating
+// f64 positions can round differently at a half-ULP and change a wrap.
+unsafe extern "C" {
+    fn CTRunGetAdvances(run: core_text::run::CTRunRef, range: CFRange, advances: *mut core_graphics::geometry::CGSize);
+}
+
+#[derive(Default)]
+struct ExactLine {
+    glyphs: Vec<(FontId, ShapedGlyph, f64)>,
+    width: f64,
+    invalid: bool,
+}
+
+impl ExactLine {
+    // A splice must land on the same glyph with the same advance in both
+    // layouts. Both sides were shaped with surrounding text for kerning.
+    fn seam(&self, part: &Self, old: usize, new: usize) -> Option<(usize, usize)> {
+        let a = self.glyphs.partition_point(|(_, g, _)| g.index < old);
+        let b = part.glyphs.partition_point(|(_, g, _)| g.index < new);
+        if self.glyphs.get(a)?.1.index != old || part.glyphs.get(b)?.1.index != new { return None }
+        for i in 0..16 {
+            let (font, glyph, advance) = self.glyphs.get(a + i)?;
+            let (font2, glyph2, advance2) = part.glyphs.get(b + i)?;
+            if font != font2 || glyph.id != glyph2.id || advance != advance2 || glyph.index - old != glyph2.index - new { return None }
+        }
+        Some((a, b))
+    }
+
+    fn append(&self, runs: &mut Vec<ShapedRun>, range: std::ops::Range<usize>, offset: isize, x: &mut f64) {
+        for (font, glyph, advance) in &self.glyphs[range] {
+            if runs.last().is_none_or(|run| run.font_id != *font) {
+                runs.push(ShapedRun { font_id: *font, glyphs: Vec::new() });
+            }
+            let mut g = glyph.clone();
+            g.index = g.index.wrapping_add_signed(offset);
+            g.position.x = px(*x as f32);
+            *x += advance;
+            runs.last_mut().unwrap().glyphs.push(g);
+        }
+    }
 }
 
 /// WebKit's synthetic oblique, 14°.
@@ -94,6 +138,7 @@ impl MacTextSystem {
             zwnjs_scratch_space: Vec::new(),
             oblique: Default::default(),
             oblique_twins: HashMap::default(),
+            long_line: None,
         }))
     }
 }
@@ -501,6 +546,66 @@ impl MacTextSystemState {
     }
 
     fn layout_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
+        // Otter: only a single face and simple left-to-right scripts. Complex
+        // shaping, bidi, inline objects and style changes use the native path.
+        if let [run] = font_runs && run.len == text.len() && (38400..=524288).contains(&text.len())
+            && text.chars().all(|c| matches!(c, ' '..='~' | '\u{4e00}'..='\u{9fff}'))
+        {
+            let previous = self.long_line.take();
+            if let Some((font, size, old, line)) = &previous
+                && *font == run.font_id && *size == font_size
+                && let Some(layout) = self.edit_long_line(old, line, text, font_size, run.font_id)
+            {
+                self.long_line = previous;
+                return layout;
+            }
+            let mut line = ExactLine::default();
+            let layout = self.shape_line(text, font_size, font_runs, Some(&mut line));
+            if !line.invalid { self.long_line = Some((run.font_id, font_size, text.to_owned(), line)); }
+            return layout;
+        }
+        self.shape_line(text, font_size, font_runs, None)
+    }
+
+    // Otter: reshape a local edit with context on both sides. Use the
+    // original reference until the edit grows large or moves elsewhere.
+    fn edit_long_line(&mut self, old: &str, line: &ExactLine, text: &str, size: Pixels, font: FontId) -> Option<LineLayout> {
+        let prefix = old.bytes().zip(text.bytes()).take_while(|(a, b)| a == b).count();
+        let suffix = old.as_bytes()[prefix..].iter().rev().zip(text.as_bytes()[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
+        if old.len().max(text.len()) - prefix - suffix > 4096 { return None }
+        // CoreText disables pair kerning for very long strings. A tiny
+        // substring would silently change advances even away from the edit.
+        let start = text[..text.floor_char_boundary(prefix)].char_indices().rev().nth(12287).map_or(0, |(i, _)| i);
+        let suffix_start = text.ceil_char_boundary(text.len() - suffix);
+        let end = text[suffix_start..].char_indices().nth(12288).map_or(text.len(), |(i, _)| suffix_start + i);
+        if start == 0 && end == text.len() { return None }
+        let edited = &text[start..end];
+        let mut part = ExactLine::default();
+        let mut layout = self.shape_line(edited, size, &[FontRun { font_id: font, len: edited.len() }], Some(&mut part));
+        if part.invalid { return None }
+        let boundary = |c: char| c == ' ' || !c.is_ascii();
+        let (a, b) = if start == 0 { (0, 0) } else {
+            let ix = edited.char_indices().find(|&(i, c)| (64..256).contains(&i) && boundary(c))?.0;
+            line.seam(&part, start + ix, ix)?
+        };
+        let (c, d) = if end == text.len() {
+            (line.glyphs.len(), part.glyphs.len())
+        } else {
+            let ix = edited.char_indices().rev().find(|&(i, ch)| (64..256).contains(&(edited.len() - i)) && boundary(ch))?.0;
+            line.seam(&part, old.len() - (text.len() - start - ix), ix)?
+        };
+        if a > c || b > d { return None }
+        layout.runs.clear();
+        let mut x = 0.;
+        line.append(&mut layout.runs, 0..a, 0, &mut x);
+        part.append(&mut layout.runs, b..d, start as isize, &mut x);
+        line.append(&mut layout.runs, c..line.glyphs.len(), text.len() as isize - old.len() as isize, &mut x);
+        layout.width = px(x as f32);
+        layout.len = text.len();
+        Some(layout)
+    }
+
+    fn shape_line(&mut self, text: &str, font_size: Pixels, font_runs: &[FontRun], mut exact: Option<&mut ExactLine>) -> LineLayout {
         const ZWNJ: char = '\u{200C}';
         const ZWNJ_STR: &str = "\u{200C}";
         const ZWNJ_SIZE_16: usize = ZWNJ.len_utf16();
@@ -562,6 +667,7 @@ impl MacTextSystemState {
         let glyph_runs = line.glyph_runs();
         let mut runs = <Vec<ShapedRun>>::with_capacity(glyph_runs.len() as usize);
         let mut ix_converter = StringIndexConverter::new(text);
+        let mut advances = Vec::new();
         for run in glyph_runs.into_iter() {
             let attributes = run.attributes().unwrap();
             let font = unsafe {
@@ -590,11 +696,19 @@ impl MacTextSystemState {
                     &mut runs.last_mut().unwrap().glyphs
                 }
             };
-            for ((&glyph_id, position), &glyph_utf16_ix) in run
+            // Otter: allocate for the whole native run before asking CoreText
+            // to fill its advances. No extra calls for ordinary short lines.
+            if exact.is_some() && run.glyph_count() > 0 {
+                let count = run.glyph_count();
+                advances.resize(count as usize, core_graphics::geometry::CGSize::new(0., 0.));
+                unsafe { CTRunGetAdvances(run.as_concrete_TypeRef(), CFRange::init(0, count), advances.as_mut_ptr()); }
+            }
+            for (ix, ((&glyph_id, position), &glyph_utf16_ix)) in run
                 .glyphs()
                 .iter()
                 .zip(run.positions().iter())
                 .zip(run.string_indices().iter())
+                .enumerate()
             {
                 let mut glyph_utf16_ix = usize::try_from(glyph_utf16_ix).unwrap();
                 let r = self
@@ -617,9 +731,16 @@ impl MacTextSystemState {
                     index: ix_converter.utf8_ix,
                     is_emoji: self.is_emoji(font_id),
                 });
+                // Otter: only reuse runs for which this reproduces CoreText.
+                if let Some(line) = &mut exact {
+                    line.invalid |= line.width as f32 != position.x as f32;
+                    line.glyphs.push((font_id, glyphs.last().unwrap().clone(), advances[ix].width));
+                    line.width += advances[ix].width;
+                }
             }
         }
         let typographic_bounds = line.get_typographic_bounds();
+        if let Some(line) = exact { line.invalid |= line.width as f32 != typographic_bounds.width as f32; }
         LineLayout {
             runs,
             font_size,
@@ -788,6 +909,34 @@ mod lenient_font_attributes {
             TCFType::wrap_under_create_rule(reference)
         }
     }
+}
+
+/// Otter: compare the incremental line to a fresh native layout, including
+/// every fallback face, byte index, glyph and unwrapped position.
+#[doc(hidden)]
+pub fn check_long_line_edit(old: &str, text: &str) -> std::result::Result<(), String> {
+    let fonts = MacTextSystem::new();
+    let font_id = fonts.font_id(&crate::font(".SystemUIFont")).map_err(|e| e.to_string())?;
+    let size = px(16.);
+    let mut state = fonts.0.write();
+    state.layout_line(old, size, &[FontRun { font_id, len: old.len() }]);
+    let runs = [FontRun { font_id, len: text.len() }];
+    let got = state.layout_line(text, size, &runs);
+    if !state.long_line.as_ref().is_some_and(|(_, _, s, _)| s == old) { return Err("no incremental edit".into()) }
+    let expected = state.shape_line(text, size, &runs, None);
+    if got.len != expected.len || got.width != expected.width || got.ascent != expected.ascent
+        || got.descent != expected.descent || got.runs.len() != expected.runs.len() {
+        return Err(format!("line metrics differ: {:?} vs {:?}", got.width, expected.width));
+    }
+    for (a, b) in got.runs.iter().zip(&expected.runs) {
+        if a.font_id != b.font_id || a.glyphs.len() != b.glyphs.len() { return Err("font runs differ".into()) }
+        for (a, b) in a.glyphs.iter().zip(&b.glyphs) {
+            if a.id != b.id || a.index != b.index || a.position != b.position || a.is_emoji != b.is_emoji {
+                return Err(format!("glyph {a:?} vs {b:?}"));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Otter: CoreText's fallback copy of PingFang SC shares its PostScript

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
-"""Exercise version commands in a temporary checkout, without changing this one."""
+"""Exercise version and packaging commands in a temporary checkout."""
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+import package_binary
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ("VERSION", "Cargo.toml", "crates/core/Cargo.toml", "Cargo.lock")
@@ -28,6 +34,69 @@ class VersionTests(unittest.TestCase):
 
     def snapshot(self):
         return {name: (self.root / name).read_bytes() for name in FILES}
+
+    def artifact(self, name):
+        folder = self.root / "custom target" / "dist"
+        folder.mkdir(parents=True, exist_ok=True)
+        binary = folder / name
+        binary.write_bytes(b"new build")
+        default = self.root / "target" / "dist"
+        default.mkdir(parents=True, exist_ok=True)
+        (default / name).write_bytes(b"old build")
+        if name.endswith(".exe"):
+            binary.with_suffix(".pdb").write_bytes(b"new symbols")
+            (default / "otter.pdb").write_bytes(b"old symbols")
+        return json.dumps({"reason": "compiler-artifact", "manifest_path": str(self.root / "Cargo.toml"),
+                           "target": {"name": "otter", "kind": ["bin"]}, "executable": str(binary)})
+
+    def test_custom_cargo_output_and_matching_windows_symbols(self):
+        stage = self.root / "stage"
+        artifact = self.artifact("otter.exe")
+        with patch.object(package_binary.subprocess, "run") as cargo:
+            cargo.return_value.stdout = artifact + '\n{"reason":"build-finished","success":true}\n'
+            self.assertEqual(package_binary.stage_binary(self.root.resolve(), stage, windows=True), self.version)
+            self.assertIn("--message-format=json-render-diagnostics", cargo.call_args.args[0])
+            self.assertEqual((stage / "otter.exe").read_bytes(), b"new build")
+            self.assertEqual((stage / "otter.pdb").read_bytes(), b"new symbols")
+            for output in ["", artifact + "\n" + artifact]:
+                cargo.return_value.stdout = output
+                with self.assertRaisesRegex(ValueError, "Expected one"):
+                    package_binary.stage_binary(self.root.resolve(), stage, windows=True)
+            cargo.return_value.stdout = artifact
+            (self.root / "custom target/dist/otter.pdb").unlink()
+            with self.assertRaises(FileNotFoundError):
+                package_binary.stage_binary(self.root.resolve(), stage, windows=True)
+
+    @unittest.skipUnless(shutil.which("zsh"), "requires zsh for the macOS packaging script")
+    def test_macos_assembly_keeps_other_outputs_even_if_signing_cannot_start(self):
+        scripts = self.root / "scripts"
+        for name in ("package.sh", "package_binary.py"):
+            shutil.copyfile(ROOT / "scripts" / name, scripts / name)
+        for name in ("LICENSE", "THIRD_PARTY.md"):
+            (self.root / name).write_text("fixture")
+        (self.root / "assets/licenses").mkdir(parents=True)
+        kept = [self.root / path for path in ("dist/linux/file", "dist/windows/file", "dist/test-assets/file", "dist/Otter-older.dmg")]
+        for path in kept:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"keep")
+        # Stop before any signing, mounting or notarization.
+        for name in ("cargo", "macos-icon.sh", "codesign", "security", "spctl"):
+            stub = scripts / name
+            stub.write_text("#!/bin/sh\n" + ('cat "$ARTIFACT"\n' if name == "cargo" else "exit 17\n"))
+            stub.chmod(0o755)
+        artifact = self.root / "artifact.json"
+        artifact.write_text(self.artifact("otter"))
+        env = {**os.environ, "PATH": str(scripts) + os.pathsep + os.environ["PATH"],
+               "CODESIGN_ID": "fixture", "ARTIFACT": str(artifact), "TMPDIR": str(self.root)}
+        command = [shutil.which("zsh"), "-f", str(scripts / "package.sh")]
+        mismatch = subprocess.run([*command, "not-the-workspace-version"], cwd=self.root, env=env, capture_output=True)
+        self.assertNotEqual(mismatch.returncode, 0)
+        self.assertFalse((self.root / "dist/Otter.app").exists())
+        result = subprocess.run([*command, self.version], cwd=self.root, env=env, capture_output=True)
+        self.assertEqual(result.returncode, 17, result.stderr)
+        self.assertEqual((self.root / "dist/Otter.app/Contents/MacOS/otter").read_bytes(), b"new build")
+        for path in kept:
+            self.assertEqual(path.read_bytes(), b"keep")
 
     def git(self, *args):
         return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True, text=True).stdout.strip()

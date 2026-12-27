@@ -45,11 +45,8 @@ impl SharedStore {
     pub fn scroll_top(&self, id: &str) -> Option<(usize, f32)> { self.0.borrow().scroll_top(id) }
     pub fn remember_scroll(&self, id: &str, top: Option<(usize, f32)>) -> Result<()> { self.0.borrow().remember_scroll(id, top) }
     pub fn history_versions(&self, id: &str) -> Vec<fdl_core::versions::Version> {
-        let store = self.0.borrow();
-        let mut versions = store.versions(id);
-        if store.git_enabled() { versions.extend(store.git_versions(id).unwrap_or_default()); }
-        versions.sort_by_key(|version| std::cmp::Reverse(version.ms));
-        versions
+        // Only local snapshots are needed for the first frame. Git history runs off-thread.
+        self.0.borrow().versions(id)
     }
     pub fn version_document(&self, id: &str, name: &str) -> Result<Document> { self.0.borrow().version_document(id, name) }
     pub fn version_copy_document(&self, id: &str, name: &str) -> Result<Document> { self.0.borrow().version_copy_document(id, name) }

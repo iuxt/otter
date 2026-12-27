@@ -94,6 +94,36 @@ async function metricsDb(t) {
   return { db, DB };
 }
 
+test('macOS ZIP and DMG counters stay separate and contribute to daily totals by architecture', async t => {
+  const { db, DB } = await metricsDb(t);
+  const assets = ['arm64-unsigned.zip', 'x86_64-unsigned.zip'].map((suffix, i) => ({
+    name: 'otter-2.0.8-macos-' + suffix, download_count: [10, 5][i],
+  }));
+  t.mock.method(globalThis, 'fetch', async url => ({
+    ok: true,
+    json: async () => url.includes('/releases?') ? [{ tag_name: 'v2.0.8', assets }]
+      : { stargazers_count: 1, forks_count: 1, subscribers_count: 1, open_issues_count: 1 },
+  }));
+  const run = day => collect({ DB, GITHUB_REPO: 'example/notes' }, new Date(day));
+  const delta = day => Object.fromEntries(db.prepare("SELECT dims, value FROM metrics WHERE day = ? AND metric = 'github.downloads'")
+    .all(day).map(r => [JSON.parse(r.dims).platform, r.value]));
+  await run('2026-11-02');
+  db.exec("UPDATE metrics SET collected_at = '2026-11-02T00:30:00Z'");
+  assets.push(
+    { name: 'otter-2.0.8-macos-arm64-unsigned.dmg', download_count: 30, created_at: '2026-10-01T00:00:00Z' },
+    { name: 'otter-2.0.8-macos-x86_64-unsigned.dmg', download_count: 9, created_at: '2026-11-02T12:00:00Z' },
+    { name: 'otter-2.0.8-macos-arm64-unsigned.dmg.sha256', download_count: 999 });
+  await run('2026-11-03');
+  const rows = db.prepare("SELECT dims, value FROM metrics WHERE day = '2026-11-02' AND metric = 'github.downloads_total'").all();
+  assert.equal(rows.length, 4);
+  assert.equal(rows.reduce((n, row) => n + row.value, 0), 54);
+  assert.deepEqual(delta('2026-11-02'), { 'macos-arm64': 0, 'macos-x86_64': 9 });
+  db.exec("UPDATE metrics SET collected_at = '2026-11-03T00:30:00Z' WHERE day = '2026-11-02'");
+  for (const asset of assets) asset.download_count++;
+  await run('2026-11-04');
+  assert.deepEqual(delta('2026-11-03'), { 'macos-arm64': 2, 'macos-x86_64': 2 });
+});
+
 test('reuploaded GitHub assets start fresh counters and an unexplained drop cannot cancel other downloads', async t => {
   const { db, DB } = await metricsDb(t);
   const assets = ['macos-arm64.zip', 'macos-arm64-unsigned.zip', 'windows-x64-setup.exe', 'x86_64.AppImage']

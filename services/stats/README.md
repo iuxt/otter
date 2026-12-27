@@ -9,6 +9,7 @@ A Cloudflare Worker records GitHub repository counts and release downloads in th
 | `github.stars`, `github.forks`, `github.watchers`, `github.open_issues` | the repository's counts when collected (open issues include PRs) | none |
 
 Daily downloads are calculated only for consecutive snapshots. A missing day cannot be reconstructed from GitHub's cumulative counters.
+On macOS the daily total combines DMG installers and ZIP updates for each architecture. The individual asset counters keep their full file names. Existing DMGs first establish a baseline so that older downloads are not assigned to the first collection day.
 If a same-name GitHub asset was created after the previous snapshot, its entire counter counts toward the new day. If a counter drops without evidence of a new upload, that asset contributes zero for the day and the lower count becomes the next baseline.
 
 The `downloads_daily` view groups downloads by day, platform and channel. Existing historical data is preserved. The `runs` table records each snapshot's row count or error.
