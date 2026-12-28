@@ -10,3 +10,6 @@
 /dist-release
 /dist-release.*
 .wrangler/
+*.p12
+*.pfx
+*.keychain-db

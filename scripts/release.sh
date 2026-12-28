@@ -3,13 +3,14 @@
 # MACOS_TARGET=x86_64-apple-darwin cross-compiles Intel on Apple Silicon.
 # MACOS_TARGET=universal combines both Rust targets in one app.
 # SIGNING_IDENTITY=- creates an ad-hoc signed, unnotarized test package.
-# SIGNING_IDENTITY=local reuses a private local identity, without notarization.
+# SIGNING_IDENTITY=local uses the local Apple Development signer, without notarization.
 # RELEASE_OUT lets scripts/build.sh select the package directory before building.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 case "$SIGNING_IDENTITY" in
-  -|local) ;;
+  -) ;;
+  local) python3 scripts/sign-local-macos.py --check-identity ;;
   *) : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}" ;;
 esac
 export MACOSX_DEPLOYMENT_TARGET=13.0
@@ -115,7 +116,9 @@ case "$SIGNING_IDENTITY" in
   -) codesign --force --sign - "$app" ;;
   *) codesign --force --options runtime --timestamp --sign "$SIGNING_IDENTITY" "$app" ;;
 esac
-codesign --verify --deep --strict --verbose=2 "$app"
+if [ "$SIGNING_IDENTITY" != local ]; then
+  codesign --verify --deep --strict --verbose=2 "$app"
+fi
 suffix=
 if [ "$SIGNING_IDENTITY" = - ] || [ "$SIGNING_IDENTITY" = local ]; then
   suffix=-unsigned

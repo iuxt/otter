@@ -10,6 +10,7 @@ preview_library="${OTTER_HOME:-$(cat dist-preview/otter-library-path 2>/dev/null
 # An empty path would put the library in the current directory.
 [ -n "$preview_library" ] || { echo "preview.sh: no preview library" >&2; exit 1; }
 export OTTER_HOME="$preview_library"
+python3 scripts/sign-local-macos.py --check-identity
 app="$PWD/dist-preview/Otter Preview.app"
 bin="$app/Contents/MacOS/otter"
 pkill -f "^$bin" || true
@@ -26,10 +27,8 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/app-icon.icns"
 rm -rf "$icon_tmp"
-cp target/release/otter "$bin.bin"
-# Finder launches must use the same library as this script.
-printf '#!/bin/zsh\nexport OTTER_HOME=%q\nexec "${0:A:h}/otter.bin" "$@"\n' "$preview_library" > "$bin"
-chmod +x "$bin"
+rm -f "$bin.bin" # Old previews used a shell launcher and a separate binary.
+cp target/release/otter "$bin"
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -46,7 +45,10 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>NSDocumentsFolderUsageDescription</key><string>Otter 把文档库放在「文稿」里的 Otter 文件夹。</string>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app" >/dev/null 2>&1 || true
+# Finder launches must use the same library, with the signed Mach-O as the main executable.
+plutil -insert LSEnvironment -dictionary "$app/Contents/Info.plist"
+plutil -insert LSEnvironment.OTTER_HOME -string "$preview_library" "$app/Contents/Info.plist"
+python3 scripts/sign-local-macos.py "$app"
 # The Dock and Finder cache a bundle's icon by path: tell them it changed.
 touch "$app"
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app" 2>/dev/null || true

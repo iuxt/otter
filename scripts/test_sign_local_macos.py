@@ -1,14 +1,58 @@
 #!/usr/bin/env python3
-"""Verify rebuild identity and signature isolation using temporary macOS app bundles."""
+"""Test identity selection without a keychain, and signatures on temporary macOS bundles."""
 import os
 from pathlib import Path
 import plistlib
+import runpy
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SIGNER = Path(__file__).resolve().parent / "sign-local-macos.py"
+signing_identity = runpy.run_path(str(SIGNER))["signing_identity"]
+
+
+class IdentityTests(unittest.TestCase):
+    def test_release_only_uses_the_imported_identity(self):
+        with patch.dict(os.environ, MACOS_SIGN_KEYCHAIN="release.keychain-db", MACOS_SIGN_IDENTITY=""), \
+             patch("subprocess.check_output", return_value="") as find:
+            with self.assertRaisesRegex(RuntimeError, "release keychain"):
+                signing_identity()
+            find.assert_called_once_with(["security", "find-identity", "-v", "-p", "codesigning",
+                                          "release.keychain-db"], text=True)
+            os.environ["MACOS_SIGN_IDENTITY"] = "-"
+            with self.assertRaisesRegex(RuntimeError, "Ad hoc"):
+                signing_identity()
+
+    def select(self, names, requested=""):
+        listing = "\n".join(f'  {i}) {i:040X} "{name}"' for i, name in enumerate(names, 1))
+        with patch.dict(os.environ, MACOS_SIGN_IDENTITY=requested, MACOS_SIGN_KEYCHAIN=""), \
+             patch("subprocess.check_output", return_value=listing) as find:
+            result = signing_identity()
+            if requested == "-":
+                find.assert_not_called()
+            else:
+                find.assert_called_once_with(["security", "find-identity", "-v", "-p", "codesigning"], text=True)
+            return result
+
+    def test_requires_one_development_identity(self):
+        names = ["Developer ID Application: Test", "Apple Development: One"]
+        self.assertEqual(self.select(names), f"{2:040X}")
+        for candidates in ([], names[:1], names + ["Apple Development: Two"]):
+            with self.assertRaisesRegex(RuntimeError, "MACOS_SIGN_IDENTITY"):
+                self.select(candidates)
+
+    def test_explicit_selection(self):
+        names = ["Apple Development: One", "Apple Development: Two"]
+        self.assertEqual(self.select(names, names[1]), f"{2:040X}")
+        self.assertEqual(self.select(names, f"{1:040X}"), f"{1:040X}")
+        with self.assertRaisesRegex(RuntimeError, "MACOS_SIGN_IDENTITY"):
+            self.select(names[:1], "unknown")
+        with self.assertRaisesRegex(RuntimeError, "MACOS_SIGN_IDENTITY"):
+            self.select([names[0]] * 2, names[0])
+        self.assertEqual(self.select([], "-"), "-")
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS code signing")
@@ -17,12 +61,6 @@ class LocalSigningTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory(prefix="otter signing 中文 ")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.addCleanup(self.remove_keychains)
-
-    def remove_keychains(self):
-        for keychain in self.root.rglob("*.keychain-db"):
-            subprocess.run(["security", "delete-keychain", str(keychain)], check=True,
-                           capture_output=True)
 
     def bundle(self, name, value):
         app = self.root / f"{name}.app"
@@ -37,50 +75,31 @@ class LocalSigningTests(unittest.TestCase):
         subprocess.run(["cc", str(source), "-o", str(binary)], check=True, capture_output=True)
         return app
 
-    def sign(self, app, state):
-        before = subprocess.check_output(["security", "list-keychains", "-d", "user"])
+    def sign(self, app, identity):
         result = subprocess.run([sys.executable, str(SIGNER), str(app)], capture_output=True, text=True,
-                                env={**os.environ, "OTTER_SIGNING_DIR": str(state)})
-        self.assertEqual(subprocess.check_output(["security", "list-keychains", "-d", "user"]), before)
-        return result
-
-    def requirement(self, app):
-        result = subprocess.run(["codesign", "-dr", "-", str(app)], check=True,
-                                capture_output=True, text=True)
-        return next(line.removeprefix("# ").removeprefix("designated => ")
-                    for line in (result.stdout + result.stderr).splitlines() if "designated =>" in line)
-
-    def test_changed_builds_keep_identity_and_reject_other_signers(self):
-        first, second = self.bundle("first", 0), self.bundle("second", 1)
-        state = self.root / "signing"
-        result = self.sign(first, state)
+                                env={**os.environ, "MACOS_SIGN_IDENTITY": identity, "MACOS_SIGN_KEYCHAIN": ""})
         self.assertEqual(result.returncode, 0, result.stderr)
-        certificate = (state / "certificate.pem").read_bytes()
-        requirement = self.requirement(first)
+        self.assertIn("Identifier=com.iuxt.otter.signing-test", result.stderr)
+        return next(line.split("designated => ", 1)[1] for line in result.stdout.splitlines()
+                    if "designated => " in line)
+
+    def test_explicit_ad_hoc(self):
+        self.assertIn("cdhash", self.sign(self.bundle("test", 0), "-"))
+
+    @unittest.skipUnless(os.environ.get("MACOS_SIGN_IDENTITY", "") not in ("", "-"),
+                         "Set MACOS_SIGN_IDENTITY to test with a development key")
+    def test_changed_builds_keep_identity(self):
+        first, second = self.bundle("first", 0), self.bundle("second", 1)
+        requirement = self.sign(first, os.environ["MACOS_SIGN_IDENTITY"])
         self.assertNotIn("cdhash", requirement)
         self.assertIn("certificate", requirement)
-        result = self.sign(second, state)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((state / "certificate.pem").read_bytes(), certificate)
-        self.assertEqual(self.requirement(second), requirement)
+        self.assertEqual(self.sign(second, os.environ["MACOS_SIGN_IDENTITY"]), requirement)
         subprocess.run(["codesign", "--verify", "--deep", "--strict", "-R", "=" + requirement,
                         str(second)], check=True, capture_output=True)
-        self.assertEqual(state.stat().st_mode & 0o777, 0o700)
-        for name in ("password", "certificate.pem", "identity.keychain-db"):
-            self.assertEqual((state / name).stat().st_mode & 0o077, 0)
-
-        result = self.sign(second, self.root / "other-signing")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.sign(second, "-")
         result = subprocess.run(["codesign", "--verify", "--strict", "-R", "=" + requirement,
                                  str(second)], capture_output=True)
-        self.assertNotEqual(result.returncode, 0, "A different key must not inherit permissions")
-
-        (state / "password").unlink()
-        result = self.sign(first, state)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Incomplete signing identity", result.stderr)
-        self.assertEqual((state / "certificate.pem").read_bytes(), certificate)
-        self.assertEqual(self.requirement(first), requirement)
+        self.assertNotEqual(result.returncode, 0, "An ad-hoc build must not inherit permissions")
 
 
 if __name__ == "__main__":

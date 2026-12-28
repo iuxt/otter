@@ -66,6 +66,27 @@ class ReleaseTests(unittest.TestCase):
         for line in ("AppName=Otter", "AppPublisher=iuxt", r"DefaultDirName={localappdata}\Programs\Otter"):
             self.assertIn(line, installer)
 
+    def test_release_checks_mac_signatures_in_both_archive_formats(self):
+        certificate = "A" * 40
+        packages = self.packages + self.dmgs()
+        with patch.dict(os.environ, MACOS_RELEASE_CERT_SHA1=certificate), patch.object(release, "run") as run, \
+             patch("dmg.mounted") as mounted:
+            mounted.return_value.__enter__.return_value = self.root
+            release.inventory(packages, self.version)
+            self.assertEqual(mounted.call_count, 2)
+            checks = [call.args for call in run.call_args_list if call.args[0] == "codesign"]
+            self.assertEqual(len(checks), 4)
+            for check in checks:
+                self.assertEqual(check[:5], ("codesign", "--verify", "--deep", "--strict", "-R"))
+                self.assertIn(f'certificate leaf = H"{certificate}"', check[5])
+                self.assertEqual(check[6].name, "Otter.app")
+            run.side_effect = subprocess.CalledProcessError(1, "codesign")
+            with self.assertRaises(subprocess.CalledProcessError):
+                release.inventory(packages, self.version)
+            os.environ["MACOS_RELEASE_CERT_SHA1"] = ""
+            with self.assertRaisesRegex(ValueError, "certificate fingerprint"):
+                release.inventory(packages, self.version)
+
     def release_state(self, assets, draft=True):
         return {"tagName": f"v{self.version}", "isDraft": draft, "isPrerelease": False,
                 "assets": [{"name": path.name, "state": "uploaded", "size": path.stat().st_size,

@@ -22,6 +22,26 @@ macOS 打包版在有对应架构的签名更新清单时显示「更新并重�
 
 各平台均可手动下载。点击「下载更新」或「手动下载」后，安装包先写入系统下载目录的临时文件，大小和 SHA-256 都与 GitHub API 的资产信息一致后才保留。遇到同名文件时自动加序号。用户可以在文件管理器中定位安装包，退出 Otter 再手动安装。下载期间可取消。SHA-256 校验用于确认下载完整性。
 
+### GitHub Actions 的 macOS 代码签名
+
+首次发布前，在仓库 **Settings → Secrets and variables → Actions → Repository secrets** 配置两项值。使用与本地构建相同的 Apple Development 身份，准备一份只含该身份及其私钥的加密 P12。
+
+| Secret | 内容 |
+|---|---|
+| `MACOS_P12_BASE64` | 加密 P12 文件的 Base64 编码 |
+| `MACOS_P12_PASSWORD` | P12 的原始密码 |
+
+也可以在 macOS 上用已登录的 GitHub CLI 设置。将示例路径换成仓库外的 P12 路径，第二条命令在提示时输入密码。
+
+```sh
+base64 -i /path/to/development.p12 | gh secret set MACOS_P12_BASE64 --repo iuxt/otter
+gh secret set MACOS_P12_PASSWORD --repo iuxt/otter
+```
+
+`main` 上的 `VERSION` 变动仍会自动发布。GitHub 托管的 macOS 任务在检查和编译后将 P12 导入临时钥匙串，使用唯一有效的 Apple Development 身份签署两个架构的应用及 Sparkle 组件。仅导入步骤读取这两项 Secret，导入后删除 P12，打包结束或失败时清理钥匙串。发布任务按证书指纹和应用标识复核 ZIP、DMG 中的应用，恢复已有草稿时同样检查。凭据缺失、证书失效、身份不唯一或验签失败都会阻止发布。证书续期后要同步更新 Secret。手动 CI 验证仍使用 Ad Hoc 签名。
+
+签名应用会公开证书中的姓名、邮箱等身份信息。Apple Development 适用于开发，工作流不做 Apple 公证，Gatekeeper 可能阻止下载的应用启动。面向公众分发时，Apple 推荐使用 [Developer ID 和公证](https://developer.apple.com/macos/distribution/)。参见 [GitHub 托管机器证书配置](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)。
+
 ### macOS 更新签名
 
 - 首次从没有 Sparkle 的版本升级需要手动安装一次。预览版、普通 Cargo 构建、Windows、Linux 和没有对应清单的 Release 仅提供手动安装。
@@ -59,7 +79,7 @@ git push origin <build-sha>:refs/tags/v<version>
 
 ## 安装包
 
-当前安装包不需要付费开发者账号或平台证书：
+Release 工作流生成以下安装包。
 
 | 平台 | 安装包 |
 |---|---|
@@ -68,7 +88,7 @@ git push origin <build-sha>:refs/tags/v<version>
 | Windows x64 | `otter-<version>-windows-x64-setup.exe` |
 | Linux x86_64 | `otter-<version>-x86_64.AppImage` |
 
-macOS 手动安装可打开 DMG，把 Otter 拖入 Applications。应用内更新继续使用 ZIP。GitHub 构建的 macOS 应用使用 ad-hoc 签名，跳过 Apple 公证，Windows 安装包未签名。每个安装包附带 SHA-256 校验文件，共 12 项资产，带两份签名清单时共 14 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
+macOS 手动安装可打开 DMG，把 Otter 拖入 Applications。应用内更新继续使用 ZIP。Release 工作流使用 Apple Development 签署两个架构的 Otter.app。为兼容现有更新客户端，ZIP 和 DMG 保留 `-unsigned` 文件名。DMG 本身和 Windows 安装包未签名。每个安装包附带 SHA-256 校验文件，共 12 项资产，带两份签名清单时共 14 项。校验文件用于检查下载完整性。macOS 和 Windows 可能显示系统安全提示。
 
 各平台在打包前运行完整检查，发布任务复用同一提交的检查结果。发布任务创建 tag 和草稿、上传资产，然后逐项比较 GitHub 返回的资产名称、大小和 SHA-256。校验通过后公开为正式 Release，若没有更高版本则标记 Latest，再复核发布状态与资产信息。只有在恢复完整草稿且它与本次构建产物不同时，脚本才会回下载草稿原包。写权限集中在最终发布任务。
 

@@ -66,17 +66,25 @@
 | **Linux** (x86_64, experimental) | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 or later (Ubuntu 22.04 and newer) |
 | **macOS** (Intel) | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 or later |
 
-- **macOS**: unzip and drag `Otter.app` into Applications. The app uses ad-hoc signing and is not notarized by Apple.
+- **macOS**: unzip and drag `Otter.app` into Applications. The app is not notarized by Apple.
 - **Windows**: run the installer. By default it installs for the current user only, and uninstalling never deletes your notes. If SmartScreen appears on first launch, click **More info → Run anyway**.
 - **Linux** (experimental): `chmod +x otter-*.AppImage` and run it; without FUSE, add `--appimage-extract-and-run`. Install new versions manually. Interactive testing so far covers Omarchy on Wayland; see the [Linux notes](CONTRIBUTING.md#linux-experimental).
 
-Current downloads are **stable releases** from [Otter Releases](https://github.com/iuxt/otter/releases). macOS packages are ad-hoc signed and unnotarized; the Windows installer is unsigned. In **Settings → About**, select **Check for updates** to find a newer release. On macOS, choose **Update and restart** when a signed Sparkle update is available. Manual downloads on all platforms are verified against the SHA-256 checksum before installation. See [the release guide](docs/RELEASES.md).
+Current downloads are **stable releases** from [Otter Releases](https://github.com/iuxt/otter/releases). The Release workflow signs Otter.app with Apple Development and skips notarization. The Windows installer is unsigned. In **Settings → About**, select **Check for updates** to find a newer release. On macOS, choose **Update and restart** when a signed Sparkle update is available. Manual downloads on all platforms are verified against the SHA-256 checksum before installation. See [the release guide](docs/RELEASES.md).
 
 > Otter creates new libraries in `~/Documents/Otter` by default. Select a local version 5 library and confirm the [upgrade to version 6](docs/FORMAT.md) to keep using it in place. Otter backs up the original `quiet.json` before you start editing.
 
 On first launch, Otter asks for the interface language, where to keep your library and the quick-note shortcut. You can also choose a folder to import Markdown notes as DocxXML documents.
 
 The interface is available in English, Simplified Chinese, Japanese, Korean, Spanish, French and Arabic.
+
+### Local macOS builds
+
+Run `scripts/build.sh` to build, install and launch `/Applications/Otter.app`. To build without installing, run `SIGNING_IDENTITY=local scripts/release.sh`. Both commands and `scripts/preview.sh` use the sole valid **Apple Development** identity in your keychain. Local builds skip notarization.
+
+Run `security find-identity -v -p codesigning` to list identities. If several match, set `MACOS_SIGN_IDENTITY` to the desired fingerprint or exact name. If no identity matches, signing stops. Use `MACOS_SIGN_IDENTITY=- scripts/build.sh` to explicitly request ad hoc signing.
+
+macOS may ask for access again when you switch from an ad hoc or self-signed build. Keep using the same development identity so the app's designated requirement stays stable across rebuilds. See [macOS build details](CONTRIBUTING.md#macos).
 
 ## Performance
 

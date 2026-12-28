@@ -28,7 +28,15 @@ trap 'exit 143' TERM
 
 echo "== 打包本机应用"
 out=${RELEASE_OUT:-$PWD/dist-release}
-RELEASE_OUT="$out" SIGNING_IDENTITY="${SIGNING_IDENTITY:-local}" scripts/release.sh
+signing=${SIGNING_IDENTITY:-local}
+if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  signing=local
+elif [ "$signing" = - ]; then
+  # Keep the original explicit ad-hoc shortcut for local installs.
+  export MACOS_SIGN_IDENTITY=-
+  signing=local
+fi
+RELEASE_OUT="$out" SIGNING_IDENTITY="$signing" scripts/release.sh
 app="$out/Otter.app"
 [ -x "$app/Contents/MacOS/otter" ] || { echo "build.sh: 应用包中缺少可执行文件。" >&2; exit 1; }
 
@@ -38,6 +46,14 @@ stage=$(mktemp -d /Applications/.otter-install.XXXXXX) || {
 }
 ditto "$app" "$stage/Otter.app"
 codesign --verify --deep --strict "$stage/Otter.app"
+if [ "$signing" = local ] && [ -d "$installed" ]; then
+  previous=$(codesign -dr - "$installed" 2>&1 | sed -En 's/^(# )?designated => //p' || true)
+  if [ -n "$previous" ] && codesign --verify --strict -R "=$previous" "$stage/Otter.app" 2>/dev/null; then
+    echo "新版本符合已安装 Otter 的指定要求（DR）。"
+  else
+    echo "Otter 的签名身份发生变化或无法核对，macOS 可能会重新请求隐私权限。" >&2
+  fi
+fi
 
 echo "== 退出已安装的 Otter（等待保存，最多 60 秒）"
 # Match the installed executable path, never a process name or another app.

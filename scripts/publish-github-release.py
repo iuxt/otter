@@ -32,10 +32,10 @@ DMGS = {
 }
 INSTALL_NOTICE = """**安装说明 / Installation**
 
-macOS 包采用 ad-hoc 签名，未经 Apple 公证；Windows 安装包未签名，系统可能提示安全警告。
+macOS 应用未经 Apple 公证，Windows 安装包未签名。系统可能提示安全警告。
 macOS 可在「设置 → 关于」检查更新。手动安装时可使用随包的 SHA-256 文件核对。
 
-The macOS apps are ad-hoc signed and not notarized by Apple. The Windows installer
+The macOS apps are not notarized by Apple. The Windows installer
 is unsigned. Your system may show security warnings. On macOS, check for updates in Settings → About.
 For manual installations, use the SHA-256 files below.
 """
@@ -71,6 +71,24 @@ def package_names(release):
     return {pattern.format(version=release): key for key, pattern in {**PLATFORMS, **DMGS}.items()}
 
 
+def verify_macos_signatures(items, release, certificate):
+    if not re.fullmatch(r"[A-Fa-f0-9]{40}", certificate):
+        raise ValueError("Invalid macOS release certificate fingerprint")
+    from dmg import mounted
+    requirement = f'=identifier "com.iuxt.otter" and anchor apple generic and certificate leaf = H"{certificate}"'
+    for platform, item in items.items():
+        if not platform.startswith("macos-"):
+            continue
+        package = item["path"]
+        if package.suffix == ".dmg":
+            with mounted(package, f"Otter {release}", readonly=True) as root:
+                run("codesign", "--verify", "--deep", "--strict", "-R", requirement, root / "Otter.app")
+        else:
+            with tempfile.TemporaryDirectory(prefix="otter-verify-") as temp:
+                run("ditto", "-x", "-k", package, temp)
+                run("codesign", "--verify", "--deep", "--strict", "-R", requirement, Path(temp) / "Otter.app")
+
+
 def inventory(packages, release):
     expected = package_names(release)
     found = {}
@@ -93,6 +111,9 @@ def inventory(packages, release):
         raise ValueError(f"All four platforms are required; missing: {', '.join(sorted(missing))}")
     if len(DMGS.keys() & found.keys()) == 1:
         raise ValueError("Include both macOS DMGs or neither")
+    # A resumed draft may retain packages from an earlier run.
+    if "MACOS_RELEASE_CERT_SHA1" in os.environ:
+        verify_macos_signatures(found, release, os.environ["MACOS_RELEASE_CERT_SHA1"])
     return found
 
 
@@ -293,6 +314,7 @@ def publish(output, assets, release, notes=None, draft=False, create_tag=False, 
 
 
 def main():
+    sys.dont_write_bytecode = True
     private = os.environ.pop("SPARKLE_PRIVATE_KEY", "")
     tag_token = os.environ.pop("RELEASE_TAG_TOKEN", None)
     # Windows redirected stdout may use a legacy code page; paths can be Unicode.
@@ -326,7 +348,6 @@ def main():
     output = (args.publish or args.prepare).resolve()
     signer = None
     if args.sparkle:
-        sys.dont_write_bytecode = True
         from sparkle_feed import Signer
         signer = Signer(private)
     assets = prepare(items, output)

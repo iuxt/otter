@@ -66,17 +66,25 @@
 | **Linux**（x86_64，实验性） | [otter-x86_64.AppImage](https://github.com/iuxt/otter/releases) | glibc 2.35 及以上（Ubuntu 22.04 及更新） |
 | **macOS**（Intel） | [otter-macos-x86_64.zip](https://github.com/iuxt/otter/releases) | macOS 13 及以上 |
 
-- **macOS**：解压后把 `Otter.app` 拖进「应用程序」。安装包采用 ad-hoc 签名，未经 Apple 公证。
+- **macOS**：解压后把 `Otter.app` 拖进「应用程序」。应用未经 Apple 公证。
 - **Windows**：运行安装程序，默认只装到当前用户目录，卸载不会删除笔记。如果首次运行出现 SmartScreen 提示，点「更多信息 → 仍要运行」即可。
 - **Linux**（实验性）：`chmod +x otter-*.AppImage` 后直接运行；没有 FUSE 时加 `--appimage-extract-and-run`。新版本需手动安装。目前只在 Omarchy（Wayland）上做过交互测试，详见 [Linux 说明](CONTRIBUTING.md#linux-experimental)。
 
-当前提供 [Otter Releases](https://github.com/iuxt/otter/releases) 上的**正式版**：macOS 使用 ad-hoc 签名且未经 Apple 公证，Windows 安装包未签名。在「设置 → 关于」点击「检查更新」即可查看新版说明。macOS 版本提供 Sparkle 签名更新时，可点击「更新并重启」完成安装。各平台也可以在应用内下载安装包，由 Otter 校验 SHA-256 后手动安装。详见[发布说明](docs/RELEASES.md)。
+当前提供 [Otter Releases](https://github.com/iuxt/otter/releases) 上的**正式版**：Release 工作流使用 Apple Development 证书签署 Otter.app，跳过 Apple 公证。Windows 安装包未签名。在「设置 → 关于」点击「检查更新」即可查看新版说明。macOS 版本提供 Sparkle 签名更新时，可点击「更新并重启」完成安装。各平台也可以在应用内下载安装包，由 Otter 校验 SHA-256 后手动安装。详见[发布说明](docs/RELEASES.md)。
 
 > Otter 默认在 `~/Documents/Otter` 创建新文档库。选择本地第 5 版文档库并确认后，Otter 会在原目录[升级到第 6 版](docs/FORMAT.md)，并备份原清单 `quiet.json`。
 
 首次启动时可以选择界面语言、文档库位置和随手记快捷键，也可以手动选择文件夹，将其中的 Markdown 笔记导入为 DocxXML 文档。
 
 界面支持简体中文、英文、日文、韩文、西班牙文、法文和阿拉伯文。
+
+### macOS 本地构建
+
+运行 `scripts/build.sh` 构建、安装并启动 `/Applications/Otter.app`。只打包、不安装时，运行 `SIGNING_IDENTITY=local scripts/release.sh`。这两个命令和 `scripts/preview.sh` 都会自动使用钥匙串中唯一有效的 **Apple Development** 签名身份，本地构建不需要公证。
+
+用 `security find-identity -v -p codesigning` 查看可用身份。有多个匹配项时，将 `MACOS_SIGN_IDENTITY` 设为所选证书的指纹或完整名称。没有匹配项时脚本会报错退出。需要临时签名时，显式运行 `MACOS_SIGN_IDENTITY=- scripts/build.sh`。
+
+从 Ad Hoc 或自签名版本切换后，macOS 可能会再次请求授权。后续构建请沿用同一开发身份，保持应用的指定要求（DR）稳定。详见[构建说明](CONTRIBUTING.md#macos)。
 
 ## 性能
 
