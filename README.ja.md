@@ -27,6 +27,7 @@
 </p>
 
 <p align="center">
+  <a href="https://otter.babudiu.com">公式サイト</a> ·
   <a href="#ダウンロード"><b>ダウンロード</b></a> ·
   <a href="#パフォーマンス">パフォーマンス</a> ·
   <a href="#機能">機能</a> ·

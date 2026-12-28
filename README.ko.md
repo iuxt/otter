@@ -27,6 +27,7 @@
 </p>
 
 <p align="center">
+  <a href="https://otter.babudiu.com">공식 웹사이트</a> ·
   <a href="#다운로드"><b>다운로드</b></a> ·
   <a href="#성능">성능</a> ·
   <a href="#기능">기능</a> ·

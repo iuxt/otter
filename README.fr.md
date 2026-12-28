@@ -27,6 +27,7 @@
 </p>
 
 <p align="center">
+  <a href="https://otter.babudiu.com">Site officiel</a> ·
   <a href="#téléchargement"><b>Téléchargement</b></a> ·
   <a href="#performances">Performances</a> ·
   <a href="#fonctionnalités">Fonctionnalités</a> ·
