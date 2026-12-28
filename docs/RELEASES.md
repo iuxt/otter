@@ -38,7 +38,9 @@ base64 -i /path/to/development.p12 | gh secret set MACOS_P12_BASE64 --repo iuxt/
 gh secret set MACOS_P12_PASSWORD --repo iuxt/otter
 ```
 
-`main` 上的 `VERSION` 变动仍会自动发布。GitHub 托管的 macOS 任务在检查和编译后将 P12 导入临时钥匙串，使用唯一有效的 Apple Development 身份签署两个架构的应用及 Sparkle 组件。仅导入步骤读取这两项 Secret，导入后删除 P12，打包结束或失败时清理钥匙串。发布任务按证书指纹和应用标识复核 ZIP、DMG 中的应用，恢复已有草稿时同样检查。凭据缺失、证书失效、身份不唯一或验签失败都会阻止发布。证书续期后要同步更新 Secret。手动 CI 验证仍使用 Ad Hoc 签名。
+`main` 上的 `VERSION` 变动仍会自动发布。GitHub 托管的 macOS 任务在检查和编译后将 P12 导入临时钥匙串，签名期间用户钥匙串搜索列表只包含这个临时钥匙串。打包前先用 `codesign --dryrun` 对 Sparkle 的 `Downloader.xpc` 试签，确认能使用私钥且不改动缓存。试签通过后，用临时钥匙串中唯一有效的 Apple Development 身份签署两个架构的应用及 Sparkle 组件。
+
+导入、试签和打包在同一步完成。导入后立即删除 P12 并清除两项 Secret 环境变量，步骤退出时删除临时钥匙串并恢复原搜索列表。发布任务按证书指纹和应用标识复核 ZIP、DMG 中的应用，恢复已有草稿时同样检查。凭据缺失、证书失效、身份不唯一或验签失败都会阻止发布。证书续期后要同步更新 Secret。手动 CI 验证仍使用 Ad Hoc 签名。
 
 签名应用会公开证书中的姓名、邮箱等身份信息。Apple Development 适用于开发，工作流不做 Apple 公证，Gatekeeper 可能阻止下载的应用启动。面向公众分发时，Apple 推荐使用 [Developer ID 和公证](https://developer.apple.com/macos/distribution/)。参见 [GitHub 托管机器证书配置](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications)。
 
@@ -65,7 +67,9 @@ gh secret set MACOS_P12_PASSWORD --repo iuxt/otter
 
 推送 tag、推送其他分支或向 `main` 推送未改动 `VERSION` 的提交，均不触发 Release 构建。CI 工作流保留手动验证入口。手动运行 Release 时选择 `main`，默认创建 tag 和验证过的草稿，勾选 `publish` 才公开。
 
-发布任务中断后，可重跑失败的任务并复用原构建产物。同一 tag 和提交的草稿会校验已有资产，只补传缺失资产。已有完整草稿时，重新勾选 `publish` 运行会校验并公开草稿中的原安装包。已公开的 Release 和已有 tag 继续受保护。
+发布任务中断后，可重跑失败的任务并复用原构建产物。[重跑会沿用原提交](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)。如果需要用修复后的工作流或脚本，且尚未创建该版本的 tag，修复合入 `main` 后手动运行 Release 即可，无需再改版本号。
+
+同一 tag 和提交的草稿会校验已有资产，只补传缺失资产。已有完整草稿时，重新勾选 `publish` 运行会校验并公开草稿中的原安装包。已公开的 Release 和已有 tag 继续受保护。
 
 ### 创建 tag 时遇到 HTTP 403
 

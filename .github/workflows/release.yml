@@ -93,44 +93,57 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --profile dist --locked --target "$target"
           done
-      - name: Import Apple Development identity into a temporary keychain
+      - name: Import Apple Development identity, test signing and package both architectures
         id: signing
+        shell: bash
         env:
           MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
           MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+          MACOS_RELEASE_SIGNING: '1'
+          SIGNING_IDENTITY: local
         run: |
           set -euo pipefail
           : "${MACOS_P12_BASE64:?Missing Actions secret MACOS_P12_BASE64}"
           : "${MACOS_P12_PASSWORD:?Missing Actions secret MACOS_P12_PASSWORD}"
-          umask 077
-          p12="$RUNNER_TEMP/otter-release.p12"
-          trap 'rm -f "$p12"' EXIT
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/otter-sign.XXXXXX")
+          keychain="$signing_dir/signing.keychain-db"
+          p12="$signing_dir/identity.p12"
+          original_keychains=()
+          security list-keychains -d user | sed -E 's/^[[:space:]]*"//;s/"$//' > "$signing_dir/search-list"
+          while IFS= read -r path; do
+            original_keychains+=("$path")
+          done < "$signing_dir/search-list"
+          cleanup() {
+            set +u # Bash 3 treats an empty array as unset.
+            local failed=0
+            if [ -f "$keychain" ]; then security delete-keychain "$keychain" || failed=1; fi
+            rm -rf "$signing_dir" || failed=1
+            security list-keychains -d user -s "${original_keychains[@]}" || failed=1
+            return "$failed"
+          }
+          trap cleanup EXIT
+
+          password=$(openssl rand -hex 32)
           printf '%s' "$MACOS_P12_BASE64" | base64 -D > "$p12"
           unset MACOS_P12_BASE64
-          keychain="$RUNNER_TEMP/otter-release.keychain-db"
-          password=$(openssl rand -hex 32)
           security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 10800 "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
           security unlock-keychain -p "$password" "$keychain"
-          security import "$p12" -k "$keychain" -f pkcs12 -P "$MACOS_P12_PASSWORD" -x -T /usr/bin/codesign
+          security import "$p12" -k "$keychain" -f pkcs12 -x -P "$MACOS_P12_PASSWORD" -T /usr/bin/codesign
           unset MACOS_P12_PASSWORD
+          rm -f "$p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
-          certificate=$(MACOS_SIGN_KEYCHAIN="$keychain" python3 scripts/sign-local-macos.py --print-identity)
-          echo "certificate=$certificate" >> "$GITHUB_OUTPUT"
-      - name: Sign and package both macOS architectures without notarization
-        env:
-          SIGNING_IDENTITY: local
-          MACOS_SIGN_KEYCHAIN: ${{ runner.temp }}/otter-release.keychain-db
-          MACOS_SIGN_IDENTITY: ${{ steps.signing.outputs.certificate }}
-        run: |
+          unset password
+
+          # Use the same isolated search list for identity selection, trial signing and packaging.
+          security list-keychains -d user -s "$keychain"
+          MACOS_SIGN_IDENTITY=$(python3 scripts/sign-local-macos.py --print-identity)
+          export MACOS_SIGN_IDENTITY
+          echo "certificate=$MACOS_SIGN_IDENTITY" >> "$GITHUB_OUTPUT"
+          codesign --dryrun --force --timestamp=none --sign "$MACOS_SIGN_IDENTITY" \
+            --options runtime --preserve-metadata=identifier,entitlements "$SPARKLE_DIR/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc"
           MACOS_TARGET=aarch64-apple-darwin scripts/release.sh
           MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
-      - name: Remove temporary signing material
-        if: always()
-        run: |
-          rm -f "$RUNNER_TEMP/otter-release.p12"
-          keychain="$RUNNER_TEMP/otter-release.keychain-db"
-          if [ -f "$keychain" ]; then security delete-keychain "$keychain"; fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-macos

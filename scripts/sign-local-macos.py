@@ -9,14 +9,12 @@ import sys
 
 def signing_identity():
     requested = os.environ.get("MACOS_SIGN_IDENTITY", "").strip()
-    keychain = os.environ.get("MACOS_SIGN_KEYCHAIN")
+    release = os.environ.get("MACOS_RELEASE_SIGNING") == "1"
     if requested == "-":
-        if keychain:
+        if release:
             raise RuntimeError("Ad hoc signing is disabled with a release keychain.")
         return "-"
     command = ["security", "find-identity", "-v", "-p", "codesigning"]
-    if keychain:
-        command.append(keychain)
     identities = subprocess.check_output(command, text=True)
     matches = set()
     for line in identities.splitlines():
@@ -27,7 +25,7 @@ def signing_identity():
                 matches.add(fingerprint.upper())
     if len(matches) != 1:
         reason = "Multiple matching" if matches else "No matching"
-        if keychain:
+        if release:
             raise RuntimeError(f"{reason} valid Apple Development identities in the release keychain. Check the P12.")
         raise RuntimeError(f"{reason} valid Apple Development identities. Run 'security find-identity -v -p codesigning' "
                            "and set MACOS_SIGN_IDENTITY to one fingerprint. Use MACOS_SIGN_IDENTITY=- only for ad hoc signing.")
@@ -36,9 +34,7 @@ def signing_identity():
 
 def sign(app, identity):
     command = ["codesign", "--force", "--timestamp=none", "--sign", identity]
-    keychain = os.environ.get("MACOS_SIGN_KEYCHAIN")
-    if keychain:
-        command.extend(["--keychain", keychain])
+    release = os.environ.get("MACOS_RELEASE_SIGNING") == "1"
     framework = app / "Contents/Frameworks/Sparkle.framework"
     if framework.exists():
         for part in ("XPCServices/Downloader.xpc", "XPCServices/Installer.xpc", "Autoupdate", "Updater.app"):
@@ -48,9 +44,9 @@ def sign(app, identity):
     subprocess.run([*command, app], check=True)
     subprocess.run(["codesign", "--verify", "--deep", "--strict", "--verbose=2", app], check=True)
     # Keep certificate names and team IDs out of public workflow logs.
-    subprocess.run(["codesign", "-dv", "--verbose=4", app], check=True, capture_output=bool(keychain))
+    subprocess.run(["codesign", "-dv", "--verbose=4", app], check=True, capture_output=release)
     result = subprocess.check_output(["codesign", "-dr", "-", app], stderr=subprocess.STDOUT, text=True)
-    if not keychain:
+    if not release:
         print(result, end="")
     requirement = result.partition("designated => ")[2]
     if identity != "-" and ("certificate" not in requirement or "cdhash" in requirement):
