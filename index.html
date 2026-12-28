@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Otter — Local-first notes for macOS, Windows and Linux</title>
+  <meta name="description" content="Write, draw and organize your notes offline with Otter. Free and open source, with rich text, Markdown import and built-in Git sync.">
+  <link rel="canonical" href="https://otter.babudiu.com/">
+  <meta property="og:image" content="https://otter.babudiu.com/website/lake.webp">
+  <link rel="icon" href="assets/branding/app-icon.png">
+  <link rel="stylesheet" href="website/site.css">
+  <link rel="preload" as="image" href="website/lake.webp">
+  <script src="website/site.js" defer></script>
+</head>
+<body id="top">
+  <header class="wrap">
+    <a class="brand" href="#top"><img src="assets/branding/app-icon.png" alt="">Otter</a>
+    <nav>
+      <a href="#features"><span lang="en">Features</span><span lang="zh">功能</span></a>
+      <a href="#download"><span lang="en">Download</span><span lang="zh">下载</span></a>
+      <a href="https://github.com/iuxt/otter/releases"><span lang="en">Release notes</span><span lang="zh">更新日志</span> ↗</a>
+    </nav>
+    <div class="tools">
+      <button type="button" id="language"><img src="assets/editor-icons/globe.svg" alt=""><span class="to-zh" lang="zh">中文</span><span class="to-en" lang="en">English</span></button>
+      <a class="github" href="https://github.com/iuxt/otter">GitHub <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <div class="intro">
+          <a class="release" href="https://github.com/iuxt/otter/releases/latest">
+            <span class="version">v2.0.9</span>
+            <span lang="en">What's new</span><span lang="zh">查看更新</span> →
+          </a>
+          <h1 lang="en">A quiet place<br>for your <em>notes.</em></h1>
+          <h1 lang="zh">静心书写，<br><em>自在记录。</em></h1>
+          <p lang="en">Otter is a fast, local-first notes app. Write offline, sketch ideas, and keep your files on your own computer.</p>
+          <p lang="zh">Otter 是一款轻快的本地笔记应用。离线写作，随手画图，笔记和附件都保存在自己的电脑上。</p>
+          <div class="actions">
+            <a class="primary" href="#download"><img src="assets/editor-icons/download.svg" alt=""><span lang="en">Download Otter</span><span lang="zh">免费下载 Otter</span></a>
+            <div class="platforms" aria-label="macOS, Windows, Linux" role="img">
+              <svg><use href="website/platforms.svg#macos"/></svg>
+              <svg><use href="website/platforms.svg#windows"/></svg>
+              <svg><use href="website/platforms.svg#linux"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="preview" aria-label="Otter">
+      <aside>
+        <div class="lights"><i></i><i></i><i></i><img src="assets/editor-icons/panel-left-close.svg" alt=""></div>
+        <div class="row"><img src="assets/editor-icons/home.svg" alt=""><span lang="en">Home</span><span lang="zh">主页</span></div>
+        <div class="row"><img src="assets/icons/git-branch.svg" alt=""><span lang="en">Git changes</span><span lang="zh">Git 变更</span></div>
+        <div class="library"><span lang="en">My documents</span><span lang="zh">我的文档</span></div>
+        <button class="row" aria-controls="lake" aria-pressed="true"><span>🏔️</span><span lang="en">Lake Louise</span><span lang="zh">路易斯湖</span></button>
+        <button class="row" aria-controls="list" aria-pressed="false"><span>🎒</span><span lang="en">Packing list</span><span lang="zh">行李清单</span></button>
+        <button class="row" aria-controls="books" aria-pressed="false"><span>📚</span><span lang="en">Reading notes</span><span lang="zh">读书笔记</span></button>
+      </aside>
+      <div class="editor">
+        <div class="bar">
+          <span lang="en">My documents</span><span lang="zh">我的文档</span> ›
+          <strong id="current"><span lang="en">Lake Louise</span><span lang="zh">路易斯湖</span></strong>
+          <img src="assets/editor-icons/text-search.svg" alt=""><img src="assets/editor-icons/ellipsis.svg" alt=""><img src="assets/editor-icons/plus.svg" alt="">
+        </div>
+        <article id="lake">
+          <img class="cover" src="website/rockies.webp" alt="">
+          <div class="paper">
+            <h2><span lang="en">Lake Louise</span><span lang="zh">路易斯湖</span></h2>
+            <p lang="en">We reached the shore just after sunrise. For a few minutes the water was perfectly still. Then a <mark>red canoe</mark> drew the first line across the lake.</p>
+            <p lang="zh">日出后不久，我们走到了湖边。水面静得像一面镜子，直到一艘<mark>红色独木舟</mark>划过，在湖面上画出了清晨的第一道线。</p>
+            <blockquote lang="en">Next time, bring the sketchbook.</blockquote>
+            <blockquote lang="zh">下次来，记得带上速写本。</blockquote>
+          </div>
+        </article>
+        <article id="list" hidden>
+          <img class="cover" src="assets/covers/landscape-1.jpg" alt="">
+          <div class="paper">
+            <h2><span lang="en">Packing list</span><span lang="zh">行李清单</span></h2>
+            <label><input type="checkbox" checked><span lang="en">Trail map and compass</span><span lang="zh">徒步地图和指南针</span></label>
+            <label><input type="checkbox" checked><span lang="en">A thermos of tea</span><span lang="zh">一壶热茶</span></label>
+            <label><input type="checkbox"><span lang="en">Sketchbook and pencils</span><span lang="zh">速写本和铅笔</span></label>
+            <label><input type="checkbox"><span lang="en">Rain jacket</span><span lang="zh">防雨外套</span></label>
+          </div>
+        </article>
+        <article id="books" hidden>
+          <img class="cover" src="assets/covers/landscape-3.jpg" alt="">
+          <div class="paper">
+            <h2><span lang="en">Reading notes</span><span lang="zh">读书笔记</span></h2>
+            <p lang="en"><b>Walden · The Ponds</b><br>Thoreau writes about the color of the water from the shore, a boat, and the hills. Each view gives him a different answer.</p>
+            <p lang="zh"><b>《瓦尔登湖》· 湖泊</b><br>梭罗从岸边、船上和山坡上观察湖水的颜色。每换一个位置，他都能找到不同的答案。</p>
+            <blockquote lang="en">What color is the lake in the rain?</blockquote>
+            <blockquote lang="zh">下雨时，湖水会是什么颜色？</blockquote>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap" id="features">
+      <h2 lang="en">From a quick thought to a long read.</h2>
+      <h2 lang="zh">从随手一记，<wbr>到一篇长文。</h2>
+      <div class="columns">
+        <article>
+          <img src="assets/editor-icons/pen-line.svg" alt="">
+          <h3 lang="en">Write at your own pace</h3><h3 lang="zh">随时记下灵感</h3>
+          <p lang="en">Capture a thought with a shortcut. Type / to add a table, a formula, or a drawing without leaving the page.</p>
+          <p lang="zh">用快捷键记下灵感。输入 / 就能在正文里插入表格、公式和画板，接着写下去。</p>
+        </article>
+        <article>
+          <img src="assets/editor-icons/list-tree.svg" alt="">
+          <h3 lang="en">Find that one detail</h3><h3 lang="zh">用一句话找回笔记</h3>
+          <p lang="en">Nest notes under a project, pin your favorites, or search the full text of your library when you only remember a phrase.</p>
+          <p lang="zh">按项目整理子文档，置顶常用笔记。哪怕只记得一句话，也能用全文搜索找回来。</p>
+        </article>
+        <article>
+          <img src="assets/icons/git-branch.svg" alt="">
+          <h3 lang="en">Keep your own copy</h3><h3 lang="zh">自己掌管文件和版本</h3>
+          <p lang="en">Start without an account. Restore an earlier draft, export Markdown or PDF, and sync with your own Git remote if you choose.</p>
+          <p lang="zh">无需账号，打开就能用。可以恢复历史草稿，导出 Markdown 或 PDF，也可以同步到自己的 Git 仓库。</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap" id="download">
+      <h2><span lang="en">Download Otter</span><span lang="zh">下载 Otter</span></h2>
+      <p><span class="version">v2.0.9</span> · <span lang="en">Free and open source</span><span lang="zh">免费开源</span></p>
+      <div class="columns">
+        <article>
+          <h3><svg aria-hidden="true"><use href="website/platforms.svg#macos"/></svg>macOS</h3>
+          <p>macOS 13+</p>
+          <a class="package" data-suffix="macos-arm64-unsigned.dmg" href="https://github.com/iuxt/otter/releases/download/v2.0.9/otter-2.0.9-macos-arm64-unsigned.dmg">Apple Silicon · DMG</a>
+          <a class="package" data-suffix="macos-x86_64-unsigned.dmg" href="https://github.com/iuxt/otter/releases/download/v2.0.9/otter-2.0.9-macos-x86_64-unsigned.dmg">Intel · DMG</a>
+          <small lang="en">Open the disk image and drag Otter to Applications. This build is not notarized by Apple.</small>
+          <small lang="zh">打开磁盘映像，将 Otter 拖入「应用程序」。此版本未经 Apple 公证。</small>
+        </article>
+        <article>
+          <h3><svg aria-hidden="true"><use href="website/platforms.svg#windows"/></svg>Windows</h3>
+          <p>Windows 10 (1809)+</p>
+          <a class="package" data-suffix="windows-x64-setup.exe" href="https://github.com/iuxt/otter/releases/download/v2.0.9/otter-2.0.9-windows-x64-setup.exe">Windows x64 · EXE</a>
+          <small lang="en">Run the installer for your user account. The installer is unsigned.</small>
+          <small lang="zh">运行安装程序，默认仅为当前用户安装。安装包未签名。</small>
+        </article>
+        <article>
+          <h3><svg aria-hidden="true"><use href="website/platforms.svg#linux"/></svg>Linux</h3>
+          <p>glibc 2.35+ · <span lang="en">Experimental</span><span lang="zh">实验性支持</span></p>
+          <a class="package" data-suffix="x86_64.AppImage" href="https://github.com/iuxt/otter/releases/download/v2.0.9/otter-2.0.9-x86_64.AppImage">x86_64 · AppImage</a>
+          <small lang="en">Make the AppImage executable before opening it.</small>
+          <small lang="zh">首次运行前，请为 AppImage 添加可执行权限。</small>
+        </article>
+      </div>
+      <a class="more" href="https://github.com/iuxt/otter/releases"><span lang="en">All releases and checksums</span><span lang="zh">全部版本和校验文件</span> ↗</a>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#top"><img src="assets/branding/app-icon.png" alt="">Otter</a>
+    <a href="https://github.com/iuxt/otter/issues"><span lang="en">Feedback</span><span lang="zh">问题反馈</span> ↗</a>
+    <a href="https://github.com/iuxt/otter">GitHub ↗</a>
+  </footer>
+</body>
+</html>
