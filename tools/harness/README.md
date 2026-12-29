@@ -24,6 +24,7 @@ python3 tools/harness/compare.py tools/harness/examples/menus.txt <旧版二进�
 - 只移动代码、不改外观的重构（拆模块、换 token、共用组件），应当每张都是 `identical`。
 - `examples/menus.txt` 依次打开「…」菜单和页宽子菜单、编辑模式菜单、斜杠菜单、块菜单、侧栏右键菜单、帮助菜单。
 - `python3 tools/harness/table_resize.py` 在临时文档库中验证调整表格列宽时页面位置不跳动，覆盖屏幕外光标、单元格内光标、无变化拖拽、保存和撤销重做；需要 Pillow。
+- `python3 tools/harness/caret_hit.py` 在临时文档库中点击、拖选到行尾分号的左右两侧，核对输入后的正文，覆盖中英文分号和行中标点。
 - `python3 tools/harness/table_paste.py` 用模拟剪贴板验证 Markdown 表格按内容分配初始列宽，覆盖中文、粘贴、文件导入、保存重开和撤销重做，并确认已有列宽保留。
 - `python3 tools/harness/large_content.py` 验证两种主题的长表格、合并格、屏幕外查找和编辑、撤销重做、长代码及窄窗口；设置 `LARGE_CONTENT_BASELINE=<旧版 devtools 二进制>` 可逐像素比较 20 张截图，并核对保存后的正文完全一致；需要 Pillow。
 - `python3 tools/harness/find_history.py` 验证阅读模式禁止替换、侧栏重命名后刷新查找结果，以及历史预览期间改名后保存正文仍保留新标题。

@@ -65,6 +65,7 @@ diff -ru $R/block-0.1.6/src vendor/block/src
 | 38 | 交互事件、各平台指针事件 | 传递可选归一化笔压，macOS 读取 AppKit tablet-point subtype | 画板按采样位置保存和渲染真实压力 |
 | 39 | `platform/mac/text_system.rs`、`platform/mac.rs`、`platform.rs` | 为单一样式、仅含汉字和可打印 ASCII 的长行保留一份带 CoreText 原始字形前进量的有界缓存。小范围编辑在上下文中排版并核对拼接点，其余情况整行排版。开放 `check_long_line_edit` 供回归测试 | 避免超长单段每次按键重新排版整行，继续使用原换行与绘制逻辑 |
 | 40 | `platform/mac/window.rs` | 在 GPUI 窗口销毁时同步撤下帧回调 | 避免原生窗口异步关闭前排队的图层显示请求再次访问已移除的窗口 |
+| 41 | `text_system/line_layout.rs` | `closest_index_for_x` 按最后一个字形起点与行尾的距离选择光标位置 | 点击或拖选到行末标点的左半边时，光标停在标点前 |
 
 ## taffy 0.9.0
 
