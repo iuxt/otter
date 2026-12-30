@@ -43,7 +43,6 @@ class ReleaseTests(unittest.TestCase):
         paths = [*release.ROOT.glob("README*.md"), *(release.ROOT / name for name in (
             ".github/workflows/release.yml",
             "scripts/packaging/windows/otter.iss", "src/editor/drawing_scene.rs",
-            "services/stats/wrangler.jsonc",
         ))]
         for path in paths:
             with self.subTest(path=path):

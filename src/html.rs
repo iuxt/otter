@@ -10,6 +10,13 @@ pub struct Options<'a> {
     /// Titles of the document's child pages (what 子页面列表 shows).
     pub sub_pages: &'a [String],
     pub library_root: &'a Path,
+    pub remote_images: bool,
+}
+
+impl<'a> Options<'a> {
+    pub fn for_print(sub_pages: &'a [String], library_root: &'a Path) -> Self {
+        Self { sub_pages, library_root, remote_images: crate::settings::prefs().remote_images }
+    }
 }
 
 const CSS: &str = r#"
@@ -83,10 +90,14 @@ pub fn to_html(doc: &Document, opts: &Options) -> String { crate::theme::light(|
 
 fn page(doc: &Document, opts: &Options) -> String {
     let title = crate::settings::display_title(&doc.title.text);
-    let mut out = String::new();
-    let _ = write!(out, "<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>{}</title><style>{CSS}</style></head><body>", esc(&title));
+    let mut out = String::from("<!DOCTYPE html>\n<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">");
+    if !opts.remote_images {
+        // Only inlined images may load in the print web view, including CSS backgrounds.
+        out.push_str(r#"<meta http-equiv="Content-Security-Policy" content="img-src data:">"#);
+    }
+    let _ = write!(out, "<title>{}</title><style>{CSS}</style></head><body>", esc(&title));
     if let Some(c) = &doc.cover
-        && let Some(uri) = data_uri(opts.library_root, &c.src)
+        && let Some(uri) = image_uri(opts, &c.src)
     {
         let _ = write!(out, "<div class=\"cover\" style=\"background-image:url('{uri}')\"></div>");
     }
@@ -210,7 +221,7 @@ impl Writer<'_> {
             }
             BlockKind::Image { src, width, height, caption, crop, .. } => {
                 let _ = write!(out, "<div class=\"img\"{align}>");
-                match data_uri(self.opts.library_root, src) {
+                match image_uri(self.opts, src) {
                     Some(uri) => out.push_str(&image(&uri, *width, *height, *crop)),
                     None => {
                         let _ = write!(out, "<div class=\"raw\">{}</div>", esc(crate::settings::tr("图片不可用", "Image unavailable")));
@@ -339,9 +350,8 @@ fn image(uri: &str, width: Option<f32>, height: Option<f32>, crop: Option<[f32; 
     }
 }
 
-/// An image source as a data URI: local files, and remote images already
-/// downloaded for display. Other remote images stay links.
-fn data_uri(root: &Path, src: &str) -> Option<String> {
+/// Inline local and cached images. Only pass an uncached URL to the web view on opt-in.
+fn image_uri(opts: &Options, src: &str) -> Option<String> {
     use base64::Engine;
     if src.starts_with("data:") {
         let encoded = ["data:image/png;base64,", "data:image/jpeg;base64,", "data:image/jpg;base64,", "data:image/gif;base64,", "data:image/webp;base64,", "data:image/bmp;base64,"]
@@ -350,9 +360,10 @@ fn data_uri(root: &Path, src: &str) -> Option<String> {
             .then(|| src.to_string());
     }
     let remote = src.starts_with("http://") || src.starts_with("https://");
+    let root = opts.library_root;
     let path = if remote { crate::editor::image::cached_remote(root, src) } else { crate::store::export_path_in(root, src) };
     let Some(bytes) = path.and_then(|p| crate::store::read_bounded(&p, 20 * 1024 * 1024).ok()) else {
-        return remote.then(|| src.replace('"', "%22"));
+        return (remote && opts.remote_images).then(|| esc(&src.replace('\'', "%27")));
     };
     let mime = match image::guess_format(&bytes) {
         Ok(f) => f.to_mime_type(),
@@ -466,12 +477,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn print_and_pdf_apply_remote_image_setting_to_cover_body_and_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let doc = crate::docxml::parse(r#"<title cover="https://example.org/cover.png">T</title>
+            <img href="http://example.org/photo.png" caption="Caption"/>
+            <table><tbody><tr><td><img href="https://example.org/cell.png"/></td></tr></tbody></table>
+            <img path="local.png"/>"#).unwrap();
+        image::RgbaImage::new(1, 1).save(dir.path().join("local.png")).unwrap();
+        let mut opts = Options { sub_pages: &[], library_root: dir.path(), remote_images: false };
+        let offline = to_html(&doc, &opts);
+        assert!(!offline.contains("example.org"));
+        assert!(offline.contains("img-src data:"));
+        assert_eq!(offline.matches(r#"<div class="raw">"#).count(), 2);
+        assert!(offline.contains("Caption") && offline.contains("src=\"data:image/png;base64,"));
+        opts.remote_images = true;
+        let online = to_html(&doc, &opts);
+        assert!(!online.contains("img-src data:"));
+        assert!(online.contains("background-image:url('https://example.org/cover.png')"));
+        assert!(online.contains("src=\"http://example.org/photo.png\""));
+        assert!(online.contains("src=\"https://example.org/cell.png\""));
+    }
+
+    #[test]
     fn exports_reject_active_data_and_unsafe_links() {
-        let root = Path::new("");
-        assert!(data_uri(root, "data:text/html;base64,PHNjcmlwdD4=").is_none());
-        assert!(data_uri(root, "data:image/svg+xml;base64,PHN2Zz4=").is_none());
-        assert!(data_uri(root, "data:image/png;base64,\" onerror=\"alert(1)").is_none());
-        assert!(data_uri(root, "data:image/png;base64,aGVsbG8=").is_some());
+        let opts = Options { sub_pages: &[], library_root: Path::new(""), remote_images: false };
+        assert!(image_uri(&opts, "data:text/html;base64,PHNjcmlwdD4=").is_none());
+        assert!(image_uri(&opts, "data:image/svg+xml;base64,PHN2Zz4=").is_none());
+        assert!(image_uri(&opts, "data:image/png;base64,\" onerror=\"alert(1)").is_none());
+        assert!(image_uri(&opts, "data:image/png;base64,aGVsbG8=").is_some());
         let mut text = RichText::default();
         text.push("click", Marks { link: Some("javascript:alert(1)".into()), ..Default::default() });
         assert_eq!(inline(&text), "click");
@@ -493,7 +526,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        let h = to_html(&doc, &Options { sub_pages: &["子页".into()], library_root: Path::new("") });
+        let h = to_html(&doc, &Options { sub_pages: &["子页".into()], library_root: Path::new(""), remote_images: false });
         assert!(h.contains("a <b><span style=\"color:#cb0424;\">b</span></b>"));
         assert!(h.contains(">2.</span>"));
         assert!(h.contains("📄 子页"));

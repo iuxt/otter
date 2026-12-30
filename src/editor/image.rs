@@ -2381,6 +2381,19 @@ mod tests {
     use super::{cap, clipboard_image_data, decode, decode_png, BAD_DIMS};
     use gpui::ImageFormat;
 
+    #[test]
+    fn print_and_pdf_reuse_cached_remote_images_offline() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = super::remote_dir(dir.path());
+        std::fs::create_dir_all(&cache).unwrap();
+        let url = "https://example.org/cached.png";
+        image::RgbaImage::new(1, 1).save_with_format(cache.join(super::remote_name(url)), image::ImageFormat::Png).unwrap();
+        let doc = crate::docxml::parse(&format!(r#"<title cover="{url}">T</title><img href="{url}"/>"#)).unwrap();
+        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[], library_root: dir.path(), remote_images: false });
+        assert!(!html.contains(url));
+        assert_eq!(html.matches("data:image/png;base64,").count(), 2);
+    }
+
     fn photo(dir: &std::path::Path, w: u32, h: u32) -> std::path::PathBuf {
         let p = dir.join(format!("{w}x{h}.jpg"));
         let im = image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x % 251) as u8, (y % 241) as u8, ((x + y) % 239) as u8]));
@@ -2397,9 +2410,8 @@ mod tests {
     /// the hollow copy keeps id and size.
     #[test]
     fn pictures_decode_at_their_shown_size() {
-        let dir = std::env::temp_dir().join(format!("qmd-pic-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = photo(&dir, 4032, 3024);
+        let dir = tempfile::tempdir().unwrap();
+        let p = photo(dir.path(), 4032, 3024);
         for (c, long) in [(2048, 2016), (512, 504), (384, 384)] {
             let im = decode(&p, c).unwrap();
             let s = im.size(0);
@@ -2410,10 +2422,9 @@ mod tests {
         }
         // 0 keeps every pixel; a PNG shrinks through `image`.
         assert_eq!(decode(&p, 0).unwrap().size(0).width.0, 4032);
-        let png = dir.join("wide.png");
+        let png = dir.path().join("wide.png");
         image::RgbaImage::new(3000, 1000).save(&png).unwrap();
         assert_eq!(decode(&png, 1024).unwrap().size(0).width.0, 1024);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// PNGs shrink row by row to the same size as `thumbnail_exact`, and close
@@ -2421,15 +2432,14 @@ mod tests {
     /// left to `image`.
     #[test]
     fn pngs_shrink_while_streaming() {
-        let dir = std::env::temp_dir().join(format!("qmd-png-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = tempfile::tempdir().unwrap();
         let px = |x: u32, y: u32| image::Rgba([(x * 255 / 2999) as u8, (y * 255 / 1199) as u8, ((x + y) % 256) as u8, (255 - y * 255 / 1199) as u8]);
         let rgba = image::RgbaImage::from_fn(3000, 1200, px);
         let opaque = image::DynamicImage::ImageRgba8(rgba.clone()).to_rgb8();
         let gray = image::DynamicImage::ImageRgba8(rgba.clone()).to_luma8();
         let cases: [(&str, image::DynamicImage); 3] = [("rgba", rgba.into()), ("rgb", opaque.into()), ("gray", gray.into())];
         for (name, im) in cases {
-            let p = dir.join(format!("{name}.png"));
+            let p = dir.path().join(format!("{name}.png"));
             im.save(&p).unwrap();
             let (got, w, h) = decode_png(&p, 1024).unwrap();
             assert_eq!((w, h, got.width(), got.height()), (3000, 1200, 1024, 410), "{name}");
@@ -2443,9 +2453,8 @@ mod tests {
             }
             assert_eq!(decode(&p, 1024).unwrap().size(0).width.0, 1024);
         }
-        assert!(decode_png(&dir.join("rgb.png"), 4096).is_none());
-        assert!(decode_png(&dir.join("missing.png"), 512).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(decode_png(&dir.path().join("rgb.png"), 4096).is_none());
+        assert!(decode_png(&dir.path().join("missing.png"), 512).is_none());
     }
 
     #[test]

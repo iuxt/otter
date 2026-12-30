@@ -1,8 +1,8 @@
-#ifndef AppVersion
-  #define AppVersion "0.1.12"
-#endif
 #ifndef AppSource
-  #define AppSource "..\..\..\target\dist"
+  #define AppSource AddBackslash(SourcePath) + "..\..\..\target\dist"
+#endif
+#ifndef AppVersion
+  #define AppVersion GetStringFileInfo(AddBackslash(AppSource) + "otter.exe", "ProductVersion")
 #endif
 
 [Setup]

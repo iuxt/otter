@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent.parent
 VERSION = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 VERSION_ONLY = re.compile(
     rf"(?:chore(?:\((?:release|version)\))?:\s*)?"
-    rf"(?:(?:bump|update|release|prepare)\s+)?(?:(?:otter|quiet\.md)\s+)?"
+    rf"(?:(?:bump|update|release|prepare)\s+)?(?:otter\s+)?"
     rf"(?:version\s+)?(?:to\s+)?v?{VERSION}"
     rf"(?:\s+(?:bugfix\s+)?release(?: for the Otter repository)?)?\.?", re.I)
 

@@ -357,7 +357,7 @@ impl Workspace {
             }
             let _ = this.update(cx, |w, cx| w.show_toast_kind(ToastKind::Info, crate::settings::text("正在导出文档"), cx));
             let html = cx.background_executor().spawn(async move {
-                crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs, library_root: &root })
+                crate::html::to_html(&doc, &crate::html::Options::for_print(&subs, &root))
             }).await;
             let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
             let ok = if let Ok(dir) = tempfile::Builder::new().prefix(".otter-pdf-").tempdir_in(parent) {
@@ -394,7 +394,7 @@ impl Workspace {
         self.show_toast_kind(ToastKind::Info, crate::settings::text("文档打印中"), cx);
         cx.spawn_in(window, async move |this, cx| {
             let html = cx.background_executor().spawn(async move {
-                crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs, library_root: &root })
+                crate::html::to_html(&doc, &crate::html::Options::for_print(&subs, &root))
             }).await;
             let res = printing::run(html, name, Job::Print, view, cx).await;
             let _ = this.update(cx, |w, cx| match res {
@@ -775,7 +775,7 @@ impl Workspace {
         let image = crate::docxml::parse(&format!("<img href=\"{}\"/>", outside.display())).unwrap();
         assert!(image.blocks.iter().any(|b| matches!(b.kind, BlockKind::Image { .. })));
         doc.blocks.extend(image.blocks);
-        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[], library_root: &root });
+        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[], library_root: &root, remote_images: false });
         assert!(!html.contains("PRIVATE-MUST-NOT-EXPORT"));
         assert!(!html.contains("UFJJVkFURS1NVVNULU5PVC1FWFBPUlQ="));
         assert!(!html.contains(&*outside.to_string_lossy()));
@@ -842,7 +842,7 @@ mod tests {
         let stem = std::path::Path::new(&drawing.source).file_stem().unwrap().to_str().unwrap();
         let mut doc = Document { title: RichText::plain("Drawing"), ..Default::default() };
         doc.blocks = vec![Block::new(BlockKind::Drawing(drawing.clone()), RichText::default())];
-        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[], library_root: &root });
+        let html = crate::html::to_html(&doc, &crate::html::Options { sub_pages: &[], library_root: &root, remote_images: false });
         assert!(html.contains("src=\"data:image/png;base64,iVBOR"));
         let plain = tmp.join("plain.md");
         assert_eq!(write_markdown_export(&root, &doc, &[], &plain, false).unwrap(), 0);

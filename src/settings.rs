@@ -117,7 +117,7 @@ fn system_lang() -> Lang {
 impl Default for Preferences {
     fn default() -> Self {
         let lang = system_lang();
-        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: true, quick_hotkey: true, appearance: String::new(), motion: String::new(), search_engine: String::new(), browser: String::new(), opaque_window: false, ui_font: String::new() }
+        Preferences { theme: String::new(), feishu: true, english: lang != Lang::Zh, language: lang.code().into(), remote_images: false, quick_hotkey: true, appearance: String::new(), motion: String::new(), search_engine: String::new(), browser: String::new(), opaque_window: false, ui_font: String::new() }
     }
 }
 
@@ -1626,6 +1626,15 @@ mod localization_tests {
 #[cfg(test)]
 mod preference_tests {
     use super::Preferences;
+
+    #[test]
+    fn remote_images_require_opt_in() {
+        assert!(!Preferences::default().remote_images);
+        for (json, expected) in [(r#"{}"#, false), (r#"{"remote_images":false}"#, false), (r#"{"remote_images":true}"#, true)] {
+            let saved: Preferences = serde_json::from_str(json).unwrap();
+            assert_eq!(saved.remote_images, expected);
+        }
+    }
 
     #[test]
     fn new_preferences_use_feishu_without_overriding_saved_themes() {
