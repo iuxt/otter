@@ -19,11 +19,17 @@ fn saved(id: &str) -> Option<String> {
 /// The system-wide hotkeys: one stroke, kept apart from the app's.
 fn is_global(id: &str) -> bool { id == "global" || id == LAST_ID }
 pub fn init(cx: &mut App) {
-    let base = cx.key_bindings().borrow().bindings().cloned().collect::<Vec<_>>();
-    #[cfg(not(target_os = "macos"))]
-    let base = base.into_iter().filter_map(pc_binding).collect();
     let custom = std::fs::read(path()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    cx.set_global(Shortcuts { base, custom });
+    // Onboarding already applied the platform mapping. Reload the chosen
+    // library's overrides without treating the active keys as defaults.
+    if cx.has_global::<Shortcuts>() {
+        cx.global_mut::<Shortcuts>().custom = custom;
+    } else {
+        let base = cx.key_bindings().borrow().bindings().cloned().collect::<Vec<_>>();
+        #[cfg(not(target_os = "macos"))]
+        let base = base.into_iter().filter_map(pc_binding).collect();
+        cx.set_global(Shortcuts { base, custom });
+    }
     rebuild(cx);
 }
 
@@ -50,6 +56,18 @@ fn pc_binding(binding: KeyBinding) -> Option<KeyBinding> {
 mod tests {
     use super::pc_binding;
     use gpui::KeyBinding;
+    #[test]
+    fn pc_editing_shortcuts_survive_filtering_cocoa_defaults() {
+        use crate::editor::keymap::{Bold, SelectAll};
+        for (binding, expected) in [
+            (KeyBinding::new("cmd-a", SelectAll, Some("Editor")), "ctrl-a"),
+            (KeyBinding::new("cmd-b", Bold, Some("Editor")), "ctrl-b"),
+            (KeyBinding::new("cmd-f", crate::app::FindInDoc, None), "ctrl-f"),
+        ] {
+            assert_eq!(pc_binding(binding).unwrap().keystrokes()[0].unparse(), expected);
+        }
+    }
+
     #[test]
     fn pc_word_deletion_has_no_line_deletion_collision() {
         use crate::editor::keymap::{DeleteWordBack, DeleteWordForward, DeleteToLineStart, Backspace};

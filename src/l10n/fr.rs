@@ -544,6 +544,7 @@ pub(super) const STRINGS: &[(&str, &str)] = &[
     ("这个文档库由更新版本的 Otter 创建，部分内容可能无法正确显示，请升级后再编辑", "Cette bibliothèque a été créée par une version plus récente d’Otter et certains contenus peuvent mal s’afficher. Mettez l’app à jour avant de modifier."),
     ("通用", "Général"),
     ("外观", "Apparence"),
+    ("选择其他文档库…", "Choisir une autre bibliothèque…"),
     ("文档库", "Bibliothèque"),
     ("关于", "À propos"),
     ("请在另一个窗口的「Git 变更」中继续或取消合并。", "Poursuivez ou annulez la fusion dans les modifications Git de l’autre fenêtre."),

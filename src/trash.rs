@@ -303,10 +303,25 @@ impl Workspace {
         self.sort();
         self.sync_sub_pages(cx);
         self.trash = self.store.list_trash();
-        if self.view == crate::app::View::Doc && self.trash_document && self.current.as_ref().is_some_and(|id| self.store.trash_meta(id).is_none())
-            && let Some(current) = self.current.clone() { self.open(&current, window, cx); }
+        self.reconcile_trash_document(window, cx);
         self.show_store_warnings(cx);
         self.remember_files(file_before, crate::settings::tr("恢复", "Restore"));
+    }
+
+    /// A restore needs the same edit baseline, tabs and subscriptions as a
+    /// normal open. Don't navigate away from Git or Home for a hidden editor.
+    pub(crate) fn reconcile_trash_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone().filter(|_| self.trash_document) else { return };
+        if self.store.trash_meta(&id).is_some() { return }
+        if self.entries.iter().any(|e| e.id == id) {
+            if self.view == View::Doc {
+                // Trash views don't own a tab. Keep any parked document and its undo history.
+                self.open_target(&id, self.tabs.selected_document().is_some(), window, cx);
+            }
+            else { self.leave_document(window, cx); }
+        } else {
+            self.forget_purged_documents(&[id], window, cx);
+        }
     }
 
     fn permanently_delete_doc(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,6 +360,12 @@ impl Workspace {
 
     fn refresh_after_purge(&mut self, entries: &[Entry], trash: &[TrashEntry], ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
         self.entries = entries.to_vec(); self.trash = trash.to_vec();
+        self.forget_purged_documents(ids, window, cx);
+        self.prune_tabs(); self.sort(); self.sync_sub_pages(cx);
+        cx.notify();
+    }
+
+    fn forget_purged_documents(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
         self.forget_file_history_for(ids);
         if self.trash_menu.as_ref().is_some_and(|(id, _, _)| ids.contains(id)) { self.trash_menu = None; }
         if matches!(&self.confirm, Some(Confirm::Restore(id) | Confirm::PermanentlyDelete(id)) if ids.contains(id)) { self.confirm = None; }
@@ -357,8 +378,6 @@ impl Workspace {
                 window.focus(&self.focus);
             }
         }
-        self.prune_tabs(); self.sort(); self.sync_sub_pages(cx);
-        cx.notify();
     }
 
     fn show_store_warnings(&mut self, cx: &mut Context<Self>) {
@@ -388,9 +407,9 @@ impl Workspace {
                 .unwrap_or_default()
         };
         let (title, body, action, danger) = match c {
-            Confirm::Delete { ids, batch } => (
-                if *batch || ids.len() > 1 { crate::localized_format!("是否删除所选的 {} 项？", "Delete the {} selected items?", ids.len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&ids[0])) },
-                if self.entries.iter().any(|e| e.meta.parent.as_ref().is_some_and(|p| ids.contains(p))) {
+            Confirm::Delete { plan, batch } => (
+                if *batch || plan.selected().len() > 1 { crate::localized_format!("是否删除所选的 {} 项？", "Delete the {} selected items?", plan.selected().len()) } else { crate::localized_format!("是否删除： {}？", "Delete {}?", title_of(&plan.selected()[0])) },
+                if plan.has_children() {
                     crate::settings::tr("所选文档及其所有子文档将一起移入回收站，可随时恢复。", "Selected documents and all their descendants will move to Trash and can be restored.")
                 } else { crate::settings::text("删除的内容将移入回收站并保留，可随时恢复") }.to_string(),
                 crate::settings::text("删除"),
@@ -402,9 +421,9 @@ impl Workspace {
                 crate::settings::tr("此文档及同次移入回收站的子文档会连同资源和本地版本从磁盘删除。此操作无法撤销。", "This will delete the document, any descendants moved to Trash with it, and their assets and local versions from disk. This action cannot be undone.").to_string(),
                 crate::settings::text("永久删除"), true,
             ),
-            Confirm::GitDiscard(path) => (
+            Confirm::GitDiscard { name, .. } => (
                 crate::settings::tr("丢弃这个文件的修改？", "Discard changes to this file?").to_string(),
-                crate::localized_format!("将丢弃 {} 未暂存的修改，已暂存的内容会保留。新增文件会被删除，新增文章也会从清单移除。此操作无法撤销。", "Unstaged changes to {} will be discarded; staged content is kept. New files are deleted and new notes are removed from the manifest. This cannot be undone.", self.git_change_label(path)),
+                crate::localized_format!("将丢弃 {} 未暂存的修改，已暂存的内容会保留。新增文件会被删除，新增文章也会从清单移除。此操作无法撤销。", "Unstaged changes to {} will be discarded; staged content is kept. New files are deleted and new notes are removed from the manifest. This cannot be undone.", name),
                 crate::settings::tr("丢弃修改", "Discard changes"), true,
             ),
             Confirm::Refs { show: false, .. } => (
@@ -498,15 +517,15 @@ impl Workspace {
                     .child(ok.on_click(cx.listener(|w, _, window, cx| {
                         let Some(c) = w.confirm.take() else { return };
                         match c {
-                            Confirm::Delete { ids, batch } => {
+                            Confirm::Delete { plan, batch } => {
                                 if batch {
                                     w.batch = None;
                                 }
-                                w.delete_docs(&ids, window, cx);
+                                w.delete_docs(plan, window, cx);
                             }
                             Confirm::Restore(id) => w.restore_doc(&id, window, cx),
                             Confirm::PermanentlyDelete(id) => w.permanently_delete_doc(id, window, cx),
-                            Confirm::GitDiscard(path) => w.git_action(crate::git::Action::Discard(path), window, cx),
+                            Confirm::GitDiscard { plan, .. } => w.git_action(crate::git::Action::Discard(plan), window, cx),
                             Confirm::Refs { show, no_ask } => {
                                 if no_ask {
                                     let mut s = w.store.settings();

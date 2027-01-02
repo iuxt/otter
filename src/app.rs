@@ -7,7 +7,7 @@ use crate::docmenu::DocSub;
 use crate::editor::view::{Editor, EditorEvent};
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::display_title;
-use crate::store::Entry;
+use crate::store::{DeletePlan, Entry};
 use crate::shared_store::SharedStore;
 use crate::theme::{self, Theme, craft};
 use crate::ui::{TipExt, TipSide, TitleBarExt, ToastKind, icon, ui_text};
@@ -232,11 +232,11 @@ pub enum View {
 #[derive(Clone, Debug)]
 pub enum Confirm {
     /// 删除 (to the 回收站); `batch` for the 批量操作 selection.
-    Delete { ids: Vec<String>, batch: bool },
+    Delete { plan: DeletePlan, batch: bool },
     /// 回收站 → 恢复.
     Restore(String),
     PermanentlyDelete(String),
-    GitDiscard(String),
+    GitDiscard { plan: std::sync::Arc<fdl_core::git::DiscardPlan>, name: String },
     /// 隐藏引用列表 (with 不再提示) / 显示引用列表.
     Refs { show: bool, no_ask: bool },
     /// The open document could not be written before it was to be replaced
@@ -253,7 +253,6 @@ pub type AfterSave = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Wo
 
 #[derive(Default)]
 struct ListedDocs { entries: Vec<crate::store::Entry>, trash: Vec<crate::store::TrashEntry>, warnings: Vec<String> }
-struct DeletedDocs { deleted: Vec<String>, errors: Vec<String>, changes: Vec<crate::store::FileDelta> }
 
 /// Inline 重命名 of a sidebar row.
 pub struct Rename {
@@ -725,7 +724,9 @@ impl Workspace {
                     this.sync_document(window, cx);
                 }
             }
+            EditorEvent::CompositionEnded => this.sync_reading(cx),
             EditorEvent::Drawing => {
+                this.sync_reading(cx);
                 if !this.drawing_open(cx) && let Some(next) = this.after_drawing.take() {
                     let workspace = cx.weak_entity();
                     window.on_next_frame(move |window, cx| {
@@ -839,29 +840,24 @@ impl Workspace {
         self.row_menu = None;
         self.doc_menu = false;
         self.doc_sub = None;
-        self.confirm = Some(Confirm::Delete { ids: vec![id.to_string()], batch: false });
+        self.confirm = Some(Confirm::Delete { plan: DeletePlan::new(vec![id.to_string()], &self.entries), batch: false });
         cx.notify();
     }
 
     /// Move documents to the trash, clearing the current tab if its document goes.
-    pub fn delete_docs(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+    pub fn delete_docs(&mut self, plan: DeletePlan, window: &mut Window, cx: &mut Context<Self>) {
         if self.store.file_task_busy() || self.file_history.busy || self.tree_writes_pending() { return; }
-        // A page goes with its child pages: each topmost page is
-        // trashed as one item that carries its subtree.
-        let tree = crate::tree::Tree::new(&self.entries);
-        let roots: Vec<String> = ids.iter().filter(|id| !self.ancestors(id).iter().any(|a| ids.contains(&a.id))).cloned().collect();
-        let all: std::collections::HashSet<_> = roots.iter().flat_map(|id| tree.subtree(id)).collect();
         for handle in cx.windows().into_iter().filter(|w| w.window_id() != window.window_handle().window_id()) {
             if let Some(handle) = handle.downcast::<Workspace>()
-                && handle.update(cx, |ws, _, _| ws.current.as_ref().is_some_and(|id| all.contains(id))).unwrap_or(false)
+                && handle.update(cx, |ws, _, _| ws.current.as_ref().is_some_and(|id| plan.contains(id))).unwrap_or(true)
             {
                 self.show_toast_kind(ToastKind::Error, crate::settings::text("请先关闭正在编辑这些文档的其他窗口，再删除"), cx);
                 return;
             }
         }
-        if self.current.as_ref().is_some_and(|c| all.contains(c)) {
-            let retry = ids.to_vec();
-            if !self.save_before(cx, move |w, window, cx| w.delete_docs(&retry, window, cx)) {
+        if self.current.as_ref().is_some_and(|c| plan.contains(c)) {
+            let retry = plan.clone();
+            if !self.save_before(cx, move |w, window, cx| w.delete_docs(retry, window, cx)) {
                 return;
             }
         }
@@ -869,41 +865,33 @@ impl Workspace {
         let mut writer = self.store.tree_writer();
         let task = cx.background_executor().spawn(async move {
             let journal = writer.track_file_changes();
-            let mut deleted = vec![];
-            let mut errors = vec![];
-            let batch = writer.begin_batch().is_ok();
-            for id in roots {
-                match writer.delete(&id) {
-                    Ok(ids) => deleted.extend(ids),
-                    Err(e) => errors.push(crate::localized_format!("删除失败：{}", "Could not delete document: {}", crate::settings::diagnostic(&e.to_string()))),
-                }
-            }
-            if batch && let Err(e) = writer.end_batch() {
-                errors.push(crate::localized_format!("删除失败：{}", "Could not delete document: {}", crate::settings::diagnostic(&e.to_string())));
-            }
-            let warnings = writer.take_warnings();
-            let listed = ListedDocs { entries: writer.list(), trash: writer.list_trash(), warnings };
-            (DeletedDocs { deleted, errors, changes: journal.take() }, listed, writer)
+            let result = writer.delete_confirmed(&plan);
+            let changes = journal.take();
+            let listed = ListedDocs { entries: writer.list(), trash: writer.list_trash(), warnings: writer.take_warnings() };
+            (result, plan, changes, listed, writer)
         });
         self.batch = None;
         self.row_menu = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let (done, listed, writer) = task.await;
+            let (result, plan, changes, listed, writer) = task.await;
             let _ = this.update_in(cx, |w, window, cx| {
                 w.store.receive_tree(writer);
                 drop(task_guard);
                 w.sync_peers(cx, &listed.entries, Some(&listed.trash));
                 w.entries = listed.entries; w.trash = listed.trash;
-                if w.current.as_ref().is_some_and(|c| done.deleted.contains(c)) {
+                if result.is_ok() && !w.unsaved && w.current.as_ref().is_some_and(|c| plan.contains(c)) {
                     w.leave_removed_document(window, cx);
                 }
                 w.prune_tabs();
                 w.sort();
                 w.row_menu = None;
-                w.remember_file_changes(done.changes, crate::settings::tr("删除", "Delete"));
+                w.remember_file_changes(changes, crate::settings::tr("删除", "Delete"));
                 w.sync_sub_pages(cx);
-                let mut errors = done.errors;
+                let mut errors = vec![];
+                if let Err(e) = result {
+                    errors.push(crate::localized_format!("删除失败：{}", "Could not delete document: {}", crate::settings::diagnostic(&e.to_string())));
+                }
                 errors.extend(listed.warnings.iter().map(|s| crate::settings::diagnostic(s)));
                 if errors.is_empty() { w.show_toast(crate::settings::text("删除成功"), cx); }
                 else {
@@ -1122,18 +1110,19 @@ impl Workspace {
                         editor.update(cx, |e, cx| e.receive_document(core, cx));
                     }
                     if self.unsaved { ws.unsaved = true; }
-                    else { ws.mark_saved(); }
+                    else { ws.mark_saved(cx); }
                 }
                 cx.notify();
             });
         }
     }
 
-    pub(crate) fn mark_saved(&mut self) {
+    pub(crate) fn mark_saved(&mut self, cx: &mut Context<Self>) {
         self.save_task = None;
         self.dirty_since = None;
         self.unsaved = false;
         self.status = SaveStatus::Saved;
+        self.sync_reading(cx);
     }
 
     fn schedule_save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1235,7 +1224,7 @@ impl Workspace {
                         std::mem::replace(&mut e.core.doc, doc)
                     })
                 });
-                self.mark_saved();
+                self.mark_saved(cx);
                 self.sort();
                 self.refresh_saved_tabs(&id, &ed, before.as_ref(), cx);
             }
@@ -2012,6 +2001,80 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
         handle.update(cx, |w, window, cx| {
             assert!(!w.store.file_task_busy());
             match phase {
+                "shortcuts" => {
+                    let keys = |cx: &App| cx.key_bindings().borrow().bindings().map(|b| {
+                        (b.action().name().to_string(), b.keystrokes().iter().map(|k| k.unparse()).collect::<Vec<_>>())
+                    }).collect::<Vec<_>>();
+                    let original = keys(cx);
+                    let select_all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+                    assert!(original.iter().any(|(action, keys)| action.ends_with("::SelectAll") && keys == &[select_all]));
+                    // At onboarding handover even a temporarily cleared keymap must not replace defaults.
+                    cx.clear_key_bindings();
+                    crate::shortcuts::init(cx);
+                    assert_eq!(keys(cx), original);
+                }
+                "ssh-passphrase" => w.check_ssh_passphrase(window, cx),
+                "reading-refresh" => {
+                    let id = w.current.clone().unwrap();
+                    let mut peer = crate::store::Store::open_at(w.store.library_root()).unwrap();
+                    let editor = w.editor.clone().unwrap();
+                    w.set_mode(true, window, cx);
+                    assert!(editor.read(cx).read_only);
+                    peer.update_meta(&id, |m| m.reading = false).unwrap();
+                    w.entries = w.store.list();
+                    w.set_mode(false, window, cx);
+                    assert!(!w.reading() && !editor.read(cx).read_only);
+                    for reading in [true, false] {
+                        peer.update_meta(&id, |m| m.reading = reading).unwrap();
+                        w.entries = w.store.list();
+                        w.sync_sub_pages(cx);
+                        assert_eq!(w.reading(), reading);
+                        assert_eq!(editor.read(cx).read_only, reading);
+                    }
+                    // A peer's save can be acknowledged before the IME ends.
+                    peer.update_meta(&id, |m| m.reading = true).unwrap();
+                    w.entries = w.store.list();
+                    w.unsaved = true;
+                    w.sync_sub_pages(cx);
+                    assert!(!editor.read(cx).read_only);
+                    editor.update(cx, |e, _| e.marked = Some((e.core.doc.blocks[0].id, 0..1)));
+                    w.mark_saved(cx);
+                    assert!(!editor.read(cx).read_only);
+                    editor.update(cx, |e, cx| e.unmark_text(window, cx));
+                }
+                "reading-composed" => {
+                    assert!(!w.unsaved && w.editor.as_ref().unwrap().read(cx).read_only);
+                    w.set_mode(false, window, cx);
+                }
+                "git-trash" => {
+                    let parked = w.entries.iter().find(|e| e.title == "Preview safety").unwrap().id.clone();
+                    assert!(w.try_open(&parked, window, cx));
+                    let id = w.store.create_from(&Document { title: RichText::plain("Git trash"), ..Default::default() }).unwrap();
+                    let mut peer = crate::store::Store::open_at(w.store.library_root()).unwrap();
+                    for reading in [false, true] {
+                        peer.update_meta(&id, |m| m.reading = reading).unwrap();
+                        peer.delete(&id).unwrap();
+                        w.entries = w.store.list();
+                        assert!(w.try_open(&id, window, cx) && w.trash_document);
+                        assert!(w.editor.as_ref().unwrap().read(cx).read_only);
+                        peer.restore(&id).unwrap();
+                        w.refresh_after_git(None, &Default::default(), window, cx);
+                        assert_eq!(w.current.as_ref(), Some(&id));
+                        assert!(w.tabs.get(&parked).unwrap().parked.is_some());
+                        assert!(!w.trash_document && w.store.edit_baseline(&id).is_some());
+                        let editor = w.editor.as_ref().unwrap().read(cx);
+                        assert!(!editor.trashed);
+                        assert_eq!(editor.read_only, reading);
+                    }
+                    peer.delete(&id).unwrap();
+                    w.entries = w.store.list();
+                    assert!(w.try_open(&id, window, cx) && w.trash_document);
+                    peer.permanently_delete(&id).unwrap();
+                    w.refresh_after_git(None, &Default::default(), window, cx);
+                    assert_eq!(w.view, View::Trash);
+                    assert!(!w.trash_document && w.current.is_none() && w.editor.is_none());
+                    assert!(w.tabs.get(&id).is_none() && w.trash.iter().all(|e| e.id != id));
+                }
                 "find-reading" | "find-title" | "find-renamed" => {
                     let editor = w.editor.as_ref().unwrap().read(cx);
                     let find = editor.find.as_ref().unwrap();
@@ -2049,9 +2112,32 @@ pub(crate) fn check_document_safety(phase: &str, cx: &mut App) {
                     assert_eq!(w.view, View::Doc);
                     assert!(w.current.is_some() && w.editor.is_some());
                 }
+                "delete-stale" => {
+                    let id = w.current.clone().unwrap();
+                    let parent = w.entries.iter().find(|e| e.title == "Preview safety").unwrap().id.clone();
+                    w.editor.as_ref().unwrap().update(cx, |e, cx| {
+                        e.core.insert_text("draft");
+                        e.changed(window, cx);
+                    });
+                    w.schedule_save(window, cx);
+                    assert!(w.unsaved);
+                    w.ask_delete(&parent, cx);
+                    let Some(Confirm::Delete { plan, .. }) = w.confirm.take() else { unreachable!() };
+                    assert!(!plan.contains(&id));
+                    crate::store::Store::open_at(w.store.library_root()).unwrap().set_parent(&id, Some(&parent)).unwrap();
+                    w.delete_docs(plan, window, cx);
+                }
+                "draft-kept" => {
+                    let id = w.current.clone().unwrap();
+                    let parent = w.entries.iter().find(|e| e.title == "Preview safety").unwrap();
+                    assert_eq!(w.entries.iter().find(|e| e.id == id).unwrap().meta.parent.as_ref(), Some(&parent.id));
+                    assert!(w.live_document(cx).unwrap().plain_text().contains("draft"));
+                    assert!(w.flush(cx));
+                    assert!(w.store.load(&id).unwrap().plain_text().contains("draft"));
+                }
                 "delete" => {
                     let id = w.current.clone().unwrap();
-                    w.delete_docs(&[id], window, cx);
+                    w.delete_docs(DeletePlan::new(vec![id], &w.entries), window, cx);
                 }
                 "reopen" => {
                     let other = w.entries.iter().find(|e| e.title == "Preview safety").unwrap().id.clone();

@@ -254,7 +254,7 @@ impl DrawingEditor {
                 let Some(i) = self.doc.scene.elements.iter().position(|e| e.id() == id) else { return };
                 self.checkpoint();
                 self.selection = self.doc.scene.elements.iter().enumerate().filter_map(|(i,e)|
-                    (!e.is_deleted() && e.base().frame_id.as_ref() == Some(&id) && !matches!(e, Element::Text(t) if t.container_id.is_some())).then_some(i)).collect();
+                    (!e.is_deleted() && !e.base().locked && e.base().frame_id.as_ref() == Some(&id) && !matches!(e, Element::Text(t) if t.container_id.is_some())).then_some(i)).collect();
                 self.erase_element(i);
             } else {
                 if self.doc.scene.non_deleted().count() >= MAX_ELEMENTS || roots.iter().any(|&i| matches!(self.doc.scene.elements[i], Element::Frame(_) | Element::MagicFrame(_))) { return; }
@@ -296,7 +296,7 @@ impl DrawingEditor {
                 let Element::Arrow(a) = arrow else { return None };
                 let start = a.linear.start_binding.as_ref()?.element_id.as_str(); let end = a.linear.end_binding.as_ref()?.element_id.as_str();
                 let other = if start == id { end } else if end == id { start } else { return None };
-                let n = self.doc.scene.elements.iter().position(|e| e.id() == other && !e.is_deleted())?;
+                let n = self.doc.scene.elements.iter().position(|e| e.id() == other && !e.is_deleted() && !e.base().locked)?;
                 let delta = element_center(&self.doc.scene.elements[n]) - center;
                 (delta.dot(direction) > 0.).then_some((n, delta.length()))
             }).min_by(|a, b| a.1.total_cmp(&b.1));
@@ -360,7 +360,7 @@ impl DrawingEditor {
         let Some(link) = self.selected().and_then(|i| self.doc.scene.elements[i].base().link.as_deref()) else { return };
         let Ok(url) = url::Url::parse(link) else { return };
         if matches!(url.host_str(),Some("excalidraw.com"|"www.excalidraw.com")) && let Some((_,id)) = url.query_pairs().find(|(k,_)| k=="element") {
-            let items: Vec<_> = self.doc.scene.elements.iter().enumerate().filter_map(|(i,e)| (!e.is_deleted() && (e.id()==id || e.base().group_ids.iter().any(|g| g==&*id))).then_some(i)).collect();
+            let items: Vec<_> = self.doc.scene.elements.iter().enumerate().filter_map(|(i,e)| ((e.id()==id || e.base().group_ids.iter().any(|g| g==&*id)) && self.can_edit_element(i)).then_some(i)).collect();
             if !items.is_empty() { self.selection = items; self.zoom_selection(true, cx); }
         } else if matches!(url.scheme(),"https"|"http"|"mailto") { crate::editor::link::open(cx,url.as_str()); }
     }

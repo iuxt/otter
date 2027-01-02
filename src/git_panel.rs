@@ -337,10 +337,6 @@ impl GitPanel {
 }
 
 impl Workspace {
-    pub(crate) fn git_change_label(&self, path: &str) -> String {
-        self.git.as_ref().and_then(|p| p.files.name(path)).unwrap_or_else(|| tr("文件", "File").to_string())
-    }
-
     pub(crate) fn open_git(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.init_git_panel(cx);
         self.show_view(View::Git, cx);
@@ -452,9 +448,8 @@ impl Workspace {
             'D' => (tr("删除", "Deleted"), Theme::danger()),
             _ => (tr("修改", "Modified"), Theme::primary()),
         };
-        let stage_path = path.clone(); let unstage_path = path.clone(); let discard_path = path.clone();
-        let can_discard = change.unstaged && !ManifestUpgrade::is_previous(&path) && !fdl_core::git::is_internal_path(&path) && (change.kind != 'A'
-            || !matches!(path.as_str(), MANIFEST | ".gitattributes" | ".gitignore"));
+        let stage_path = path.clone(); let unstage_path = path.clone();
+        let discard = change.discard.clone().filter(|_| !busy);
         div().id(("git-file", i)).w_full().min_h(px(58.)).px(px(10.)).py(px(9.)).flex().items_center().gap(px(9.))
             .rounded(px(7.)).cursor_pointer().when(selected, |d| d.bg(Theme::block_selected()))
             .when(!selected, |d| d.hover(|s| s.bg(Theme::fill_hover())))
@@ -481,10 +476,13 @@ impl Workspace {
                     .when(!busy, |d| d.on_click(cx.listener(move |w, _, window, cx| {
                         cx.stop_propagation(); w.git_action(Action::Unstage(unstage_path.clone()), window, cx);
                     })))))
-                .child(tool(("git-discard", i), Tool::Discard, tr("丢弃未暂存的修改", "Discard unstaged changes"), !busy && can_discard)
-                    .when(!busy && can_discard, |d| d.on_click(cx.listener(move |w, _, _, cx| {
-                        cx.stop_propagation(); w.confirm = Some(crate::app::Confirm::GitDiscard(discard_path.clone())); cx.notify();
-                    })))))
+                .child(tool(("git-discard", i), Tool::Discard, tr("丢弃未暂存的修改", "Discard unstaged changes"), discard.is_some())
+                    .when_some(discard, |d, plan| {
+                        let name = name.clone();
+                        d.on_click(cx.listener(move |w, _, _, cx| {
+                            cx.stop_propagation(); w.confirm = Some(crate::app::Confirm::GitDiscard { plan: plan.clone(), name: name.clone() }); cx.notify();
+                        }))
+                    })))
             )
             .on_click(cx.listener(move |w, _, window, cx| w.select_git_change(path.clone(), window, cx)))
     }
@@ -724,7 +722,7 @@ mod tests {
             .into_iter().map(|path| Change { path: path.into(), document: (path != MANIFEST).then(|| {
                 ChangeDocument { id: "id".into(), title: "Sketches".into(), parents: vec![] }.into()
             }),
-                kind: 'D', staged: true, unstaged: false, auto_restore: false }).collect();
+                kind: 'D', staged: true, unstaged: false, auto_restore: false, discard: None }).collect();
         let status = Status { changes, ..Default::default() };
         let rows = labels(&status.changes).collect::<Vec<_>>();
         assert!(rows[..3].iter().all(|(_, title, _)| title == "Sketches"));
@@ -739,7 +737,7 @@ mod tests {
     fn numbered_titles_do_not_collide_with_real_titles() {
         let changes = [("a", "Sketch"), ("b", "Sketch"), ("c", "Sketch (1)")].into_iter().map(|(id, title)| {
             let doc = ChangeDocument { id: id.into(), title: title.into(), parents: vec![] };
-            Change { path: format!("Notes/{id}.xml"), document: Some(doc.into()), kind: 'D', staged: false, unstaged: true, auto_restore: false }
+            Change { path: format!("Notes/{id}.xml"), document: Some(doc.into()), kind: 'D', staged: false, unstaged: true, auto_restore: false, discard: None }
         }).collect();
         let status = Status { changes, ..Default::default() };
         assert_eq!(labels(&status.changes).map(|(_, title, _)| title).collect::<Vec<_>>(), ["Sketch (2)", "Sketch (3)", "Sketch (1)"]);
@@ -752,7 +750,7 @@ mod tests {
             let doc = ChangeDocument { id: id.into(), title: "Sketch".into(), parents: vec!["Team".into(), parent.into()] };
             for file in ["one", "two"] {
                 changes.push(Change { path: format!("Drawings/{id}/{file}.excalidraw"), document: Some(doc.clone().into()),
-                    kind: 'D', staged: false, unstaged: true, auto_restore: false });
+                    kind: 'D', staged: false, unstaged: true, auto_restore: false, discard: None });
             }
         }
         let status = Status { changes, ..Default::default() };

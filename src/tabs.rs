@@ -235,7 +235,7 @@ impl Workspace {
                     }
                     else if peer.read(cx).core.doc != core.doc { return }
                 } else { return }
-                w.mark_saved();
+                w.mark_saved(cx);
                 cx.notify();
             });
         }

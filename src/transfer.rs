@@ -145,29 +145,68 @@ fn save_path(name: &str, cx: &mut App) -> impl std::future::Future<Output = Opti
 
 fn write_markdown_export(root: &Path, doc: &Document, subs: &[String], path: &Path, all: bool) -> std::io::Result<usize> {
     use crate::{editor::drawing_scene, store};
-    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc");
-    let assets = format!("{stem}.assets");
-    let out = crate::markdown::export(doc, &crate::markdown::Options { library_root: Some(root), sub_pages: subs, assets: all.then_some(assets.as_str()) });
-    let dir = path.parent().unwrap_or(Path::new(""));
-    std::fs::write(path, &out.text)?;
-    let mut missing = out.missing;
-    let write_asset = |rel: &str, bytes: anyhow::Result<Vec<u8>>| -> std::io::Result<usize> {
-        let to = dir.join(rel);
-        if let Some(p) = to.parent() { std::fs::create_dir_all(p)?; }
-        Ok(usize::from(bytes.and_then(|b| Ok(std::fs::write(to, b)?)).is_err()))
+    use std::{fs, io::{ErrorKind, Write}};
+    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    // Only the .md itself was picked in the save panel. Never follow a link
+    // there, or reuse a sibling directory from a previous export.
+    let replace = match path.symlink_metadata() {
+        Ok(m) if m.is_file() => true,
+        Ok(_) => return Err(ErrorKind::InvalidInput.into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
     };
-    for (src, rel) in out.files {
-        let bytes = store::export_path_in(root, &src.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Asset outside library"))
-            .and_then(|p| store::read_bounded(&p, store::EXPORT_FILE_LIMIT));
-        missing += write_asset(&rel, bytes)?;
-    }
-    for plan in out.drawings {
-        missing += write_asset(&plan.png, drawing_scene::preview_png(root, &plan.drawing))?;
-        if let Some(rel) = plan.source {
-            missing += write_asset(&rel, drawing_scene::source_bytes(root, &plan.drawing.source))?;
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("doc");
+    let render = |assets: &str| crate::markdown::export(doc, &crate::markdown::Options { library_root: Some(root), sub_pages: subs, assets: all.then_some(assets) });
+    let mut out = render(&format!("{stem}.assets"));
+    let mut created = None;
+    if !out.files.is_empty() || !out.drawings.is_empty() {
+        for n in 1.. {
+            let name = if n == 1 { format!("{stem}.assets") } else { format!("{stem}-{n}.assets") };
+            if path.file_name().and_then(|s| s.to_str()).is_some_and(|s| s.eq_ignore_ascii_case(&name)) { continue; }
+            let target = dir.join(&name);
+            match fs::create_dir(&target) {
+                Ok(()) => {
+                    created = Some(target);
+                    if n > 1 { out = render(&name); }
+                    break;
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e),
+            }
         }
     }
-    Ok(missing)
+    let mut written = Vec::new();
+    let result = (|| {
+        let mut missing = out.missing;
+        let mut write_asset = |rel: &str, bytes: anyhow::Result<Vec<u8>>| -> std::io::Result<()> {
+            let Ok(bytes) = bytes else { missing += 1; return Ok(()) };
+            let to = dir.join(rel);
+            let mut file = fs::File::create_new(&to)?;
+            written.push(to);
+            file.write_all(&bytes)
+        };
+        for (src, rel) in out.files {
+            let bytes = store::export_path_in(root, &src.to_string_lossy()).ok_or_else(|| anyhow::anyhow!("Asset outside library"))
+                .and_then(|p| store::read_bounded(&p, store::EXPORT_FILE_LIMIT));
+            write_asset(&rel, bytes)?;
+        }
+        for plan in out.drawings {
+            write_asset(&plan.png, drawing_scene::preview_png(root, &plan.drawing))?;
+            if let Some(rel) = plan.source {
+                write_asset(&rel, drawing_scene::source_bytes(root, &plan.drawing.source))?;
+            }
+        }
+        let mut pending = tempfile::NamedTempFile::new_in(dir)?;
+        pending.write_all(out.text.as_bytes())?;
+        pending.as_file().sync_all()?;
+        if replace { pending.persist(path) } else { pending.persist_noclobber(path) }.map_err(|e| e.error)?;
+        Ok(missing)
+    })();
+    if result.is_err() {
+        for file in written { let _ = fs::remove_file(file); }
+        if let Some(dir) = created { let _ = fs::remove_dir(dir); }
+    }
+    result
 }
 
 /// Markdown and DocxXML files to import: the system open panel, or a
@@ -303,8 +342,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 导出: the .md where the user picks; 所有内容 copies local images into
-    /// `<name>.assets` beside it.
+    /// 导出: the .md where the user picks; 所有内容 copies local resources into
+    /// a fresh `<name>.assets` beside it, numbered on clashes.
     fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ExportMd { id, all }) = self.export_md.take() else { return };
         cx.notify();
@@ -885,6 +924,82 @@ mod tests {
         assert!(matches!(doc.blocks[4].kind, BlockKind::Heading { level: 2, .. }));
         assert_eq!(percent_decode("a%20b%E5%9B%BE.png"), "a b图.png");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn markdown_attachment(root: &std::path::Path) -> super::Document {
+        std::fs::create_dir_all(root.join("Files/x")).unwrap();
+        std::fs::write(root.join("Files/x/draft.txt"), b"exported").unwrap();
+        crate::docxml::parse(r#"<title>Doc</title><source path="Files/x/draft.txt" name="draft.txt"/>"#).unwrap()
+    }
+
+    #[test]
+    fn markdown_export_uses_a_fresh_assets_directory_on_clashes() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let root = dir.join("library");
+        let doc = markdown_attachment(&root);
+        fs::create_dir(dir.join("New.assets")).unwrap();
+        fs::write(dir.join("New.assets/draft.txt"), b"original").unwrap();
+        fs::write(dir.join("New-2.assets"), b"unrelated").unwrap();
+        let path = dir.join("New.md");
+        assert_eq!(super::write_markdown_export(&root, &doc, &[], &path, true).unwrap(), 0);
+        assert_eq!(fs::read(dir.join("New.assets/draft.txt")).unwrap(), b"original");
+        assert_eq!(fs::read(dir.join("New-2.assets")).unwrap(), b"unrelated");
+        assert_eq!(fs::read(dir.join("New-3.assets/draft.txt")).unwrap(), b"exported");
+        assert!(fs::read_to_string(&path).unwrap().contains("(New-3.assets/draft.txt)"));
+        let mut store = crate::store::Store::open_at(dir.join("other")).unwrap();
+        let id = super::import_markdown(&mut store, &path, None, None).unwrap();
+        let sources = store.load(&id).unwrap().asset_sources();
+        assert_eq!(sources.len(), 1);
+        assert_eq!(fs::read(dir.join("other").join(&sources[0])).unwrap(), b"exported");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn markdown_export_rolls_back_when_an_asset_cannot_be_written() {
+        use std::fs;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("library");
+        // Both originals fit the filename limit. The second copy needs "-2".
+        let name = format!("{}.txt", "x".repeat(251));
+        for folder in ["Files/a", "Files/b"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+            fs::write(root.join(folder).join(&name), b"data").unwrap();
+        }
+        let doc = crate::docxml::parse(&format!(r#"<source path="Files/a/{name}" name="a"/><source path="Files/b/{name}" name="b"/>"#)).unwrap();
+        let path = tmp.path().join("Old.md");
+        fs::write(&path, b"original").unwrap();
+        assert!(super::write_markdown_export(&root, &doc, &[], &path, true).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"original");
+        assert!(!tmp.path().join("Old.assets").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn markdown_export_does_not_follow_destination_symlinks() {
+        use std::{fs, os::unix::fs::symlink};
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let root = dir.join("library");
+        let doc = markdown_attachment(&root);
+        fs::create_dir(dir.join("external")).unwrap();
+        let original = dir.join("external/draft.txt");
+        fs::write(&original, b"original").unwrap();
+        symlink(dir.join("external"), dir.join("New #1.assets")).unwrap();
+        symlink(dir.join("missing"), dir.join("New #1-2.assets")).unwrap();
+        let path = dir.join("New #1.md");
+        assert_eq!(super::write_markdown_export(&root, &doc, &[], &path, true).unwrap(), 0);
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert!(!dir.join("missing").exists());
+        assert!(fs::read_to_string(path).unwrap().contains("(New%20%231-3.assets/draft.txt)"));
+        assert_eq!(fs::read(dir.join("New #1-3.assets/draft.txt")).unwrap(), b"exported");
+        let link = dir.join("link.md");
+        symlink(&original, &link).unwrap();
+        assert!(super::write_markdown_export(&root, &doc, &[], &link, true).is_err());
+        assert!(link.is_symlink());
+        assert!(!dir.join("link.assets").exists());
+        assert_eq!(fs::read(original).unwrap(), b"original");
     }
 
     #[test]

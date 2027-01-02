@@ -220,6 +220,15 @@ pub(crate) fn library_in(dir: PathBuf) -> PathBuf {
     if crate::store::Store::is_library(&dir) || empty { dir } else { dir.join("Otter") }
 }
 
+pub(crate) fn choose_folder(cx: &App) -> impl std::future::Future<Output = Option<PathBuf>> + use<> {
+    let picked = crate::devtools::take_pick();
+    let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("选择", "Choose").into()), extensions: None }));
+    async move {
+        let paths = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
+        paths?.into_iter().next()
+    }
+}
+
 // ---- the view
 
 #[derive(Clone, Copy, PartialEq)]
@@ -323,11 +332,9 @@ impl Onboarding {
 
     fn pick_folder(&mut self, for_library: bool, window: &mut Window, cx: &mut Context<Self>) {
         let _ = window;
-        let picked = crate::devtools::take_pick();
-        let prompt = picked.is_none().then(|| cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(tr("选择", "Choose").into()), extensions: None }));
+        let picked = choose_folder(cx);
         cx.spawn(async move |this, cx| {
-            let paths = match prompt { Some(p) => p.await.ok().and_then(Result::ok).flatten(), None => picked };
-            let Some(dir) = paths.and_then(|p| p.into_iter().next()) else { return };
+            let Some(dir) = picked.await else { return };
             let _ = this.update(cx, |w, cx| {
                 if for_library { w.root = library_in(dir); w.error = None; }
                 else if !w.picked.contains(&dir) { w.picked.push(dir); }

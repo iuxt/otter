@@ -46,7 +46,7 @@ impl SourceDiff {
     }
 }
 
-fn managed_asset(path: &str) -> bool {
+pub(super) fn managed_asset(path: &str) -> bool {
     is_asset_path(path) && path.split('/').skip(1).all(managed_asset_name)
 }
 
@@ -144,7 +144,7 @@ impl LibraryRepo {
         for delta in diff.deltas() {
             let path = delta.new_file().path().or_else(|| delta.old_file().path()).context("Git 变更缺少路径")?.to_string_lossy().into_owned();
             let kind = match delta.status() { git2::Delta::Added => 'A', git2::Delta::Deleted => 'D', _ => 'M' };
-            changes.push(Change { path, document: None, kind, staged: false, unstaged: false, auto_restore: false });
+            changes.push(Change { path, document: None, kind, staged: false, unstaged: false, auto_restore: false, discard: None });
         }
         let ids = changes.iter().filter_map(|c| owner(&c.path)).collect();
         let docs = self.change_documents([Some(&after), before.as_ref()], ids);
@@ -275,6 +275,7 @@ impl LibraryRepo {
     /// Stop between expensive steps when the selection changes.
     pub fn change_preview_while(&self, path: &str, current: impl Fn() -> bool) -> Result<ChangePreview> {
         ensure!(current(), "已取消预览");
+        ensure!(managed_path(path) || ManifestUpgrade::is_previous(path), "这个文件不在 Git 管理的文档库中");
         let file = safe_path(&self.root, path)?;
         let head = self.repo.head().ok().and_then(|h| h.peel_to_tree().ok());
         // Membership and titles come from the manifest. Never build a Git tree or
@@ -285,12 +286,17 @@ impl LibraryRepo {
             .chain(manifest.trash.iter().map(|n| (&n.id, &n.filename, &n.title))).find(|(key, _, _)| key.as_str() == id));
         let managed = path == MANIFEST || RULE_FILES.contains(&path) || managed_asset(path)
             || note.is_some_and(|(_, filename, _)| path.split_once('/') == Some((NOTES, filename.as_str())));
+        ensure!(managed || !file.try_exists()?, "这个文件不在 Git 管理的文档库中");
         let exists = managed && file.try_exists()? && file.is_file();
         // A staged addition can be permanently deleted before its first commit.
         let from_index = !exists && head.as_ref().is_none_or(|t| t.get_path(Path::new(path)).is_err());
         let before = if from_index { Some(self.index_tree()?) } else { head };
         let old = before.as_ref().and_then(|t| t.get_path(Path::new(path)).ok());
         ensure!(old.is_some() || exists, "这个文件不在 Git 管理的文档库中");
+        if !managed && is_xml_note(path) {
+            ensure!(before.as_ref().is_some_and(|tree| self.tree_manifest(tree).is_ok_and(|m| m.contains_key(path))),
+                "这个文件不在 Git 管理的文档库中");
+        }
         let title = note.map(|(_, _, title)| title.clone()).or_else(|| {
             let id = owner(path)?;
             self.change_documents([before.as_ref()], BTreeSet::from([id])).get(id).map(|doc| doc.title.clone())

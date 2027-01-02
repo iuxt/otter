@@ -347,7 +347,19 @@ key shift-right
 assert live(scene, "text")[0]["originalText"] == "Alpha\nBeta"
 assert live(scene, "text")[0]["x"] == 605
 
-scene = run("frame", "key f\ndrag 280 339 930 669\nclick 1100 800\nclick 280 500\ndrag 280 500 300 520\n")
+locked = dict(shapes[3], containerId=None, locked=True, originalText="Original", text="Original")
+find = "key cmd-f\nwait 100\ntype Original\nwait 130\n"
+scene = run("find-locked", find + "shot match\nkey escape\nkey shift-right\nkey delete\n", [locked])
+saved, = live(scene, "text")
+assert saved["locked"] and saved["originalText"] == "Original" and saved["x"] == locked["x"]
+
+other = dict(locked, id="other", locked=False, x=400)
+scene = run("find-next-editable", find + "key enter\nkey escape\nkey delete\n", [locked, other])
+saved, = live(scene, "text")
+assert saved["locked"] and saved["id"] == locked["id"]
+
+# Leave room above the first shape when the window is shorter than 950 pt.
+scene = run("frame", "key f\ndrag 280 295 930 669\nclick 1100 800\nclick 280 500\ndrag 280 500 300 520\n")
 frame = live(scene, "frame")[0]
 assert all(e["frameId"] == frame["id"] for e in live(scene, "rectangle"))
 assert [(e["x"], e["y"]) for e in live(scene, "rectangle")] == [(120, 120), (370, 220), (620, 320)]
@@ -389,6 +401,20 @@ assert live(scene, "text")[0]["containerId"] == "a"
 
 scene = run("remove-text", "click 350 399\nkey enter\nkey backspace\nkey cmd-enter\n")
 assert not live(scene, "text") and len(live(scene, "rectangle")) == 3
+
+url = "https://example.invalid/page"
+for name, steps, expected in [("empty", "key enter", None), ("add", f"type {url}\nkey enter", url), ("cancel", f"type {url}\nkey escape", None)]:
+    text = dict(shapes[3], containerId=None, originalText="Original", text="Original", link=None)
+    scene = run("text-to-link-" + name, f"""key cmd-a
+key enter
+key cmd-a
+type Revised
+key cmd-k
+wait 100
+{steps}
+""", [text])
+    saved, = live(scene, "text")
+    assert saved["originalText"] == "Revised" and saved.get("link") == expected, saved
 
 scene = run("copy-png", "key cmd-a\nclip clear\nkey alt-shift-c\nwait 700\nmove 900 750\nkey cmd-v\nwait 500\n")
 assert len(live(scene, "image")) == 1 and len(scene["files"]) == 1

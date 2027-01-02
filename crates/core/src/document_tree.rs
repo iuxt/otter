@@ -1,5 +1,40 @@
 use super::*;
 
+/// The exact set of pages shown at confirmation, grouped by their topmost selected ancestor.
+#[derive(Clone, Debug)]
+pub struct DeletePlan {
+    selected: Vec<String>,
+    groups: HashMap<String, Option<String>>,
+}
+
+impl DeletePlan {
+    pub fn new(selected: Vec<String>, entries: &[Entry]) -> Self {
+        let groups = Self::groups(&selected, entries.iter().map(|e| (&e.id, e.meta.parent.as_ref())));
+        Self { selected, groups }
+    }
+
+    pub fn selected(&self) -> &[String] { &self.selected }
+    pub fn contains(&self, id: &str) -> bool { self.groups.contains_key(id) }
+    pub fn has_children(&self) -> bool { self.groups.values().any(Option::is_some) }
+
+    fn groups<'a>(selected: &[String], parents: impl Iterator<Item = (&'a String, Option<&'a String>)>) -> HashMap<String, Option<String>> {
+        let selected: HashSet<_> = selected.iter().collect();
+        let mut children: HashMap<_, Vec<_>> = HashMap::new();
+        let mut stack: Vec<(&String, Option<&String>)> = vec![];
+        for (id, parent) in parents {
+            if let Some(parent) = parent { children.entry(parent).or_default().push(id); }
+            else { stack.push((id, None)); }
+        }
+        let mut groups = HashMap::new();
+        while let Some((id, root)) = stack.pop() {
+            let branch = root.or_else(|| selected.contains(id).then_some(id));
+            if branch.is_some() { groups.insert(id.clone(), root.cloned()); }
+            if let Some(kids) = children.get(id) { stack.extend(kids.iter().map(|&child| (child, branch))); }
+        }
+        groups
+    }
+}
+
 pub(super) fn subtree<'a>(root: &str, parents: impl Iterator<Item = (&'a String, Option<&'a String>)>) -> Vec<String> {
     let mut children: HashMap<&str, Vec<&String>> = HashMap::new();
     for (id, parent) in parents {
@@ -15,6 +50,15 @@ pub(super) fn subtree<'a>(root: &str, parents: impl Iterator<Item = (&'a String,
 }
 
 impl Store {
+    /// Recheck every branch before moving any of them. A new descendant may have an unsaved editor.
+    pub fn delete_confirmed(&mut self, plan: &DeletePlan) -> Result<()> {
+        let _lock = self.begin_write()?;
+        let groups = DeletePlan::groups(&plan.selected, self.index.iter().map(|(id, m)| (id, m.parent.as_ref())));
+        anyhow::ensure!(!groups.is_empty() && plan.selected.iter().all(|id| plan.contains(id)) && groups == plan.groups,
+            "所选文档或子文档已变化，请重新确认删除");
+        self.trash_virtual(&groups.into_iter().collect::<Vec<_>>())
+    }
+
     /// Independent handle for background tree writes; begin_write reloads under the library lock.
     pub fn tree_writer(&self) -> Self {
         Self { file_changes: vec![], root: self.root.clone(), index: self.index.clone(), trash: self.trash.clone(), manifest: self.manifest.clone(), manifest_cache: Default::default(),

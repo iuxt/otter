@@ -98,15 +98,15 @@ deleted = json.loads((deleted_lib / "metadata.json").read_text())
 assert not deleted["notes"] and {t["id"] for t in deleted["trash"]} == set(notes), deleted
 assert {t["rootId"] for t in deleted["trash"] if t["id"] != folder} == {folder}, deleted
 
-restored_run = run_steps("restored-branch", deleted_lib, """resize 1200 900
+restored_run = run_steps("restored-branch", deleted_lib, """resize 1200 860
 wait 900
-click 217 875
+click 217 835
 wait 350
 click 430 109
 wait 350
 click 1150 24
 wait 350
-click 735 485
+click 735 465
 wait 750
 shot restored-branch
 """)

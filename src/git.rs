@@ -1,5 +1,5 @@
 //! Library Git settings. All repository and network work runs off the UI thread.
-use crate::{app::Workspace, editor::core::Core, input::{TextField, TextFieldEvent}, settings::tr, shared_store::{FileTaskGuard, SharedStore}, theme::{self, Theme}, ui};
+use crate::{app::Workspace, editor::core::Core, input::{Secret, TextField, TextFieldEvent}, settings::tr, shared_store::{FileTaskGuard, SharedStore}, theme::{self, Theme}, ui};
 use async_lock::Mutex;
 use fdl_core::git::{Auth, Config, LibraryRepo, Status, StatusCache, MergePlan, MergeChoice};
 use gpui::{prelude::FluentBuilder, *};
@@ -31,7 +31,7 @@ pub(crate) struct GitPanel {
 }
 
 #[derive(Clone)]
-pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, StageAll, UnstageAll, Stage(String), Unstage(String), Discard(String) }
+pub(crate) enum Action { Enable, Refresh { report_error: bool }, Commit, StageAll, UnstageAll, Stage(String), Unstage(String), Discard(Arc<fdl_core::git::DiscardPlan>) }
 
 #[derive(Default)]
 struct SettingsWrite {
@@ -84,20 +84,20 @@ impl Workspace {
         let auth = Auth::environment();
         let (y, m, d, _, _) = crate::time::civil(crate::time::now());
         let message = format!("{y}-{m:02}-{d:02}");
-        let mut field = |placeholder: &'static str, value: &str, secret: bool| cx.new(|cx| {
+        let mut field = |placeholder: &'static str, value: &str, secret: Option<Secret>| cx.new(|cx| {
             let mut f = TextField::new(placeholder, cx); f.secret = secret; f.set_text(value, cx); f
         });
         let mut panel = GitPanel {
-            name: field(tr("作者名称", "Author name"), &config.name, false), email: field(tr("邮箱", "Email"), &config.email, false),
-            remote: field("https://github.com/you/notes.git", &config.remote, false),
-            lfs: field(tr("留空使用仓库默认地址", "Leave blank for the repository default"), &config.lfs_url, false),
-            username: field(tr("用户名", "Username"), &auth.username, false), token: field(tr("访问令牌（仅本次会话）", "Access token (this session only)"), &auth.token, true),
-            ssh_key: field(tr("留空使用 SSH agent", "Leave blank to use SSH agent"), &config.ssh_key, false),
-            ssh_passphrase: field(tr("私钥密码（仅本次会话）", "Key passphrase (this session only)"), &auth.ssh_passphrase, true),
-            lfs_ca_info: field(tr("PEM CA 证书路径（可选）", "PEM CA certificate path (optional)"), &config.lfs_ca_info, false),
-            lfs_client_cert: field(tr("PEM 客户端证书路径", "PEM client certificate path"), &config.lfs_client_cert, false),
-            lfs_client_key: field(tr("留空使用证书同目录下的同名 .key 文件", "Leave blank to use the matching .key file beside the certificate"), &config.lfs_client_key, false),
-            message: field(tr("提交说明", "Commit message"), &message, false),
+            name: field(tr("作者名称", "Author name"), &config.name, None), email: field(tr("邮箱", "Email"), &config.email, None),
+            remote: field("https://github.com/you/notes.git", &config.remote, None),
+            lfs: field(tr("留空使用仓库默认地址", "Leave blank for the repository default"), &config.lfs_url, None),
+            username: field(tr("用户名", "Username"), &auth.username, None), token: field(tr("访问令牌（仅本次会话）", "Access token (this session only)"), &auth.token, Some(Secret::Token)),
+            ssh_key: field(tr("留空使用 SSH agent", "Leave blank to use SSH agent"), &config.ssh_key, None),
+            ssh_passphrase: field(tr("私钥密码（仅本次会话）", "Key passphrase (this session only)"), &auth.ssh_passphrase, Some(Secret::Passphrase)),
+            lfs_ca_info: field(tr("PEM CA 证书路径（可选）", "PEM CA certificate path (optional)"), &config.lfs_ca_info, None),
+            lfs_client_cert: field(tr("PEM 客户端证书路径", "PEM client certificate path"), &config.lfs_client_cert, None),
+            lfs_client_key: field(tr("留空使用证书同目录下的同名 .key 文件", "Leave blank to use the matching .key file beside the certificate"), &config.lfs_client_key, None),
+            message: field(tr("提交说明", "Commit message"), &message, None),
             auto_pull_minutes: None,
             merge: None, status: None, settings_errors: error.into_iter().map(|error| ("repository", error)).collect(), _settings_subs: Vec::new(),
             status_cache: Default::default(), remote_refresh: None,
@@ -129,6 +129,29 @@ impl Workspace {
             }));
         }
         self.git = Some(panel);
+    }
+
+    #[cfg(feature = "devtools")]
+    pub(crate) fn check_ssh_passphrase(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.init_git_panel(cx);
+        let panel = self.git.as_ref().unwrap();
+        panel.ssh_passphrase.update(cx, |f, cx| f.set_text("a b中", cx));
+        assert!(panel.auth(cx).ssh_passphrase == "a b中");
+        let expected = " a b中👩‍💻e\u{301} ";
+        panel.ssh_passphrase.update(cx, |f, cx| {
+            f.select_all_text(cx);
+            f.replace_text_in_range(None, " a b", window, cx);
+            f.replace_and_mark_text_in_range(None, "zh", None, window, cx);
+            f.replace_and_mark_text_in_range(None, "zhong", None, window, cx);
+            f.replace_text_in_range(None, "中", window, cx);
+            f.replace_text_in_range(None, "👩‍💻e\u{301} ", window, cx);
+            let end = expected.encode_utf16().count();
+            assert_eq!(f.selected_text_range(false, window, cx).unwrap().range, end..end);
+            let mut actual = None;
+            assert!(f.text_for_range(0..end, &mut actual, window, cx).unwrap() == "*".repeat(end));
+            assert_eq!(actual, Some(0..end));
+        });
+        assert!(panel.auth(cx).ssh_passphrase == expected);
     }
 
     fn save_git_setting(&self, key: &'static str, delay: Duration, edit: impl FnOnce(&mut Config) + Send + 'static, cx: &mut Context<Self>) {
@@ -263,11 +286,13 @@ impl Workspace {
                     Action::UnstageAll => { writer.git_stage_all(false)?; String::new() },
                     Action::Stage(path) => { writer.git_stage(&path, true)?; String::new() },
                     Action::Unstage(path) => { writer.git_stage(&path, false)?; String::new() },
-                    Action::Discard(path) => {
-                        writer.git_discard(&path)?;
+                    Action::Discard(plan) => {
+                        let result = writer.git_discard_reviewed(&plan);
+                        if result.is_err() { retry_status = Some(repo.status().ok()); }
+                        result?;
                         adopt_tree = true;
-                        refresh_all = path == fdl_core::git::MANIFEST;
-                        restored.insert(path);
+                        refresh_all = plan.path() == fdl_core::git::MANIFEST;
+                        restored.insert(plan.path().to_string());
                         tr("已丢弃未暂存的修改", "Unstaged changes discarded").to_string()
                     },
                 };
@@ -303,6 +328,8 @@ impl Workspace {
                         }
                     },
                 }
+                // Reopening a restored trash page goes through save_before.
+                drop(guard);
                 if refresh_all || !restored.is_empty() {
                     let paths = (!refresh_all).then_some(&restored);
                     w.refresh_after_git(paths, &baselines, window, cx);
@@ -311,7 +338,6 @@ impl Workspace {
                     }
                 }
                 w.reload_git_preview(window, cx);
-                drop(guard);
                 if status_loaded && let Some((report_error, auth)) = refresh.zip(remote_auth) {
                     w.refresh_git_remote(report_error, auth, window, cx);
                 }
@@ -356,10 +382,19 @@ impl Workspace {
         }).detach();
     }
 
-    fn refresh_after_git(&mut self, restored: Option<&BTreeSet<String>>, baselines: &Baselines, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn refresh_after_git(&mut self, restored: Option<&BTreeSet<String>>, baselines: &Baselines, window: &mut Window, cx: &mut Context<Self>) {
         self.entries = self.store.list(); self.sort();
         if !self.unsaved && let Some(id) = self.current.clone() {
-            if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
+            if self.trash_document {
+                if let Some(meta) = self.store.trash_meta(&id) {
+                    if restored.is_none_or(|paths| paths.contains(&meta.rel)) && let Some(editor) = &self.editor
+                        && let Ok(doc) = self.store.load_trash(&id) {
+                        editor.update(cx, |e, cx| e.receive_document(&Core::new(doc), cx));
+                    }
+                } else {
+                    self.reconcile_trash_document(window, cx);
+                }
+            } else if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
                 if restored.is_none_or(|paths| paths.contains(&entry.meta.rel)) && let Some(editor) = &self.editor {
                     let title = &editor.read(cx).core.doc.title.text;
                     if let Ok((doc, title)) = self.store.resume_for_edit(&id, baselines.get(&id), title) {
@@ -369,7 +404,7 @@ impl Workspace {
                         });
                     }
                 }
-            } else if !self.trash_document {
+            } else {
                 self.leave_removed_document(window, cx);
             }
         }

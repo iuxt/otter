@@ -74,6 +74,18 @@ pub enum TextFieldEvent {
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(u64::MAX - 1_000_000);
 
+/// Both fields are masked. Only access tokens use the ASCII filter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Secret { Token, Passphrase }
+
+fn mask_index(text: &str, byte: usize) -> usize {
+    text.grapheme_indices(true).take_while(|(i, _)| *i < byte).count()
+}
+
+fn mask_byte(text: &str, index: usize) -> usize {
+    text.grapheme_indices(true).nth(index).map_or(text.len(), |(i, _)| i)
+}
+
 pub struct TextField {
     focus: FocusHandle,
     pub text: String,
@@ -99,8 +111,8 @@ pub struct TextField {
     pub max_len: Option<usize>,
     /// Only ASCII digits get in (number inputs).
     pub digits: bool,
-    /// ASCII access tokens: masked, never copied or exposed to the input method.
-    pub secret: bool,
+    /// Masked, never copied or exposed to the input method.
+    pub secret: Option<Secret>,
     /// Tab / Shift+Tab emit events instead of reaching the parent.
     pub tab_events: bool,
     /// Draw no caret even when focused (a field that takes keys before it
@@ -143,7 +155,7 @@ impl TextField {
             mono: false,
             max_len: None,
             digits: false,
-            secret: false,
+            secret: None,
             tab_events: false,
             hide_caret: false,
             selecting: false,
@@ -158,7 +170,7 @@ impl TextField {
     }
 
     pub fn set_text(&mut self, s: &str, cx: &mut Context<Self>) {
-        self.text = if self.secret { s.chars().filter(char::is_ascii_graphic).collect() } else { s.to_string() };
+        self.text = if self.secret == Some(Secret::Token) { s.chars().filter(char::is_ascii_graphic).collect() } else { s.to_string() };
         self.sel = self.text.len()..self.text.len();
         self.marked = None;
         cx.notify();
@@ -208,11 +220,12 @@ impl TextField {
     }
 
     fn replace(&mut self, range: Range<usize>, s: &str, cx: &mut Context<Self>) {
-        let mut s = if self.multiline { s.replace("\r\n", "\n").replace('\r', "\n") } else { s.replace(['\n', '\r'], " ") };
+        let mut s = if self.secret == Some(Secret::Passphrase) { s.to_string() }
+            else if self.multiline { s.replace("\r\n", "\n").replace('\r', "\n") } else { s.replace(['\n', '\r'], " ") };
         if self.digits {
             s.retain(|c| c.is_ascii_digit());
         }
-        if self.secret { s.retain(|c| c.is_ascii_graphic()); }
+        if self.secret == Some(Secret::Token) { s.retain(|c| c.is_ascii_graphic()); }
         if let Some(max) = self.max_len {
             let room = max.saturating_sub(self.text.chars().count() - self.text[range.clone()].chars().count());
             if let Some((cut, _)) = s.char_indices().nth(room) {
@@ -316,14 +329,14 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.secret && !self.sel.is_empty() {
+        if self.secret.is_none() && !self.sel.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(self.text[self.sel.clone()].to_string()));
         }
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
         if !self.sel.is_empty() {
-            if !self.secret { cx.write_to_clipboard(ClipboardItem::new_string(self.text[self.sel.clone()].to_string())); }
+            if self.secret.is_none() { cx.write_to_clipboard(ClipboardItem::new_string(self.text[self.sel.clone()].to_string())); }
             self.replace(self.sel.clone(), "", cx);
         }
     }
@@ -376,16 +389,16 @@ impl TextField {
         let target = {
             let cache = self.cache.borrow();
             let Some(l) = cache.get(&self.id) else { return };
-            let at = l.position_for(self.cursor());
+            let at = l.position_for(self.display_offset(self.cursor()));
             let y = at.y + l.line_height * (0.5 + dir);
             let first = l.position_for(0).y;
-            let last = l.position_for(self.text.len()).y;
+            let last = l.position_for(self.display_offset(self.text.len())).y;
             if y < first {
                 0
             } else if y > last + l.line_height {
                 self.text.len()
             } else {
-                l.index_for(point(at.x, y)).min(self.text.len())
+                self.text_offset(l.index_for(point(at.x, y)))
             }
         };
         self.move_to(target, cx);
@@ -409,8 +422,22 @@ impl TextField {
         cx.emit(TextFieldEvent::Down);
     }
 
+    // Editor offsets are UTF-8 bytes. Each grapheme in a secret occupies one
+    // ASCII '*' in the layout, including combining marks and joined emoji.
+    fn display_offset(&self, byte: usize) -> usize {
+        if self.secret.is_some() { mask_index(&self.text, byte) } else { byte }
+    }
+
+    fn display_range(&self, r: &Range<usize>) -> Range<usize> {
+        self.display_offset(r.start)..self.display_offset(r.end)
+    }
+
+    fn text_offset(&self, index: usize) -> usize {
+        if self.secret.is_some() { mask_byte(&self.text, index) } else { index.min(self.text.len()) }
+    }
+
     fn index_for(&self, p: Point<Pixels>) -> usize {
-        self.cache.borrow().get(&self.id).map(|l| l.index_for(p)).unwrap_or(0).min(self.text.len())
+        self.text_offset(self.cache.borrow().get(&self.id).map(|l| l.index_for(p)).unwrap_or(0))
     }
 
     fn on_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,8 +496,11 @@ impl EntityInputHandler for TextField {
         _: &mut Context<Self>,
     ) -> Option<String> {
         let r = self.range8(&range);
-        actual.replace(self.range16(&r));
-        Some(if self.secret { "*".repeat(r.len()) } else { self.text[r].to_string() })
+        // The input method addresses UTF-16 units, independently of the layout.
+        let range = self.range16(&r);
+        let len = range.len();
+        actual.replace(range);
+        Some(if self.secret.is_some() { "*".repeat(len) } else { self.text[r].to_string() })
     }
 
     fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
@@ -502,7 +532,7 @@ impl EntityInputHandler for TextField {
     ) {
         self.pointer_hidden = true;
         let r = range.map(|r| self.range8(&r)).or(self.marked.clone()).unwrap_or(self.sel.clone());
-        if self.secret { self.marked = None; self.replace(r, s, cx); return; }
+        if self.secret == Some(Secret::Token) { self.marked = None; self.replace(r, s, cx); return; }
         self.text.replace_range(r.clone(), s);
         self.marked = (!s.is_empty()).then(|| r.start..r.start + s.len());
         let sel = new_sel
@@ -524,7 +554,7 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let r = self.range8(&range);
+        let r = self.display_range(&self.range8(&range));
         let cache = self.cache.borrow();
         let l = cache.get(&self.id)?;
         let a = l.position_for(r.start);
@@ -554,18 +584,18 @@ impl Render for TextField {
         spec.mono = self.mono;
         let el = RichTextElement {
             id: self.id,
-            text: RichText::plain(if self.secret { "*".repeat(self.text.len()) } else { self.text.clone() }),
+            text: RichText::plain(if self.secret.is_some() { "*".repeat(self.display_offset(self.text.len())) } else { self.text.clone() }),
             spec,
             align: self.align,
             placeholder: Some(crate::settings::label(self.placeholder.clone()).into()),
             placeholder_color: Some(self.placeholder_color),
             placeholder_dx: 0.,
-            selection: (focused && !self.sel.is_empty()).then(|| self.sel.clone()),
-            caret: Some(self.cursor()),
+            selection: (focused && !self.sel.is_empty()).then(|| self.display_range(&self.sel)),
+            caret: Some(self.display_offset(self.cursor())),
             caret_row_end: false,
             fit_content: false,
             shapes: None,
-            marked: self.marked.clone(),
+            marked: self.marked.as_ref().map(|r| self.display_range(r)),
             cache: self.cache.clone(),
             show_caret: focused && !self.hide_caret && self.sel.is_empty(),
             code_language: None,
@@ -641,5 +671,22 @@ impl Render for TextField {
                 .absolute()
                 .size_full(),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{mask_byte, mask_index};
+
+    #[test]
+    fn masked_caret_and_mouse_offsets_round_trip_whole_graphemes() {
+        let clusters = [" ", "a", "中", "e\u{301}", "👩‍💻", " "];
+        let text = clusters.concat();
+        for i in 0..=clusters.len() {
+            let byte = clusters[..i].concat().len();
+            assert_eq!(mask_index(&text, byte), i);
+            assert_eq!(mask_byte(&text, i), byte);
+        }
+        assert_eq!(mask_byte(&text, usize::MAX), text.len());
     }
 }

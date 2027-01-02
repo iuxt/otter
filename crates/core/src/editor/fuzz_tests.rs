@@ -118,7 +118,7 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
     }
     let us = c.units();
     let any = |rng: &mut Rng| rng.pick(&us).id;
-    match rng.below(28) {
+    match rng.below(30) {
         0..=2 => {
             let s = *rng.pick(TEXTS);
             c.insert_text(s);
@@ -259,6 +259,28 @@ fn step(c: &mut Core, rng: &mut Rng) -> String {
                 "cut_and_paste".into()
             }
         }
+        27 => {
+            let callouts: Vec<_> = c.block_order(true).into_iter().filter(|id| matches!(c.kind_of(*id), Some(BlockKind::Callout { .. }))).collect();
+            if callouts.is_empty() { return "handle: no callout".into(); }
+            let id = *rng.pick(&callouts);
+            let kind = if rng.chance(50) { c.kind_of(id).unwrap().clone() } else { BlockKind::Heading { level: 1, seq_auto: false } };
+            let name = format!("turn_from_handle({id:?}, {kind:?})");
+            c.select_block(id);
+            c.turn_from_handle(id, kind);
+            name
+        }
+        28 => {
+            let edges: Vec<_> = us.windows(2).filter(|pair| pair[0].scope != pair[1].scope).collect();
+            if edges.is_empty() { return "shift: no cell edge".into(); }
+            let pair = rng.pick(&edges);
+            let left = Pos::new(pair[0].id, c.len_of(pair[0].id));
+            let right = Pos::new(pair[1].id, 0);
+            let (from, to) = if rng.chance(50) { (left, right) } else { (right, left) };
+            c.cell_sel = None;
+            c.sel = Selection::caret(from);
+            c.extend_text_to(to);
+            format!("extend_text_to({from:?} -> {to:?})")
+        }
         _ => {
             let toggle = rng.chance(50);
             c.turn_selection(BlockKind::Code { lang: "plaintext".into(), caption: None, wrap: false }, toggle);
@@ -362,9 +384,9 @@ fn table_step(c: &mut Core, rng: &mut Rng) -> String {
 /// Inline objects: insert one at the caret, or edit the one under it.
 fn object_step(c: &mut Core, rng: &mut Rng) -> String {
     let p = c.sel.head;
-    match rng.below(5) {
+    match rng.below(6) {
         0 => {
-            c.insert_equation(rng.pick(&["x^2", "a<b", ""]));
+            c.insert_equation(rng.pick(&["x^2", "a<b", "", "\\alpha\nx"]));
             "insert_equation".into()
         }
         1 => {
@@ -378,6 +400,16 @@ fn object_step(c: &mut Core, rng: &mut Rng) -> String {
         3 => {
             c.insert_doc_link(&InlineDocLink { id: "doc1".into(), title: "文档 & <一>".into() });
             "insert_doc_link".into()
+        }
+        4 => {
+            let Some(u) = c.units().into_iter().find(|u| c.text_of(u.id).is_some_and(|t|
+                t.runs.iter().any(|r| r.marks.inline.as_ref().and_then(Inline::equation).is_some())))
+            else { return "code shortcut: no equation".into() };
+            c.cell_sel = None;
+            c.sel = Selection::caret(Pos::new(u.id, 0));
+            c.insert_text("``` ");
+            c.markdown_block_shortcut();
+            format!("code shortcut before equation in {:?}", u.id)
         }
         _ => {
             c.set_equation_source(p, rng.pick(&["y", "\\frac{1}{2}", "x^2"]));
@@ -522,9 +554,9 @@ fn check(c: &Core) -> Result<(), String> {
     if let Some(id) = hidden_mismatch {
         return Err(format!("is_hidden({id:?}) disagrees with block_order"));
     }
-    let scope = |id| us.iter().find(|u| u.id == id).map(|u| u.scope);
-    if c.cell_sel.is_none() && scope(a.block) != scope(h.block) {
-        return Err(format!("selection {a:?}..{h:?} crosses a table boundary"));
+    // Check the actual paths independently of Unit::scope used for navigation.
+    if c.cell_sel.is_none() && c.cell_of(a.block) != c.cell_of(h.block) {
+        return Err(format!("selection {a:?}..{h:?} crosses a cell boundary"));
     }
     Ok(())
 }

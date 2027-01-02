@@ -72,8 +72,16 @@ impl Store {
     }
 
     pub fn git_discard(&mut self, path: &str) -> Result<()> {
+        self.git_discard_checked(path, None)
+    }
+
+    pub fn git_discard_reviewed(&mut self, plan: &crate::git::DiscardPlan) -> Result<()> {
+        self.git_discard_checked(plan.path(), Some(plan))
+    }
+
+    fn git_discard_checked(&mut self, path: &str, reviewed: Option<&crate::git::DiscardPlan>) -> Result<()> {
         let lock = self.begin_write()?;
-        crate::git::LibraryRepo::open(&self.root)?.discard(path)?;
+        crate::git::LibraryRepo::open(&self.root)?.discard_checked(path, reviewed)?;
         self.parsed.clear();
         self.loaded.borrow_mut().clear(); self.loaded_titles.borrow_mut().clear();
         drop(lock);

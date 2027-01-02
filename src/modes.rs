@@ -79,22 +79,39 @@ impl Workspace {
         self.trash_document || self.current.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)).is_some_and(|e| e.meta.reading)
     }
 
+    /// A metadata refresh can come from another window or a Git checkout.
+    /// Keep history read-only and apply the new mode to the live document.
+    pub(crate) fn sync_reading(&mut self, cx: &mut Context<Self>) {
+        let (Some(id), Some(ed)) = (&self.current, &self.editor) else { return };
+        let reading = if self.trash_document { true }
+            else if let Some(entry) = self.entries.iter().find(|e| &e.id == id) { entry.meta.reading }
+            else { return };
+        if let Some(preview) = &mut self.preview { preview.reading = reading; return }
+        let editor = ed.read(cx);
+        // Finish pending input before taking the read-only snapshot.
+        if editor.read_only != reading && !self.unsaved && editor.marked.is_none() && editor.drawing.is_none() {
+            ed.update(cx, |e, cx| e.set_read_only(reading, cx));
+        }
+    }
+
     pub fn set_mode(&mut self, reading: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.mode_menu = false;
         cx.notify();
         if self.trash_document || self.preview.is_some() { return }
         let Some(id) = self.current.clone() else { return };
-        if self.reading() == reading {
+        if self.reading() == reading && self.editor.as_ref().is_none_or(|ed| ed.read(cx).read_only == reading) {
             return;
         }
         // The snapshot reading mode keeps must be what is on disk.
         if !self.save_before(cx, move |w, window, cx| w.set_mode(reading, window, cx)) {
             return;
         }
-        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
-            e.meta.reading = reading;
+        if self.reading() != reading {
+            if let Err(error) = self.store.update_meta(&id, |m| m.reading = reading) {
+                return self.show_toast_kind(ToastKind::Error, &crate::settings::diagnostic(&error.to_string()), cx);
+            }
+            if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) { e.meta.reading = reading; }
         }
-        let _ = self.store.update_meta(&id, |m| m.reading = reading);
         if let Some(ed) = &self.editor {
             ed.update(cx, |e, cx| e.set_read_only(reading, cx));
             ed.read(cx).focus(window);

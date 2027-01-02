@@ -765,6 +765,16 @@ fn esc_attr(s: &str) -> String {
     esc(s).replace('"', "&quot;")
 }
 
+/// Raw blocks and inline objects already contain escaped XML. Preserve
+/// their content newlines before a table cell drops its layout newlines.
+fn write_fragment(xml: &str, s: &mut String) {
+    if IN_CELL.get() && xml.contains('\n') {
+        s.push_str(&xml.replace('\n', "&#10;"));
+    } else {
+        s.push_str(xml);
+    }
+}
+
 fn align_attr(a: Align) -> &'static str {
     match a {
         Align::Left => "",
@@ -974,11 +984,7 @@ fn write_block(b: &Block, s: &mut String, depth: usize) {
             s.push_str("</column>\n");
         }
         BlockKind::Raw { xml, .. } => {
-            if IN_CELL.get() {
-                s.push_str(&xml.replace('\n', "&#10;"));
-            } else {
-                s.push_str(xml);
-            }
+            write_fragment(xml, s);
             s.push('\n');
         }
     }
@@ -1098,7 +1104,7 @@ fn write_inline(t: &RichText, s: &mut String) {
             close_to(&mut stack, 0, s);
             // Adjacent identical objects share one run.
             for _ in t.text[range].chars() {
-                s.push_str(&obj.xml);
+                write_fragment(&obj.xml, s);
             }
             continue;
         }
@@ -1258,6 +1264,20 @@ mod tests {
         // Outside tables code keeps literal newlines.
         assert!(xml.contains("<code>top\nlevel</code>"), "{xml}");
         assert_eq!(serialize(&doc2), xml);
+    }
+
+    #[test]
+    fn multiline_equations_keep_content_newlines_inside_cells() {
+        let equation = "<latex>\\alpha\nx &amp; y &lt; z</latex>";
+        let doc = parse(&format!("<title>T</title><table><tr><td><p>{equation}{equation}</p></td></tr></table><p>{equation}</p>")).unwrap();
+        let xml = serialize(&doc);
+        assert_eq!(xml.matches("<latex>\\alpha&#10;x &amp; y &lt; z</latex>").count(), 2, "{xml}");
+        assert!(xml.contains(&format!("<p>{equation}</p>")));
+        let reopened = parse(&xml).unwrap();
+        let BlockKind::Table(t) = &reopened.blocks[0].kind else { panic!("{xml}") };
+        let text = &t.rows[0][0].blocks[0].text;
+        assert_eq!(text.plain_text(), "\\alpha\nx & y < z".repeat(2));
+        assert_eq!(serialize(&reopened), xml);
     }
 
     #[test]

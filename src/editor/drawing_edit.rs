@@ -651,19 +651,22 @@ impl DrawingEditor {
         self.finish_field(window, cx);
         if self.mermaid { return; }
         self.searching = true;
+        self.find_match = None;
+        self.selection.clear();
         self.field.update(cx, |f, cx| { f.multiline = false; f.set_placeholder(tr("查找画板文字", "Find text on canvas"), cx); f.set_text("", cx); });
         window.focus(&self.field.read(cx).focus_handle(cx)); cx.notify();
     }
 
     pub(super) fn find_text(&mut self, previous: bool, cx: &mut Context<Self>) {
         let query = self.field.read(cx).text.to_lowercase();
-        if query.is_empty() { return; }
+        // A match can be locked. Highlight it without granting editing handles.
+        let selected = self.find_match.take();
+        if query.is_empty() { cx.notify(); return; }
         let matches: Vec<_> = self.doc.scene.elements.iter().enumerate().filter_map(|(i, e)|
             matches!(e, Element::Text(t) if !e.is_deleted() && t.text.to_lowercase().contains(&query)).then_some(i)).collect();
-        if matches.is_empty() { self.selection.clear(); cx.notify(); return; }
-        let selected = self.selection.first().copied();
+        if matches.is_empty() { cx.notify(); return; }
         let n = matches.iter().position(|i| Some(*i) == selected).map_or(0, |n| if previous { (n + matches.len() - 1) % matches.len() } else { (n + 1) % matches.len() });
-        self.selection = vec![matches[n]];
+        self.find_match = Some(matches[n]);
         let b = element_bounds(&self.doc.scene.elements[matches[n]]); let view = self.viewport.get();
         self.offset = point(view.size.width / 2. - px((b.center().x * self.zoom) as f32), view.size.height / 2. - px((b.center().y * self.zoom) as f32)); cx.notify();
     }
@@ -812,7 +815,7 @@ impl DrawingEditor {
             }
             self.rebuild();
         } else if !detach {
-            self.selection = members.into_iter().filter(|&i| !matches!(&self.doc.scene.elements[i], Element::Text(t) if t.container_id.is_some())).collect();
+            self.selection = members.into_iter().filter(|&i| self.can_edit_element(i) && !matches!(&self.doc.scene.elements[i], Element::Text(t) if t.container_id.is_some())).collect();
         }
         self.panel = None;
         cx.notify();

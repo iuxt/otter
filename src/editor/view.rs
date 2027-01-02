@@ -20,6 +20,8 @@ use std::time::Duration;
 
 pub enum EditorEvent {
     Changed,
+    /// A delayed reading-mode change no longer needs to wait for the IME.
+    CompositionEnded,
     Drawing,
     DrawingExitCanceled,
     /// ⌘S: write to disk now instead of waiting for the autosave debounce.
@@ -631,7 +633,7 @@ impl Editor {
         self.core.cell_sel = None;
         self.caret_row_end = None;
         if extend {
-            self.core.sel.head = p;
+            self.core.extend_text_to(p);
         } else {
             self.core.sel = Selection::caret(p);
         }
@@ -2358,8 +2360,9 @@ impl Editor {
         self.goal_x = None;
         let text = self.core.text_of(pos.block).map_or("", |t| t.text.as_str());
         if ev.modifiers.shift {
-            self.set_caret(pos, true);
-            self.cell_drag_to(ev.position, cx);
+            if !self.cell_drag_to(ev.position, cx) {
+                self.set_caret(pos, true);
+            }
         } else if ev.click_count == 2 && !text.is_empty() {
             let r = core::word_at(text, pos.offset);
             self.set_caret(Pos::new(pos.block, r.start), false);
@@ -2390,6 +2393,7 @@ impl Editor {
         }
         if let Some((pos, at_row_end)) = self.pos_at(p)
             && pos != self.core.sel.head
+            && self.core.same_text_scope(self.core.sel.anchor.block, pos.block)
         {
             self.core.sel.head = pos;
             // Dragging to the end of a line selects up to its last character.
@@ -2583,24 +2587,7 @@ impl Editor {
                     BlockKind::Callout { .. } => self.new_callout_kind(),
                     k => k,
                 };
-                // A callout's grid acts on its content; 高亮块 itself unwraps it.
-                let children: Option<Vec<BlockId>> = self
-                    .core
-                    .block(block)
-                    .filter(|b| matches!(b.kind, BlockKind::Callout { .. }))
-                    .map(|b| b.children.iter().map(|c| c.id).collect());
-                match children {
-                    Some(ids) if matches!(kind, BlockKind::Callout { .. }) => self.core.unwrap_container(&ids),
-                    Some(ids) => self.core.turn_into(&ids, kind),
-                    None => self.core.turn_into(&[block], kind),
-                }
-                self.core.clear_block_sel();
-                // The caret lands in the block that was turned, not wherever it was before.
-                let sel = self.core.sel;
-                if sel.anchor.block != block || sel.head.block != block {
-                    let end = self.core.text_of(block).map_or(0, |t| t.len());
-                    self.core.sel = Selection::caret(Pos::new(block, end));
-                }
+                self.core.turn_from_handle(block, kind);
             }
             BlockAct::HeaderRow => self.core.table_toggle_header_row(block),
             BlockAct::HeaderCol => self.core.table_toggle_header_col(block),
@@ -2764,6 +2751,7 @@ impl EntityInputHandler for Editor {
             self.maybe_open_slash(range.len());
         }
         self.sync_slash();
+        cx.emit(EditorEvent::CompositionEnded);
         cx.notify();
     }
 

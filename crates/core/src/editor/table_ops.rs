@@ -88,7 +88,10 @@ impl Core {
 
     /// The innermost table cell holding `id`: (table, row, column).
     pub fn cell_of(&self, id: BlockId) -> Option<(BlockId, usize, usize)> {
-        let p = self.path(id)?;
+        self.cell_at_path(&self.path(id)?)
+    }
+
+    pub(super) fn cell_at_path(&self, p: &[Seg]) -> Option<(BlockId, usize, usize)> {
         let i = p.iter().rposition(|s| matches!(s, Seg::Cell(..)))?;
         let Seg::Cell(r, c, _) = p[i] else { return None };
         Some((block_at(&self.doc.blocks, &p[..i])?.id, r, c))

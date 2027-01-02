@@ -38,7 +38,7 @@ impl Store {
         let local = self.read_local();
         let mut index = manifest.index();
         for (id, m) in &mut index { m.opened = local.opened.get(id).copied().unwrap_or(0); }
-        std::fs::create_dir_all(crate::git::safe_path(&self.root, NOTES)?)?;
+        std::fs::create_dir_all(crate::git::safe_path(&self.root, NOTES)?).context("无法创建或打开文档库正文目录 Notes")?;
         // Git can move notes between the two lists without going through delete/restore.
         for id in self.trash.keys().filter(|id| index.contains_key(*id)) {
             crate::versions::restore_from_trash(&self.history_base(), id);
@@ -53,30 +53,28 @@ impl Store {
     }
 
     pub(super) fn virtual_manifest_for(&self, index: &HashMap<String, Meta>, trash: &HashMap<String, Trashed>) -> Manifest {
-        let original = &self.manifest;
-        let extras: HashMap<_, _> = original.notes.iter().map(|n| (&n.id, &n.extra))
-            .chain(original.trash.iter().map(|t| (&t.id, &t.extra))).collect();
         let deleted = trash.iter().map(|(id, t)| Deleted {
             id: id.clone(), title: t.meta.name.clone().unwrap_or_default(),
             filename: format!("{id}.xml"), parent: t.meta.parent.clone(),
             created: t.meta.created, modified: t.meta.modified, deleted: t.deleted, root: t.root.clone(),
             options: crate::manifest::Options::of(&t.meta),
-            extra: extras.get(id).map(|e| (*e).clone()).unwrap_or_default(),
+            extra: BTreeMap::new(),
         });
-        original.update(index, deleted)
+        self.manifest.update(index, deleted)
     }
 
     pub(super) fn save_virtual(&self) -> Result<()> {
         let manifest = Arc::new(self.virtual_manifest_for(&self.index, &self.trash));
         manifest.validate()?;
-        self.write_virtual_manifest(&crate::git::safe_path(&self.root, FILE)?, manifest)?;
+        self.write_virtual_manifest(&crate::git::safe_path(&self.root, FILE)?, manifest, || Ok(()))?;
         self.save_local(&self.local_state())
     }
 
-    fn write_virtual_manifest(&self, path: &Path, manifest: Arc<Manifest>) -> Result<()> {
+    fn write_virtual_manifest(&self, path: &Path, manifest: Arc<Manifest>, before_replace: impl FnOnce() -> Result<()>) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(manifest.as_ref())?;
         Manifest::check_size(bytes.len())?;
-        if !std::fs::read(path).is_ok_and(|old| old == bytes) { write_atomic(path, &bytes)?; }
+        if std::fs::read(path).is_ok_and(|old| old == bytes) { before_replace()?; }
+        else { write_atomic_after(path, &bytes, before_replace)?; }
         self.manifest_cache.replace(Some(ManifestCache { bytes, manifest }));
         Ok(())
     }
@@ -199,10 +197,46 @@ impl Store {
     }
 
     pub(super) fn commit_virtual_metadata(&mut self, index: HashMap<String, Meta>, trash: HashMap<String, Trashed>) -> Result<()> {
+        self.commit_virtual_metadata_after(index, trash, || Ok(()))
+    }
+
+    // Stage the validated manifest before replacing the body. A failed manifest
+    // rename must leave both the previous body and the editing baseline intact.
+    pub(super) fn restore_virtual_body(&mut self, id: &str, meta: Meta, previous: &str, xml: &str) -> Result<()> {
+        let path = crate::git::safe_path(&self.root, &meta.rel)?;
+        let mut index = self.index.clone();
+        index.insert(id.to_string(), meta);
+        let mut replacing = false;
+        let result = self.commit_virtual_metadata_after(index, self.trash.clone(), || {
+            if previous != xml {
+                write_atomic_after(&path, xml.as_bytes(), || {
+                    anyhow::ensure!(std::fs::read(&path)? == previous.as_bytes(), "文档已被另一个实例修改，未覆盖磁盘内容。请另存副本或重新载入磁盘版本");
+                    replacing = true;
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            if replacing && std::fs::read(&path)? == xml.as_bytes() {
+                write_atomic(&path, previous.as_bytes()).with_context(|| format!("恢复历史失败，无法还原正文：{error}"))?;
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn commit_virtual_metadata_after(&mut self, index: HashMap<String, Meta>, trash: HashMap<String, Trashed>, before_replace: impl FnOnce() -> Result<()>) -> Result<()> {
         self.sync_batch_dirs()?;
         let after = Arc::new(self.virtual_manifest_for(&index, &trash)); after.validate()?;
-        if let Err(error) = self.write_virtual_manifest(&crate::git::safe_path(&self.root, FILE)?, after.clone()) {
-            let committed = std::fs::read(self.root.join(FILE)).is_ok_and(|b| Manifest::parse(&b).is_ok_and(|m| m == *after));
+        let mut prepared = false;
+        if let Err(error) = self.write_virtual_manifest(&crate::git::safe_path(&self.root, FILE)?, after.clone(), || {
+            before_replace()?;
+            prepared = true;
+            Ok(())
+        }) {
+            // A directory sync can fail after a successful rename.
+            let committed = prepared && std::fs::read(self.root.join(FILE)).is_ok_and(|b| Manifest::parse(&b).is_ok_and(|m| m == *after));
             if !committed { return Err(error) }
         }
         self.index = index; self.trash = trash; self.manifest = after;

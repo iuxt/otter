@@ -59,6 +59,7 @@ pub struct Options {
     #[serde(skip_serializing_if = "std::ops::Not::not")] pub reading: bool,
     #[serde(skip_serializing_if = "InfoRow::is_default")] pub info: InfoRow,
     #[serde(skip_serializing_if = "std::ops::Not::not")] pub refs_hidden: bool,
+    #[serde(flatten)] pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 fn zero(n: &u64) -> bool { *n == 0 }
@@ -67,7 +68,7 @@ impl Default for Options {
 }
 impl Options {
     pub fn of(m: &Meta) -> Self { Self { pinned: m.pinned, starred: m.starred, order: m.order, root_order: m.root_order, width: m.width,
-        catalogue_closed: m.catalogue_closed, reading: m.reading, info: m.info, refs_hidden: m.refs_hidden } }
+        catalogue_closed: m.catalogue_closed, reading: m.reading, info: m.info, refs_hidden: m.refs_hidden, extra: BTreeMap::new() } }
     fn is_default(&self) -> bool { *self == Self::default() }
     fn meta(&self) -> Meta { Meta { pinned: self.pinned, starred: self.starred, order: self.order, root_order: self.root_order, width: self.width,
         catalogue_closed: self.catalogue_closed, reading: self.reading, info: self.info, refs_hidden: self.refs_hidden, ..Default::default() } }
@@ -133,16 +134,21 @@ impl Manifest {
 
     pub fn update(&self, index: &HashMap<String, Meta>, trash: impl Iterator<Item = Deleted>) -> Self {
         let mut next = Self { extra: self.extra.clone(), ..Default::default() };
-        let extras: HashMap<_, _> = self.notes.iter().map(|n| (&n.id, &n.extra))
-            .chain(self.trash.iter().map(|t| (&t.id, &t.extra))).collect();
         for (id, m) in index {
-            let extra = extras.get(id).map(|extra| (*extra).clone()).unwrap_or_default();
             next.notes.push(Note { id: id.clone(), title: m.name.clone().unwrap_or_default(), filename: format!("{id}.xml"),
-                parent: m.parent.clone(), created: m.created, modified: m.modified, options: Options::of(m), extra });
+                parent: m.parent.clone(), created: m.created, modified: m.modified, options: Options::of(m), extra: BTreeMap::new() });
+        }
+        next.trash = trash.collect();
+        // Extension fields follow their UUID across trash and restore, independently of Meta.
+        let extras: HashMap<_, _> = self.notes.iter().map(|n| (&n.id, (&n.extra, &n.options.extra)))
+            .chain(self.trash.iter().map(|t| (&t.id, (&t.extra, &t.options.extra)))).collect();
+        for (id, fields, options) in next.notes.iter_mut().map(|n| (&n.id, &mut n.extra, &mut n.options.extra))
+            .chain(next.trash.iter_mut().map(|t| (&t.id, &mut t.extra, &mut t.options.extra))) {
+            if let Some((extra, opts)) = extras.get(id) { fields.clone_from(extra); options.clone_from(opts); }
         }
         // Explicit order fields determine the sidebar; stable id ordering minimizes Git noise.
         next.notes.sort_by(|a, b| a.id.cmp(&b.id));
-        next.trash = trash.collect(); next.trash.sort_by(|a, b| a.id.cmp(&b.id)); next
+        next.trash.sort_by(|a, b| a.id.cmp(&b.id)); next
     }
 }
 

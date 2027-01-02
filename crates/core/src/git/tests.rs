@@ -401,6 +401,173 @@ fn discard_restores_deleted_files_and_removes_new_notes_without_broken_metadata(
     assert_eq!(std::fs::read_to_string(lib.0.join("unmanaged.txt")).unwrap(), "keep");
 }
 
+fn discard_plan(repo: &LibraryRepo, path: &str) -> std::sync::Arc<DiscardPlan> {
+    let status = repo.status_cached(&mut StatusCache::default()).unwrap();
+    status.changes.into_iter().find(|c| c.path == path).unwrap().discard.unwrap()
+}
+
+#[test]
+fn reviewed_discard_rejects_edits_flushed_after_review_and_index_only_changes() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let id = store.create_from(&doc("Keep")).unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let path = format!("Notes/{id}.xml"); let file = lib.0.join(&path);
+    let mut peer = store.tree_writer();
+    let mut note = doc("Keep"); note.blocks = vec![crate::model::Block::text("reviewed")];
+    store.save(&id, &note).unwrap();
+    let plan = discard_plan(&repo, &path);
+    note.blocks = vec![crate::model::Block::text("flushed from another window")];
+    peer.save(&id, &note).unwrap();
+    let later = std::fs::read(&file).unwrap();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), later);
+
+    let plan = discard_plan(&repo, &path);
+    std::fs::write(&file, "<p>later staged snapshot</p>").unwrap();
+    peer.git_stage(&path, true).unwrap();
+    std::fs::write(&file, &later).unwrap();
+    let index = repo.index_tree().unwrap().id();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), later);
+    assert_eq!(repo.index_tree().unwrap().id(), index);
+    // An unrelated edit does not change what this discard will restore.
+    let fresh = discard_plan(&repo, &path);
+    peer.create_from(&doc("Other")).unwrap();
+    store.git_discard_reviewed(&fresh).unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "<p>later staged snapshot</p>");
+    assert_eq!(repo.index_tree().unwrap().id(), index);
+}
+
+#[test]
+fn reviewed_discard_pins_deletions_and_new_note_metadata() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let id = store.create_from(&doc("Keep")).unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let path = format!("Notes/{id}.xml"); let file = lib.0.join(&path);
+    std::fs::remove_file(&file).unwrap();
+    let removed = discard_plan(&repo, &path);
+    std::fs::write(&file, "<p>recreated</p>").unwrap();
+    assert!(store.git_discard_reviewed(&removed).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "<p>recreated</p>");
+    let edited = discard_plan(&repo, &path);
+    std::fs::remove_file(&file).unwrap();
+    assert!(store.git_discard_reviewed(&edited).is_err());
+    assert!(!file.exists());
+    store.git_discard_reviewed(&discard_plan(&repo, &path)).unwrap();
+    assert!(file.is_file());
+
+    let new = store.create_from(&doc("New")).unwrap(); let path = format!("Notes/{new}.xml");
+    let plan = discard_plan(&repo, &path);
+    store.rename(&new, "Renamed").unwrap();
+    let metadata = std::fs::read(lib.0.join(MANIFEST)).unwrap();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read(lib.0.join(MANIFEST)).unwrap(), metadata);
+    assert!(lib.0.join(&path).is_file());
+    store.git_discard_reviewed(&discard_plan(&repo, &path)).unwrap();
+    assert!(!lib.0.join(&path).exists());
+}
+
+#[test]
+fn reviewed_discard_pins_lfs_content_and_placeholder_state() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0);
+    let path = "Files/a.bin"; let file = lib.0.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, b"initial").unwrap(); repo.commit("base").unwrap();
+    std::fs::write(&file, b"staged").unwrap(); store.git_stage(path, true).unwrap();
+    std::fs::write(&file, b"edited").unwrap();
+    let plan = discard_plan(&repo, path);
+    std::fs::write(&file, b"latest").unwrap();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"latest");
+    let pointer = lfs::Lfs::new(repo.repo.path()).store(b"edited").unwrap();
+    std::fs::write(&file, pointer.text()).unwrap();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), pointer.text());
+    store.git_discard_reviewed(&discard_plan(&repo, path)).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"staged");
+    let new = "Files/new.bin"; let file = lib.0.join(new);
+    std::fs::write(&file, b"untracked").unwrap();
+    let plan = discard_plan(&repo, new);
+    std::fs::write(&file, b"keep").unwrap();
+    assert!(store.git_discard_reviewed(&plan).is_err());
+    assert_eq!(std::fs::read(&file).unwrap(), b"keep");
+}
+
+#[test]
+fn external_staged_and_committed_files_are_not_library_deletions() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let paths = ["README.md", "Notes/unlisted.xml", "Notes/00000000-0000-4000-8000-000000000001.xml", "Files/.hidden"];
+    let mut index = repo.repo.index().unwrap();
+    for path in paths {
+        let file = lib.0.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "external snapshot").unwrap();
+        index.add_path(Path::new(path)).unwrap();
+        std::fs::write(&file, "later work").unwrap();
+    }
+    index.write().unwrap();
+    let tree = repo.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    for committed in [false, true] {
+        if committed {
+            let author = Signature::now("Test", "test@example.invalid").unwrap();
+            let parent = repo.repo.head().unwrap().peel_to_commit().unwrap();
+            repo.repo.commit(Some("HEAD"), &author, &author, "external commit", &tree, &[&parent]).unwrap();
+        }
+        let head = repo.head_oid();
+        assert!(repo.status().unwrap().changes.is_empty());
+        for path in paths {
+            assert!(repo.change_preview(path).is_err());
+            assert!(repo.discard(path).is_err());
+            assert!(store.git_discard(path).is_err());
+            assert!(store.git_stage(path, true).is_err());
+            assert!(store.git_stage(path, false).is_err());
+            assert_eq!(std::fs::read_to_string(lib.0.join(path)).unwrap(), "later work");
+        }
+        assert!(store.git_stage_all(true).is_err());
+        assert!(store.git_stage_all(false).is_err());
+        assert!(store.git_commit("do not drop external files").is_err());
+        assert_eq!(repo.index_tree().unwrap().id(), tree.id());
+        assert_eq!(repo.head_oid(), head);
+    }
+    // An external client has staged removals but left working copies in place.
+    for path in paths { index.remove_path(Path::new(path)).unwrap(); }
+    index.write().unwrap();
+    let removed = repo.index_tree().unwrap().id();
+    let head = repo.head_oid();
+    store.create_from(&doc("A visible edit")).unwrap();
+    let status = repo.status().unwrap();
+    assert!(status.changes.iter().all(|c| !paths.contains(&c.path.as_str())));
+    assert!(store.git_commit_reviewed("only my note", status.commit_plan().unwrap(), &mut BTreeSet::new()).is_err());
+    assert!(store.git_stage_all(false).is_err());
+    assert_eq!(repo.head_oid(), head);
+    assert_eq!(repo.index_tree().unwrap().id(), removed);
+}
+
+#[test]
+fn an_index_only_xml_body_never_listed_in_a_manifest_is_not_a_purged_note() {
+    let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
+    let repo = lib.git(); configure(&repo, &Library::new().0); repo.commit("base").unwrap();
+    let path = "Notes/00000000-0000-4000-8000-000000000001.xml";
+    let file = lib.0.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "external snapshot").unwrap();
+    let mut index = repo.repo.index().unwrap();
+    index.add_path(Path::new(path)).unwrap(); index.write().unwrap();
+    let staged = repo.index_tree().unwrap().id();
+    std::fs::remove_file(&file).unwrap();
+    assert!(repo.status().unwrap().changes.is_empty());
+    assert!(repo.change_preview(path).is_err());
+    assert!(repo.discard(path).is_err());
+    assert!(!file.exists());
+    for on in [false, true] {
+        assert!(store.git_stage(path, on).is_err());
+        assert!(store.git_stage_all(on).is_err());
+    }
+    assert_eq!(repo.index_tree().unwrap().id(), staged);
+}
+
 #[test]
 fn staging_assets_uses_lfs_and_incomplete_staged_libraries_do_not_commit() {
     let lib = Library::new(); let mut store = lib.store(); store.enable_git().unwrap();
@@ -1918,7 +2085,7 @@ fn upgrade_v5_keeps_git_history_and_allows_a_normal_v6_commit() {
     assert!(repo.repo.status_should_ignore(Path::new(".otter/quiet.json.bak")).unwrap());
     assert!(std::fs::read_to_string(lib.0.join(".gitignore")).unwrap().contains("/custom"));
     let changes = repo.status().unwrap().changes;
-    assert!(changes.iter().any(|c| c.path == "quiet.json" && c.kind == 'D'));
+    assert!(changes.iter().any(|c| c.path == "quiet.json" && c.kind == 'D' && c.discard.is_none()));
     assert!(changes.iter().any(|c| c.path == MANIFEST && c.kind == 'A'));
     assert!(store.git_discard("quiet.json").is_err());
     assert!(!lib.0.join("quiet.json").exists());

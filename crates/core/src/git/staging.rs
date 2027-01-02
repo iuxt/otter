@@ -7,6 +7,40 @@ pub(crate) enum CommitScope { All, Staged, Auto, Reviewed(CommitPlan) }
 #[derive(Clone)]
 pub struct CommitPlan { branch: String, head: Option<String>, trees: LocalTrees, staged: bool }
 
+/// A missing side is part of the review. Restoring a deletion must never
+/// overwrite a file recreated after the panel was populated.
+#[derive(Debug, PartialEq, Eq)]
+pub struct DiscardPlan {
+    path: String, index: Option<Oid>, working: Option<Oid>, placeholder: bool, manifest: Option<Oid>,
+}
+
+const STALE: &str = "文件或暂存区已变化，请刷新后重新确认丢弃";
+
+impl DiscardPlan {
+    pub fn path(&self) -> &str { &self.path }
+
+    pub(super) fn new(change: &Change, index: &git2::Tree<'_>, after: &git2::Tree<'_>, work: &Worktree) -> Result<Option<Self>> {
+        let path = change.path.as_str();
+        if !change.unstaged || !managed_path(path) { return Ok(None) }
+        let entry = |tree: &git2::Tree<'_>| -> Result<Option<(Oid, i32)>> {
+            match tree.get_path(Path::new(path)) {
+                Ok(e) => Ok(Some((e.id(), e.filemode()))),
+                Err(e) if e.code() == git2::ErrorCode::NotFound => Ok(None),
+                Err(e) => Err(e.into()),
+            }
+        };
+        let index = match entry(index)? {
+            Some((id, 0o100644)) => Some(id),
+            None if is_xml_note(path) || is_asset_path(path) => None,
+            _ => return Ok(None),
+        };
+        let working = entry(after)?.map(|(id, _)| id);
+        // Discarding a new note also removes its entry from the manifest.
+        let manifest = if index.is_none() && is_xml_note(path) { Some(after.get_name(MANIFEST).context("缺少文档库清单 metadata.json")?.id()) } else { None };
+        Ok(Some(Self { path: path.to_string(), index, working, placeholder: work.placeholders.contains(path), manifest }))
+    }
+}
+
 impl Status {
     pub fn commit_plan(&self) -> Option<CommitPlan> {
         Some(CommitPlan { branch: self.branch.clone(), head: self.head.clone(), trees: self.local_trees?,
@@ -15,24 +49,64 @@ impl Status {
 }
 
 impl LibraryRepo {
-    pub(super) fn index_tree(&self) -> Result<git2::Tree<'_>> {
+    fn read_index(&self) -> Result<Index> {
         let mut index = self.repo.index()?; index.read(true)?;
         ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
-        Ok(self.repo.find_tree(index.write_tree()?)?)
+        Ok(index)
+    }
+
+    fn head_tree(&self) -> Result<Option<git2::Tree<'_>>> {
+        match self.repo.head() {
+            Ok(head) => Ok(Some(head.peel_to_tree()?)),
+            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    // Replacing the whole index would silently drop external snapshots hidden
+    // from the library panel. Single-path operations can leave them intact.
+    pub(super) fn library_index(&self) -> Result<Index> {
+        let index = self.read_index()?;
+        let head = self.head_tree()?;
+        let mut managed = self.path_filter(head.as_ref(), index.get_path(Path::new(MANIFEST), 0).map(|e| e.id));
+        let mut check = |path: &str| -> Result<()> {
+            ensure!(managed(path)?, "Git 暂存区包含文档库以外的文件，请先在外部 Git 中处理：{path}");
+            Ok(())
+        };
+        for entry in index.iter() {
+            check(std::str::from_utf8(&entry.path)?)?;
+        }
+        // A staged deletion has no index entry.
+        if let Some(tree) = head.as_ref() {
+            for delta in self.repo.diff_tree_to_index(Some(tree), Some(&index), None)?.deltas() {
+                if delta.status() == git2::Delta::Deleted {
+                    check(std::str::from_utf8(delta.old_file().path_bytes().context("Git 变更缺少路径")?)?)?;
+                }
+            }
+        }
+        Ok(index)
+    }
+
+    pub(super) fn index_tree(&self) -> Result<git2::Tree<'_>> {
+        Ok(self.repo.find_tree(self.read_index()?.write_tree()?)?)
+    }
+
+    fn index_for_path(&self, path: &str) -> Result<(Index, Option<git2::Tree<'_>>)> {
+        let head = self.head_tree()?;
+        let index = self.read_index()?;
+        let staged = index.get_path(Path::new(MANIFEST), 0).map(|e| e.id);
+        ensure!(self.path_filter(head.as_ref(), staged)(path)?, "这个文件不在 Git 管理的文档库中");
+        Ok((index, head))
     }
 
     pub fn stage(&self, path: &str) -> Result<()> {
         let file = safe_path(&self.root, path)?;
         // Match files() without opening, hashing or caching any other asset.
-        let managed = if is_asset_path(path) { path.split('/').all(managed_asset_name) }
-            else { self.manifest_files()?.contains(path) };
-        let entry = if managed && file.try_exists()? {
+        let (mut index, head) = self.index_for_path(path)?;
+        let entry = if file.try_exists()? {
             ensure!(file.is_file(), "只能暂存文档库文件");
             Some(self.worktree_entry(path, &file, true, None)?.0)
         } else { None };
-        let head = self.repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        let mut index = self.repo.index()?; index.read(true)?;
-        ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
         if let Some(entry) = entry {
             index.add(&entry)?;
         } else {
@@ -52,14 +126,8 @@ impl LibraryRepo {
 
     pub fn unstage(&self, path: &str) -> Result<()> {
         safe_path(&self.root, path)?;
-        let mut index = self.repo.index()?; index.read(true)?;
-        ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
+        let (mut index, head) = self.index_for_path(path)?;
         // reset_default interprets filenames such as invoice[1].pdf as pathspecs.
-        let head = match self.repo.head() {
-            Ok(head) => Some(head.peel_to_tree()?),
-            Err(e) if e.code() == git2::ErrorCode::UnbornBranch => None,
-            Err(e) => return Err(e.into()),
-        };
         match head.as_ref().map(|tree| tree.get_path(Path::new(path))).transpose() {
             Ok(Some(entry)) => self.index_blob(&mut index, path, &entry)?,
             Err(e) if e.code() != git2::ErrorCode::NotFound => return Err(e.into()),
@@ -71,16 +139,14 @@ impl LibraryRepo {
 
     pub fn stage_all(&self) -> Result<()> {
         let tree = self.repo.find_tree(self.working_tree(true)?)?;
-        let mut index = self.repo.index()?; index.read(true)?;
-        ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
+        let mut index = self.library_index()?;
         index.read_tree(&tree)?; index.write()?;
         Ok(())
     }
 
     pub fn unstage_all(&self) -> Result<()> {
-        let head = self.repo.head().ok().and_then(|h| h.peel_to_tree().ok());
-        let mut index = self.repo.index()?; index.read(true)?;
-        ensure!(!index.has_conflicts(), "请先解决 Git 暂存区冲突");
+        let head = self.head_tree()?;
+        let mut index = self.library_index()?;
         if let Some(tree) = head { index.read_tree(&tree)?; } else { index.clear()?; }
         index.write()?;
         Ok(())
@@ -102,7 +168,7 @@ impl LibraryRepo {
         let parent = self.repo.head().ok().and_then(|h| h.peel_to_commit().ok());
         let before = parent.as_ref().map(|p| p.tree()).transpose()?;
         let working = self.repo.find_tree(self.working_tree(false)?)?;
-        let indexed = self.index_tree()?;
+        let indexed = self.repo.find_tree(self.library_index()?.write_tree()?)?;
         let changes = self.changes_between(before.as_ref(), &indexed, &working)?;
         let reviewed = matches!(scope, CommitScope::Reviewed(_));
         let stale = "Git 提交范围已变化，请刷新后重新确认";
@@ -206,18 +272,36 @@ impl LibraryRepo {
 
     /// Like checkout -- <path>: restore the index snapshot, leaving staged changes intact.
     pub fn discard(&self, path: &str) -> Result<()> {
-        ensure!(!is_internal_path(path), "文档库本机文件不通过 Git 恢复");
+        self.discard_checked(path, None)
+    }
+
+    pub(crate) fn discard_checked(&self, path: &str, reviewed: Option<&DiscardPlan>) -> Result<()> {
         ensure!(!ManifestUpgrade::is_previous(path), "不能恢复旧版文档库清单");
+        ensure!(managed_path(path), "这个文件不在 Git 管理的文档库中");
         let target = safe_path(&self.root, path)?;
         let (status, working) = self.status_and_worktree(None)?;
-        ensure!(status.changes.iter().any(|c| c.path == path && c.unstaged), "这个文件没有未暂存的修改");
-        let index = self.index_tree()?;
-        if let Ok(entry) = index.get_path(Path::new(path)) {
-            ensure!(entry.filemode() == 0o100644, "Git 文档库不允许符号链接或可执行文件");
-            let blob = self.repo.find_blob(entry.id())?;
+        let current = status.changes.iter().find(|c| c.path == path).and_then(|c| c.discard.as_deref());
+        if reviewed.is_some() { ensure!(reviewed == current, "{STALE}"); }
+        let plan = current.context("这个文件没有可丢弃的未暂存修改")?;
+        // Another Git client doesn't share the library lock. Check the real
+        // file, even if it was omitted by the manifest, just before replacing it.
+        let check = || -> Result<()> {
+            let file = safe_path(&self.root, path)?;
+            if file.try_exists()? {
+                ensure!(plan.working.is_some() && file.is_file(), "{STALE}");
+                let (entry, placeholder) = self.worktree_entry(path, &file, false, None)?;
+                ensure!(Some(entry.id) == plan.working && placeholder == plan.placeholder, "{STALE}");
+            } else { ensure!(plan.working.is_none(), "{STALE}"); }
+            let entry = self.read_index()?.get_path(Path::new(path), 0);
+            ensure!(entry.map(|e| (e.id, e.mode)) == plan.index.map(|id| (id, 0o100644)), "{STALE}");
+            Ok(())
+        };
+        if let Some(id) = plan.index {
+            let blob = self.repo.find_blob(id)?;
             if is_asset_path(path) {
                 let pointer = Pointer::parse(blob.content())?.context("图片缺少 LFS 指针")?;
-                return lfs::Lfs::new(self.repo.path()).materialize(&pointer, &target);
+                std::fs::create_dir_all(target.parent().unwrap())?;
+                return crate::store::write_atomic_with(&target, |out| lfs::Lfs::new(self.repo.path()).copy_to(&pointer, out), check);
             }
             let bytes = blob.content();
             if path == MANIFEST {
@@ -231,19 +315,20 @@ impl LibraryRepo {
                 }
             }
             std::fs::create_dir_all(target.parent().unwrap())?;
-            crate::store::write_atomic(&target, bytes)?;
+            crate::store::write_atomic_after(&target, bytes, check)?;
         } else if is_asset_path(path) {
             let tree = self.repo.find_tree(working.id)?;
             for (note, oid) in tree_files(&self.repo, &tree)?.into_iter().filter(|(note, _)| is_xml_note(note)) {
                 ensure!(!self.note_assets(oid)?.contains(path), "文章仍在引用此资源，无法丢弃：{note} → {path}");
             }
+            check()?;
             std::fs::remove_file(&target)?;
         } else {
-            ensure!(!matches!(path, MANIFEST | ".gitattributes" | ".gitignore"), "文档库必需文件不能丢弃");
             // New notes must also leave the manifest, otherwise their missing body breaks the library.
             let manifest_path = safe_path(&self.root, MANIFEST)?;
-            let bytes = std::fs::read(&manifest_path)?;
-            let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
+            let original = self.repo.find_blob(plan.working.context(STALE)?)?;
+            let shared = self.repo.find_blob(plan.manifest.context(STALE)?)?;
+            let mut value: serde_json::Value = serde_json::from_slice(shared.content())?;
             for key in ["notes", "trash"] {
                 if let Some(entries) = value[key].as_array_mut() {
                     entries.retain(|e| e["filename"].as_str().is_none_or(|f| format!("{NOTES}/{f}") != path));
@@ -251,14 +336,21 @@ impl LibraryRepo {
             }
             let updated = serde_json::to_vec_pretty(&value)?;
             manifest(&updated)?;
-            if target.exists() {
-                let original = std::fs::read(&target)?;
+            let mut removed = false;
+            let result = crate::store::write_atomic_after(&manifest_path, &updated, || {
+                ensure!(std::fs::read(safe_path(&self.root, MANIFEST)?)? == shared.content(), "{STALE}");
+                check()?;
                 std::fs::remove_file(&target)?;
-                if value != serde_json::from_slice::<serde_json::Value>(&bytes)? && let Err(error) = crate::store::write_atomic(&manifest_path, &updated) {
-                    crate::store::write_atomic(&target, &original)?;
-                    return Err(error);
-                }
+                removed = true;
+                Ok(())
+            });
+            if removed && result.is_err() && std::fs::read(&manifest_path)? == shared.content() {
+                crate::store::write_atomic_after(&target, original.content(), || {
+                    ensure!(!safe_path(&self.root, path)?.try_exists()?, "{STALE}");
+                    Ok(())
+                })?;
             }
+            result?;
         }
         Ok(())
     }

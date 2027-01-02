@@ -54,8 +54,8 @@ pub struct Unit {
     pub id: BlockId,
     /// Text-bearing (caret can move inside) vs. atomic (divider, image, ...).
     pub text: bool,
-    /// Table this unit lives in, if any (selection never crosses this boundary).
-    pub scope: Option<BlockId>,
+    /// Innermost (table, row, column), or None in the document body.
+    pub scope: Option<(BlockId, usize, usize)>,
 }
 
 // ------------------------------------------------------------------ tree access
@@ -231,7 +231,7 @@ fn with_index(s: Seg, i: usize) -> Seg {
 
 pub fn units(doc: &Document) -> Vec<Unit> {
     let mut out = vec![Unit { id: TITLE, text: true, scope: None }];
-    fn walk(blocks: &[Block], scope: Option<BlockId>, out: &mut Vec<Unit>) {
+    fn walk(blocks: &[Block], scope: Option<(BlockId, usize, usize)>, out: &mut Vec<Unit>) {
         let mut hide_below: Option<u8> = None;
         for b in blocks {
             // Folded headings hide following siblings until a heading of the
@@ -255,10 +255,8 @@ pub fn units(doc: &Document) -> Vec<Unit> {
             } else if b.kind.is_container() {
                 walk(&b.children, scope, out);
             } else if let BlockKind::Table(t) = &b.kind {
-                for row in &t.rows {
-                    for cell in row {
-                        walk(&cell.blocks, Some(b.id), out);
-                    }
+                for (r, c, cell) in t.cells() {
+                    walk(&cell.blocks, Some((b.id, r, c)), out);
                 }
             } else {
                 out.push(Unit { id: b.id, text: false, scope });
@@ -538,6 +536,20 @@ impl Core {
 
     pub fn len_of(&self, id: BlockId) -> usize {
         self.text_of(id).map(|t| t.len()).unwrap_or(0)
+    }
+
+    pub fn same_text_scope(&self, a: BlockId, b: BlockId) -> bool {
+        a == b || self.cell_of(a) == self.cell_of(b)
+    }
+
+    /// Shift+arrow at a cell edge can move a bare caret across, but never
+    /// adds another cell to an existing text range.
+    pub fn extend_text_to(&mut self, p: Pos) {
+        if self.same_text_scope(self.sel.anchor.block, p.block) {
+            self.sel.head = p;
+        } else if self.sel.is_collapsed() {
+            self.sel = Selection::caret(p);
+        }
     }
 
     /// (start, end) of the selection in document order.
@@ -882,6 +894,10 @@ impl Core {
         };
         let start_unit = us[si];
         let end_unit = us[ei];
+        if start_unit.scope != end_unit.scope {
+            self.sel = Selection::caret(self.sel.head);
+            return self.sel.head;
+        }
         // Tail of the end block survives and joins the start block.
         let tail = if end_unit.text {
             self.text_of(e.block).map(|t| t.slice(e.offset..t.len())).unwrap_or_default()
@@ -961,9 +977,17 @@ impl Core {
 
     pub fn delete_selection(&mut self) {
         if !self.sel.is_collapsed() {
-            self.checkpoint(EditKind::Other);
-            self.delete_selection_inner();
+            self.delete_range(EditKind::Other);
         }
+    }
+
+    fn delete_range(&mut self, kind: EditKind) {
+        if !self.same_text_scope(self.sel.anchor.block, self.sel.head.block) {
+            self.sel = Selection::caret(self.sel.head);
+            return;
+        }
+        self.checkpoint(kind);
+        self.delete_selection_inner();
     }
 
     /// Insert text at the selection. `\n` in a text block is a soft break.
@@ -1022,16 +1046,29 @@ impl Core {
         self.insert_object(InlineKind::DocLink(l.clone()))
     }
 
+    fn can_insert_object(&self) -> bool {
+        let accepts = |core: &Core, id| core.kind_of(id).is_some_and(|k| k.has_text() && !matches!(k, BlockKind::Code { .. }));
+        let (start, end) = self.ordered();
+        if !self.same_text_scope(start.block, end.block) { return false; }
+        if start.block == end.block || self.text_of(start.block).is_some() {
+            return accepts(self, start.block);
+        }
+        if self.text_of(end.block).is_some() { return accepts(self, end.block) }
+        // A range starting on an image or divider can land on a neighbor
+        // outside the range. Resolve that rare case without touching history.
+        let mut preview = self.clone();
+        let p = preview.delete_selection_inner();
+        accepts(&preview, p.block)
+    }
+
     fn insert_object(&mut self, kind: InlineKind) -> Option<Pos> {
+        if !self.can_insert_object() { return None; }
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         let p = self.delete_selection_inner();
-        if self.is_code(p.block) || p.block == TITLE {
-            return None;
-        }
-        let mut marks = self.text_of(p.block)?.marks_at(p.offset);
+        let t = self.text_mut(p.block).unwrap();
+        let mut marks = t.marks_at(p.offset);
         marks.inline = Some(crate::docxml::to_inline(kind));
-        let t = self.text_mut(p.block)?;
         let mut ins = RichText::default();
         ins.push(EQUATION, marks);
         t.replace(p.offset..p.offset, &ins);
@@ -1314,9 +1351,7 @@ impl Core {
     /// Backspace.
     pub fn backspace(&mut self) {
         if !self.sel.is_collapsed() {
-            self.checkpoint(EditKind::Delete);
-            self.delete_selection_inner();
-            return;
+            return self.delete_range(EditKind::Delete);
         }
         let p = self.sel.head;
         if p.offset > 0 {
@@ -1391,7 +1426,6 @@ impl Core {
             && let Some(&Seg::Cell(r, c, 0)) = p.last()
         {
             if self.len_of(id) == 0 && self.block(id).is_some_and(|b| b.children.is_empty() && matches!(b.kind, BlockKind::Text)) {
-                let table = self.table_scope_at(&p);
                 *p.last_mut().unwrap() = Seg::Cell(r, c, 1);
                 match block_at(&self.doc.blocks, &p).map(|b| (b.id, b.kind.has_text())) {
                     Some((next, true)) => {
@@ -1401,7 +1435,7 @@ impl Core {
                     }
                     Some(_) => {}
                     None => {
-                        if let Some(t) = table {
+                        if let Some((t, _, _)) = cur.scope {
                             self.select_block(t);
                         }
                     }
@@ -1460,9 +1494,7 @@ impl Core {
     /// Forward delete.
     pub fn delete_forward(&mut self) {
         if !self.sel.is_collapsed() {
-            self.checkpoint(EditKind::Delete);
-            self.delete_selection_inner();
-            return;
+            return self.delete_range(EditKind::Delete);
         }
         let p = self.sel.head;
         let Some(len) = self.text_of(p.block).map(|t| t.len()) else {
@@ -1494,10 +1526,6 @@ impl Core {
                 }
                 self.select_block(t);
             }
-            return;
-        }
-        // Nor does Delete pull the next cell in.
-        if self.path(next.id).is_some_and(|q| matches!(q.last(), Some(Seg::Cell(_, _, 0)))) {
             return;
         }
         self.checkpoint(EditKind::Other);
@@ -1673,6 +1701,31 @@ impl Core {
     }
 
     // ---- block kind changes
+
+    /// The handle turns a callout's children, or unwraps them when 高亮块
+    /// itself is chosen. The wrapper never owns a caret.
+    pub fn turn_from_handle(&mut self, id: BlockId, kind: BlockKind) {
+        let Some(block) = self.block(id) else { return };
+        let callout = matches!(block.kind, BlockKind::Callout { .. });
+        let ids = if callout { block.children.iter().map(|c| c.id).collect() } else { vec![id] };
+        if callout && matches!(kind, BlockKind::Callout { .. }) {
+            self.unwrap_container(&ids);
+        } else {
+            self.turn_into(&ids, kind);
+        }
+        self.clear_block_sel();
+        let target = if self.text_of(id).is_some() && !self.is_hidden(id) {
+            Some(id)
+        } else {
+            // Keep a caret inside the content. Otherwise prefer the last
+            // visible text unit, even if an image follows it.
+            let inside = inside_of(path_index(&self.doc.blocks), &ids);
+            self.units().iter().filter(|u| inside(u.id)).max_by_key(|u| (u.text, u.id == self.sel.head.block)).map(|u| u.id)
+        };
+        if let Some(id) = target && (self.sel.anchor.block != id || self.sel.head.block != id) {
+            self.sel = Selection::caret(Pos::new(id, self.len_of(id)));
+        }
+    }
 
     pub fn turn_selection(&mut self, kind: BlockKind, toggle: bool) {
         // Include nested lines explicitly covered by a text selection.
@@ -2534,25 +2587,15 @@ impl Core {
         true
     }
 
-    fn table_scope(&self, id: BlockId) -> Option<BlockId> {
-        self.table_scope_at(&self.path(id)?)
-    }
-
-    fn table_scope_at(&self, p: &[Seg]) -> Option<BlockId> {
-        let i = p.iter().rposition(|s| matches!(s, Seg::Cell(..)))?;
-        block_at(&self.doc.blocks, &p[..i]).map(|b| b.id)
-    }
-
     /// The table that holds `id` in its cells and itself sits in `scope`
     /// (the editing scope of a neighbouring block).
-    fn enclosing_table_in(&self, id: BlockId, scope: Option<BlockId>) -> Option<BlockId> {
-        let mut t = self.table_scope(id);
-        while let Some(tid) = t {
-            let outer = self.table_scope(tid);
-            if outer == scope {
+    fn enclosing_table_in(&self, id: BlockId, scope: Option<(BlockId, usize, usize)>) -> Option<BlockId> {
+        let mut cell = self.cell_of(id);
+        while let Some((tid, _, _)) = cell {
+            cell = self.cell_of(tid);
+            if cell == scope {
                 return Some(tid);
             }
-            t = outer;
         }
         None
     }
@@ -2614,12 +2657,12 @@ impl Core {
 
     pub fn block_sel_move(&mut self, down: bool, extend: bool) {
         let Some(bs) = self.block_sel else { return };
-        let scope = self.table_scope(bs.head);
+        let scope = self.cell_of(bs.head);
         let paths = path_index(&self.doc.blocks);
         let vis: Vec<BlockId> = self
             .block_order(true)
             .into_iter()
-            .filter(|id| paths.get(id).and_then(|p| self.table_scope_at(p)) == scope)
+            .filter(|id| paths.get(id).and_then(|p| self.cell_at_path(p)) == scope)
             .collect();
         let Some(i) = vis.iter().position(|x| *x == bs.head) else { return };
         // Moving collapses onto the edge of the current range first.
@@ -2957,11 +3000,6 @@ impl Core {
         if matches!(kind, BlockKind::Quote) {
             self.wrap_blocks(&[p.block], kind);
         } else {
-            if matches!(kind, BlockKind::Code { .. })
-                && let Some(b) = self.block_mut(p.block)
-            {
-                b.text = RichText::plain(b.text.text.clone());
-            }
             self.turn_one(p.block, kind);
         }
         self.normalize();
@@ -3863,6 +3901,66 @@ mod tests {
     }
 
     #[test]
+    fn shift_arrows_cross_a_cell_edge_without_joining_the_cells() {
+        let mut c = doc("<title>T</title><table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>");
+        let (left, right) = (Pos::new(id(&c, 1), 1), Pos::new(id(&c, 2), 0));
+        let original = xml(&c);
+        c.sel = Selection::caret(left);
+        c.extend_text_to(right);
+        assert_eq!(c.sel, Selection::caret(right));
+        c.backspace();
+        assert_eq!(xml(&c), original);
+        c.extend_text_to(left);
+        assert_eq!(c.sel, Selection::caret(left));
+        c.delete_forward();
+        assert_eq!(xml(&c), original);
+
+        // Extending a real text selection across the boundary keeps that selection.
+        c.sel = Selection { anchor: Pos::new(left.block, 0), head: left };
+        c.extend_text_to(right);
+        assert_eq!(c.selected_text(), "A");
+        c.backspace();
+        assert_eq!(c.text_of(left.block).unwrap().text, "");
+        assert_eq!(c.text_of(right.block).unwrap().text, "B");
+        assert!(c.undo());
+        assert_eq!(xml(&c), original);
+    }
+
+    #[test]
+    fn cross_cell_ranges_never_delete_text_or_merge_blocks() {
+        let mut c = doc(concat!(
+            "<title>T</title><table><tr><td><p>A</p><p>tail</p></td><td><blockquote><p>B</p></blockquote></td></tr>",
+            "<tr><td><p>C</p><table><tr><td><p>nested</p></td></tr></table></td><td><p>D</p></td></tr></table>"
+        ));
+        let us = c.units();
+        let original = xml(&c);
+        for u in &us { assert_eq!(u.scope, c.cell_of(u.id)); }
+        for (i, j) in [(2, 3), (1, 4), (4, 5), (5, 6), (0, 1)] {
+            let a = Pos::new(us[i].id, c.len_of(us[i].id));
+            let b = Pos::new(us[j].id, 0);
+            for (anchor, head) in [(a, b), (b, a)] {
+                for delete in [Core::backspace, Core::delete_forward, Core::delete_selection] {
+                    c.sel = Selection { anchor, head };
+                    delete(&mut c);
+                    assert_eq!(xml(&c), original);
+                    assert_eq!(c.sel, Selection::caret(head));
+                    assert!(!c.undo());
+                }
+                c.sel = Selection { anchor, head };
+                c.fix_selection();
+                assert_eq!(c.sel, Selection::caret(head));
+            }
+        }
+        // The ordinary paragraph break inside the first cell remains editable.
+        c.sel = Selection::caret(Pos::new(us[1].id, 1));
+        c.extend_text_to(Pos::new(us[2].id, 0));
+        c.backspace();
+        assert_eq!(c.text_of(us[1].id).unwrap().text, "Atail");
+        assert!(c.undo());
+        assert_eq!(xml(&c), original);
+    }
+
+    #[test]
     fn backspace_stays_inside_table_cells() {
         let src = "<title>T</title><p>ab</p><table><tr><td><p>x</p></td><td><p></p><p>y</p></td></tr></table>";
         let mut c = doc(src);
@@ -4024,6 +4122,25 @@ mod tests {
         assert_eq!(xml(&c), "<title>T</title>\n<h2>a<b>b</b></h2>\n");
         c.undo();
         assert_eq!(c.text_of(b).unwrap().text, "a**b**");
+    }
+
+    #[test]
+    fn markdown_code_shortcut_keeps_equation_source_on_space_and_enter() {
+        for (prefix, enter) in [("``` ", false), ("```rust", true)] {
+            let mut c = doc("<title>T</title><p><latex>x+1</latex><b> and </b><latex>α</latex></p>");
+            let b = id(&c, 1);
+            c.sel = Selection::caret(Pos::new(b, 0));
+            c.insert_text(prefix);
+            let before = xml(&c);
+            assert!(if enter { c.markdown_enter_shortcut() } else { c.markdown_block_shortcut() });
+            assert!(c.is_code(b));
+            assert_eq!(c.text_of(b).unwrap(), &RichText::plain("x+1 and α"));
+            assert_eq!(c.sel, Selection::caret(Pos::new(b, 0)));
+            assert!(c.undo());
+            assert_eq!(xml(&c), before);
+            assert!(c.redo());
+            assert_eq!(c.text_of(b).unwrap().text, "x+1 and α");
+        }
     }
 
     #[test]
@@ -4378,6 +4495,44 @@ mod tests {
     }
 
     #[test]
+    fn turning_a_callout_from_its_handle_keeps_backspace_in_the_content() {
+        let mut c = doc("<title>T</title><p>before</p><callout><p>One</p><p>Two</p></callout>");
+        let (wrapper, two) = (c.doc.blocks[1].id, id(&c, 3));
+        let before = xml(&c);
+        c.select_block(wrapper);
+        c.turn_from_handle(wrapper, BlockKind::Heading { level: 1, seq_auto: false });
+        assert!(!c.in_block_mode());
+        assert_eq!(c.sel, Selection::caret(Pos::new(two, 3)));
+        assert!(c.block(wrapper).unwrap().children.iter().all(|b| matches!(b.kind, BlockKind::Heading { level: 1, .. })));
+        c.backspace();
+        let children = &c.block(wrapper).unwrap().children;
+        assert_eq!(children.iter().map(|b| b.text.text.as_str()).collect::<Vec<_>>(), ["One", "Tw"]);
+        assert!(c.undo() && c.undo());
+        assert_eq!(xml(&c), before);
+        assert!(c.redo());
+        assert_eq!(c.sel, Selection::caret(Pos::new(two, 3)));
+    }
+
+    #[test]
+    fn unwrapping_a_callout_preserves_a_nested_caret_and_skips_hidden_content() {
+        let mut c = doc("<title>T</title><p>before</p><callout><blockquote><p>One</p></blockquote><h1 folded=\"true\">Two</h1><p>hidden</p></callout>");
+        let (wrapper, one, two) = (c.doc.blocks[1].id, id(&c, 2), id(&c, 3));
+        let kind = c.kind_of(wrapper).unwrap().clone();
+        c.sel = Selection::caret(Pos::new(one, 1));
+        c.select_block(wrapper);
+        c.turn_from_handle(wrapper, kind.clone());
+        assert!(c.block(wrapper).is_none());
+        assert_eq!(c.sel, Selection::caret(Pos::new(one, 1)));
+        assert!(c.undo());
+        c.sel = Selection::caret(Pos::new(id(&c, 1), 0));
+        c.select_block(wrapper);
+        c.turn_from_handle(wrapper, kind);
+        assert_eq!(c.sel, Selection::caret(Pos::new(two, 3)));
+        c.backspace();
+        assert_eq!(c.text_of(two).unwrap().text, "Tw");
+    }
+
+    #[test]
     fn toggle_turn_into_quote() {
         let mut c = doc("<title>T</title><p>a</p><p>b</p>");
         let (a, b) = (id(&c, 1), id(&c, 2));
@@ -4418,6 +4573,56 @@ mod tests {
         c.delete_selected_blocks();
         assert_eq!(xml(&c), "<title>T</title>\n<p>d</p>\n");
         assert_eq!(c.sel.head, Pos::new(d, 0));
+    }
+
+    #[test]
+    fn rejected_reminder_keeps_code_selection_and_redo() {
+        let mut c = doc("<title>T</title><pre lang=\"text\"><code>abc</code></pre>");
+        let code = id(&c, 1);
+        let sel = Selection { anchor: Pos::new(code, 3), head: Pos::new(code, 0) };
+        c.sel = sel;
+        c.insert_text("next");
+        assert!(c.undo());
+        c.dirty = false;
+        let generation = c.generation;
+        let r = InlineReminder { expire: 1, notify: 1, should_notify: true, whole_day: false };
+        assert_eq!(c.insert_reminder(&r), None);
+        assert_eq!(c.text_of(code).unwrap().text, "abc");
+        assert_eq!(c.sel, sel);
+        assert_eq!(c.generation, generation);
+        assert!(!c.dirty);
+        assert!(!c.undo());
+        assert!(c.redo());
+        assert_eq!(c.text_of(code).unwrap().text, "next");
+    }
+
+    #[test]
+    fn inline_objects_validate_the_destination_before_replacing_a_range() {
+        let mut c = doc("<title>Title</title><hr/><hr/><pre lang=\"text\"><code>abc</code></pre><p>after</p>");
+        let (a, b, code, after) = (id(&c, 1), id(&c, 2), id(&c, 3), id(&c, 4));
+        let before = xml(&c);
+        for (start, end) in [(TITLE, TITLE), (TITLE, after), (a, a), (a, b), (a, code), (code, after)] {
+            c.sel = Selection { anchor: Pos::new(end, c.len_of(end)), head: Pos::new(start, 0) };
+            let sel = c.sel;
+            assert_eq!(c.insert_equation("x"), None);
+            assert_eq!(c.insert_button(&InlineButton::new(ButtonAction::DuplicatePage)), None);
+            assert_eq!(c.insert_doc_link(&InlineDocLink { id: "d".into(), title: "doc".into() }), None);
+            assert_eq!(xml(&c), before);
+            assert_eq!(c.sel, sel);
+            assert!(!c.dirty);
+            assert!(!c.undo());
+        }
+
+        // An atomic start can also land in ordinary text. Replacement stays one edit.
+        let sel = Selection { anchor: Pos::new(after, 2), head: Pos::new(a, 0) };
+        c.sel = sel;
+        let p = c.insert_equation("x").unwrap();
+        assert_eq!(p, Pos::new(after, 0));
+        assert_eq!(c.text_of(after).unwrap().text, format!("{EQUATION}ter"));
+        assert!(c.undo());
+        assert_eq!(xml(&c), before);
+        assert_eq!(c.sel, sel);
+        assert!(!c.undo());
     }
 
     #[test]

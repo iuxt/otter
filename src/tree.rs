@@ -129,6 +129,7 @@ impl Workspace {
     /// Refresh the open document’s child navigation and links.
     pub(crate) fn sync_sub_pages(&mut self, cx: &mut Context<Self>) {
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else { return };
+        self.sync_reading(cx);
         let pages = if self.trash_document {
             self.store.list_trash_in(Some(&id)).into_iter()
                 .map(|e| SubPage { id: e.id, title: e.title, icon: e.icon }).collect()

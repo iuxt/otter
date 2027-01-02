@@ -57,6 +57,88 @@ fn an_oversized_manifest_update_leaves_the_library_readable() {
 }
 
 #[test]
+fn restoring_an_oversized_manifest_preserves_body_and_edit_baselines() {
+    let lib = Library::new(); let mut store = lib.open();
+    let old = docxml::parse(&format!("<title>{}</title><p>old</p>", "a".repeat(1024))).unwrap();
+    let id = store.create_from(&old).unwrap();
+    assert!(store.save_version_now(&id).unwrap());
+    let name = store.versions(&id)[0].name.clone();
+    let current = docxml::parse("<title>T</title><p>current</p>").unwrap();
+    store.save(&id, &current).unwrap();
+    let baseline = store.edit_baseline(&id).unwrap();
+    let mut manifest = lib.manifest();
+    let free = crate::manifest::MAX_BYTES - serde_json::to_vec_pretty(&manifest).unwrap().len() - 128;
+    manifest.extra.insert("padding".into(), serde_json::Value::String("x".repeat(free)));
+    let original = serde_json::to_vec_pretty(&manifest).unwrap();
+    std::fs::write(lib.0.join(FILE), &original).unwrap();
+
+    assert!(store.restore_version(&id, &name).unwrap_err().to_string().contains("清单超过大小限制"));
+    assert_eq!(std::fs::read(lib.0.join(FILE)).unwrap(), original);
+    assert_eq!(std::fs::read(store.path(&id)).unwrap(), baseline.as_bytes());
+    assert_eq!(store.edit_baseline(&id).unwrap(), baseline);
+    assert_eq!(store.loaded_titles.borrow()[&id], "T");
+    assert_eq!(store.load(&id).unwrap().title.text, "T");
+    assert_eq!(lib.open().load(&id).unwrap().plain_text(), "current");
+    store.save_for_edit(&id, &doc("Retry")).unwrap();
+}
+
+#[test]
+fn restoring_rolls_back_the_body_if_the_manifest_rename_fails() {
+    let lib = Library::new(); let mut store = lib.open();
+    let id = store.create_from(&doc("Current")).unwrap();
+    let baseline = store.edit_baseline(&id).unwrap();
+    let _lock = store.begin_write().unwrap();
+    let mut next = store.index[&id].clone();
+    next.name = Some("Selected".into());
+    // Simulate a destination that cannot be atomically replaced after the lock was taken.
+    let path = lib.0.join(FILE);
+    std::fs::rename(&path, lib.0.join("before.json")).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(store.restore_virtual_body(&id, next, &baseline, "<title>Selected</title>").is_err());
+    assert_eq!(std::fs::read(store.path(&id)).unwrap(), baseline.as_bytes());
+    assert_eq!(store.edit_baseline(&id).unwrap(), baseline);
+    assert_eq!(store.loaded_titles.borrow()[&id], "Current");
+    assert_eq!(store.load(&id).unwrap().title.text, "Current");
+}
+
+#[test]
+fn confirmed_deletion_rechecks_all_branches_before_trashing_any_page() {
+    let lib = Library::new(); let mut s = lib.open();
+    let a = s.create_from(&doc("First")).unwrap();
+    let b = s.create_from(&doc("Second")).unwrap();
+    let child = s.create_from_in(&doc("Child"), Some(&b)).unwrap();
+    let draft = s.create_from(&doc("Draft")).unwrap();
+    let selected = vec![a.clone(), b.clone(), child.clone()];
+    let plan = DeletePlan::new(selected.clone(), &s.list());
+    assert!(plan.has_children() && !plan.contains(&draft));
+    let mut worker = s.tree_writer();
+    let mut peer = lib.open();
+    peer.set_parent(&draft, Some(&child)).unwrap();
+    let before = lib.manifest();
+    let journal = worker.track_file_changes();
+    assert!(worker.delete_confirmed(&plan).is_err());
+    assert!(journal.take().is_empty());
+    assert_eq!(lib.manifest(), before);
+
+    let refreshed = DeletePlan::new(selected, &worker.list());
+    assert!(refreshed.contains(&draft));
+    peer.set_parent(&draft, None).unwrap();
+    assert!(worker.delete_confirmed(&refreshed).is_err());
+    assert!(lib.manifest().trash.is_empty());
+    // A rename outside the selection doesn't invalidate it.
+    peer.rename(&draft, "Still active").unwrap();
+    let journal = worker.track_file_changes();
+    worker.delete_confirmed(&plan).unwrap();
+    assert_eq!(worker.trash[&child].root.as_ref(), Some(&b));
+    assert_eq!(worker.list_trash().len(), 2);
+    let changes = journal.take();
+    assert_eq!(changes.len(), 3);
+    worker.apply_file_history(&changes, false).unwrap();
+    assert_eq!(worker.index[&child].parent.as_ref(), Some(&b));
+    assert_eq!(worker.load(&draft).unwrap().title.text, "Still active");
+}
+
+#[test]
 fn virtual_tree_delete_restore_and_undo_preserve_structure_and_bytes() {
     let lib = Library::new(); let mut s = lib.open();
     let root = s.create_from_in(&doc("Root"), None).unwrap(); let child = s.create_from_in(&doc("Child"), Some(&root)).unwrap();
@@ -161,6 +243,32 @@ fn invalid_manifests_are_rejected_and_unknown_fields_survive_writes() {
     assert_eq!(std::fs::read(&path).unwrap(), b"broken JSON");
     assert_eq!(std::fs::read(&backup).unwrap(), previous);
     assert_eq!(std::fs::read(&body_path).unwrap(), body);
+}
+
+#[test]
+fn unknown_options_survive_renaming_another_note_trash_and_restore() {
+    let lib = Library::new(); let mut s = lib.open();
+    let a = s.create_from(&doc("A")).unwrap();
+    let b = s.create_from(&doc("B")).unwrap();
+    let path = lib.0.join(FILE);
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let custom = serde_json::json!({"keep": [true, 42, null]});
+    let note = data["notes"].as_array_mut().unwrap().iter_mut().find(|n| n["id"] == a).unwrap();
+    note["options"]["custom"] = custom.clone();
+    std::fs::write(&path, serde_json::to_vec_pretty(&data).unwrap()).unwrap();
+    s.rename(&b, "Changed").unwrap();
+    let manifest = lib.manifest();
+    assert_eq!(manifest.notes.iter().find(|n| n.id == a).unwrap().options.extra["custom"], custom);
+    assert!(manifest.notes.iter().find(|n| n.id == b).unwrap().options.extra.is_empty());
+    s.set_pinned(&a, true).unwrap();
+    s.delete(&a).unwrap();
+    assert_eq!(lib.manifest().trash[0].options.extra["custom"], custom);
+    let mut reopened = lib.open();
+    reopened.restore(&a).unwrap();
+    let manifest = lib.manifest();
+    let options = &manifest.notes.iter().find(|n| n.id == a).unwrap().options;
+    assert_eq!(options.extra["custom"], custom);
+    assert!(options.pinned);
 }
 
 #[test]
@@ -312,6 +420,35 @@ fn markdown_attachment_links_get_owned_paths_and_keep_their_labels() {
     let link = assets[0].split('#').next().unwrap();
     let path = relative_asset_path(&crate::markdown::percent_decode(link)).unwrap();
     assert_eq!(std::fs::read(lib.0.join(path)).unwrap(), b"report");
+}
+
+#[test]
+fn drawing_updates_require_an_active_owner_and_a_current_reference() {
+    use crate::git::Pointer;
+    let lib = Library::new(); let mut s = lib.open();
+    let id = s.create_from(&doc("A")).unwrap();
+    let drawing = Store::insert_drawing_for_edit(&lib.0, &id, b"new", 300, 200).unwrap();
+    let path = &drawing.source;
+    // A second edit can arrive before the first body autosave.
+    let baseline = s.edit_baseline(&id).unwrap();
+    assert!(Store::update_drawing(&lib.0, &id, path, &Pointer::of(b"new"), b"orphan", 300, 200).is_err());
+    Store::update_drawing_for_edit(&lib.0, &id, path, &Pointer::of(b"new"), b"saved", (300, 200), Some(&baseline)).unwrap();
+    let note = docxml::parse(&format!(r#"<title>A</title><drawing path="{path}" width="300" height="200"/>"#)).unwrap();
+    s.save(&id, &note).unwrap();
+    let baseline = s.edit_baseline(&id).unwrap();
+    let stale = || Store::update_drawing_for_edit(&lib.0, &id, path, &Pointer::of(b"saved"), b"stale", (300, 200), Some(&baseline));
+    let mut peer = lib.open();
+    peer.delete(&id).unwrap();
+    assert!(stale().is_err());
+    assert!(Store::insert_drawing_for_edit(&lib.0, &id, b"trashed", 300, 200).is_err());
+    assert_eq!(std::fs::read_dir(lib.0.join(DRAWING).join(&id)).unwrap().count(), 1);
+    assert!(Store::update_drawing(&lib.0, &id, path, &Pointer::of(b"saved"), b"trashed", 300, 200).is_err());
+    assert_eq!(std::fs::read(lib.0.join(path)).unwrap(), b"saved");
+    peer.restore(&id).unwrap();
+    peer.save(&id, &doc("A")).unwrap();
+    assert!(stale().is_err());
+    assert!(Store::update_drawing(&lib.0, &id, path, &Pointer::of(b"saved"), b"removed", 300, 200).is_err());
+    assert_eq!(std::fs::read(lib.0.join(path)).unwrap(), b"saved");
 }
 
 #[test]

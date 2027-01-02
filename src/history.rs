@@ -507,10 +507,10 @@ impl Workspace {
             ed.update(cx, |e, cx| e.receive_document(&Core::new(doc), cx));
             self.refresh_saved_tabs(&id, ed, None, cx);
         }
-        self.mark_saved();
-        self.sync_document(window, cx);
         self.entries = self.store.list();
         self.sort();
+        self.mark_saved(cx);
+        self.sync_document(window, cx);
         self.show_toast_kind(crate::editor_ui::ToastKind::Success, crate::settings::tr("已恢复到所选版本", "Restored that version"), cx);
     }
 

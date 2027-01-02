@@ -313,6 +313,7 @@ pub(crate) const RESOURCE_DIRS: [&str; 3] = [IMAGE, FILES, DRAWING];
 
 #[path = "document_tree.rs"]
 mod document_tree;
+pub use document_tree::DeletePlan;
 use document_tree::subtree;
 
 /// What belongs to this computer, not to the library (which may be synced):
@@ -514,11 +515,15 @@ impl Store {
     /// Prepare a new library if needed and use `root` for the rest of this run, and from now on unless
     /// `OTTER_HOME` says otherwise. The default location needs no pointer.
     pub fn set_root_dir(root: PathBuf) -> Result<()> {
-        Self::prepare_layout(&root)?;
+        // Check the same layout and interrupted operations as startup before
+        // replacing either the on-disk pointer or the running app's root.
+        let (_, _lock) = Self::open_locked(root.clone())?;
         let file = Self::location_file();
         // Test runs (`OTTER_HOME`) never move the real library.
         if std::env::var_os("OTTER_HOME").is_some() {}
-        else if root == Self::default_root() { let _ = std::fs::remove_file(&file); }
+        else if root == Self::default_root() {
+            if let Err(e) = std::fs::remove_file(&file) && e.kind() != std::io::ErrorKind::NotFound { return Err(e.into()); }
+        }
         else {
             std::fs::create_dir_all(file.parent().unwrap())?;
             write_atomic(&file, &serde_json::to_vec_pretty(&Location { path: root.clone() })?)?;
@@ -536,13 +541,45 @@ impl Store {
         Ok(crate::model::Drawing { source: path, preview: String::new(), width, height })
     }
 
-    pub fn update_drawing(root: &Path, id: &str, path: &str, previous: &crate::git::Pointer, source: &[u8], width: u32, height: u32) -> Result<crate::model::Drawing> {
+    // Called under the library lock. An import can create a source before the
+    // note exists, but a live drawing editor must still have an active owner.
+    fn active_drawing_body(root: &Path, id: &str) -> Result<PathBuf> {
+        let manifest = Self::read_manifest(root)?;
+        let note = manifest.notes.iter().find(|n| n.id == id).context("drawing target changed")?;
+        let body = crate::git::safe_path(root, &format!("{NOTES}/{}", note.filename))?;
+        anyhow::ensure!(body.is_file(), "drawing target changed");
+        Ok(body)
+    }
+
+    pub fn insert_drawing_for_edit(root: &Path, id: &str, source: &[u8], width: u32, height: u32) -> Result<crate::model::Drawing> {
         let _lock = Self::lock(root)?;
+        Self::active_drawing_body(root, id)?;
+        Self::save_drawing(root, id, source, width, height)
+    }
+
+    pub fn update_drawing(root: &Path, id: &str, path: &str, previous: &crate::git::Pointer, source: &[u8], width: u32, height: u32) -> Result<crate::model::Drawing> {
+        Self::update_drawing_for_edit(root, id, path, previous, source, (width, height), None)
+    }
+
+    /// The editor verifies its live block before calling. A new or pasted drawing
+    /// may not be in the saved XML yet, but only while that exact baseline holds.
+    pub fn update_drawing_for_edit(root: &Path, id: &str, path: &str, previous: &crate::git::Pointer, source: &[u8], (width, height): (u32, u32), baseline: Option<&str>) -> Result<crate::model::Drawing> {
+        let _lock = Self::lock(root)?;
+        let body = Self::active_drawing_body(root, id)?;
+        let xml = std::fs::read_to_string(body).context("drawing target changed")?;
+        let owned = assets::owned_asset_path(path, DRAWING, id) && path.ends_with(".excalidraw");
+        if let Some(expected) = baseline {
+            anyhow::ensure!(xml == expected, "drawing target changed");
+        } else if owned {
+            let mut referenced = false;
+            docxml::parse(&xml)?.for_each_block(|block| {
+                if matches!(&block.kind, crate::model::BlockKind::Drawing(d) if d.source == path) { referenced = true; }
+            });
+            anyhow::ensure!(referenced, "drawing target changed");
+        }
         let current = read_drawing_asset(root, path, EXPORT_FILE_LIMIT).context("drawing changed on disk")?;
         anyhow::ensure!(crate::git::Pointer::of(&current) == *previous, "drawing changed on disk");
-        if !assets::owned_asset_path(path, DRAWING, id) || !path.ends_with(".excalidraw") {
-            return Self::save_drawing(root, id, source, width, height);
-        }
+        if !owned { return Self::save_drawing(root, id, source, width, height); }
         let file = crate::git::safe_path(root, path)?;
         write_atomic(&file, source)?;
         Ok(crate::model::Drawing { source: path.to_string(), preview: String::new(), width, height })
@@ -591,10 +628,15 @@ impl Store {
         Ok(())
     }
 
-    pub fn open_at(root: PathBuf) -> Result<Self> {
+    fn open_locked(root: PathBuf) -> Result<(Self, WriteLock)> {
         let lock = Self::prepare_layout_locked(&root)?;
         let mut store = Store { file_changes: vec![], root, index: HashMap::new(), trash: HashMap::new(), manifest: Default::default(), manifest_cache: Default::default(), warnings: vec![], loaded: Default::default(), loaded_titles: Default::default(), parsed: HashMap::new(), parsed_disk: Default::default(), batch: Default::default() };
         store.reload_virtual()?;
+        Ok((store, lock))
+    }
+
+    pub fn open_at(root: PathBuf) -> Result<Self> {
+        let (mut store, lock) = Self::open_locked(root)?;
         crate::versions::reconcile(&store.history_base(), |id| {
             if store.index.contains_key(id) { Some(false) } else { store.trash.contains_key(id).then_some(true) }
         });
@@ -981,7 +1023,17 @@ impl Store {
                 crate::versions::write_snapshot(&self.history_base(), id, || Ok(previous.into()), crate::time::now_ms(), true)?
             } else { None }
         } else { None };
-        if !same {
+        let title = doc.title.text.trim().to_string();
+        let mut meta = self.index.get(id).context("文档不存在")?.clone();
+        let changed = !same || meta.name.as_deref() != Some(title.as_str());
+        if changed {
+            meta.name = Some(title);
+            meta.modified = now();
+        }
+        let restoring = matches!(mode, DocWrite::Restore(_));
+        if restoring {
+            if changed { self.restore_virtual_body(id, meta.clone(), disk.as_deref().context("无法读取文档")?, &xml)?; }
+        } else if !same {
             self.write_file(&self.path(id), xml.as_bytes())?;
             if matches!(mode, DocWrite::Save) && let Some(previous) = disk.as_deref() {
                 let limit = self.settings().history_limit();
@@ -991,17 +1043,12 @@ impl Store {
             }
         }
         self.loaded.borrow_mut().insert(id.to_string(), if same { disk.unwrap_or(xml) } else { xml }.into());
-        let title = doc.title.text.trim().to_string();
         let owned = match owned { std::borrow::Cow::Owned(doc) => Some(doc), std::borrow::Cow::Borrowed(_) => None };
-        let meta = self.index.get_mut(id).context("文档不存在")?;
-        let changed = !same || meta.name.as_deref() != Some(title.as_str());
         if changed {
-            meta.name = Some(title);
-            meta.modified = now();
-        }
-        let meta = meta.clone();
-        if changed {
-            self.save_index()?;
+            if !restoring {
+                self.index.insert(id.to_string(), meta.clone());
+                self.save_index()?;
+            }
             if let Some(title) = &meta.name { self.loaded_titles.borrow_mut().insert(id.to_string(), title.clone()); }
         }
         if let Some(backup) = restore_backup {
@@ -1483,6 +1530,35 @@ mod tests {
         let mut d = doc(title);
         d.blocks.push(crate::model::Block::text(body));
         d
+    }
+
+    #[test]
+    fn library_selection_checks_startup_layout_before_switching() {
+        // Root selection is process-global. Isolate both it and the location file.
+        if std::env::var_os("OTTER_TEST_SELECT_LIBRARY").is_none() {
+            let first = Lib::new("active");
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("OTTER_HOME", &first.0).env("OTTER_TEST_SELECT_LIBRARY", "1")
+                .args(["--exact", "store::tests::library_selection_checks_startup_layout_before_switching"]).status().unwrap();
+            assert!(status.success());
+            return;
+        }
+        let first = PathBuf::from(std::env::var_os("OTTER_HOME").unwrap());
+        let next = Lib::new("target");
+        std::fs::create_dir_all(&next.0).unwrap();
+        save_json(&next.0.join(FILE), &Manifest::default()).unwrap();
+        for path in [NOTES, ".otter/purge"] {
+            let blocker = next.0.join(path);
+            std::fs::write(&blocker, b"unrelated").unwrap();
+            assert!(Store::set_root_dir(next.0.clone()).is_err());
+            assert_eq!(Store::root_dir(), first);
+            assert_eq!(std::fs::read(&blocker).unwrap(), b"unrelated");
+            std::fs::remove_file(blocker).unwrap();
+        }
+        Store::set_root_dir(next.0.clone()).unwrap();
+        assert_eq!(Store::root_dir(), next.0);
+        assert!(next.0.join(NOTES).is_dir());
+        next.open();
     }
 
     #[test]

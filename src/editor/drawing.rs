@@ -221,6 +221,7 @@ pub(crate) struct DrawingEditor {
     edit_link: Option<usize>,
     edit_frame: Option<usize>,
     searching: bool,
+    find_match: Option<usize>,
     mermaid: bool,
     box_overlap: bool,
     show_hints: bool,
@@ -311,19 +312,19 @@ impl DrawingEditor {
                 if let Some((cmd, _)) = d.palette_items(cx).get(d.palette.unwrap_or(0)) { d.run_command(*cmd,window,cx); }
             }
             TextFieldEvent::Submit if d.searching => d.find_text(false, cx),
-            TextFieldEvent::Changed if d.searching => d.find_text(false, cx),
+            TextFieldEvent::Changed if d.searching => { d.find_match = None; d.find_text(false, cx); }
             TextFieldEvent::Changed if d.text_at.is_some() => cx.notify(),
             TextFieldEvent::ShiftSubmit if d.searching => d.find_text(true, cx),
             TextFieldEvent::Submit => d.finish_field(window, cx),
             TextFieldEvent::Cancel => {
-                if d.text_at.is_some() { d.finish_field(window, cx); }
+                if d.text_at.is_some() || d.searching { d.finish_field(window, cx); }
                 d.palette = None; d.text_at = None; d.edit_link = None; d.edit_frame = None; d.edit_property = None; d.searching = false; d.mermaid = false; window.focus(&d.focus); cx.notify();
             }
             _ => {}
         });
         let saved = DrawingState { scene: doc.scene.clone(), background: doc.background.clone() };
         let saved_grid = doc.grid_enabled;
-        let mut this = Self { parent, target, doc, focus: cx.focus_handle(), field, _field_sub: field_sub, text_at: None, text_container: None, text_width: None,
+        let mut this = Self { parent, target, doc, focus: cx.focus_handle(), field, _field_sub: field_sub, text_at: None, text_container: None, text_width: None, find_match: None,
             edit_link: None, edit_frame: None, searching: false, mermaid: false, box_overlap: false, show_hints: true, minimap: false, palette: None, chart: None, stats: false, map_drag: None, bind_arrows: true, snap_arrow_midpoints: true, stroke_variability: scene::types::StrokeVariability::Constant, edit_property: None, eyedropper: chrome::Colors::Stroke, laser: Vec::new(), objects_snap: false, snap_guides: Vec::new(), view_only: false, tool_locked: false, panel: None, colors: None, more_fonts: false, grid: saved_grid, saved_grid, zen: false, dark_canvas: false, reset_confirmation: false, pending_import: None,
             text_color: ElementOptions::default().stroke_color, style: ElementOptions::default(), rounded: true,
             text_font: FontFamily::Excalifont, text_size: 20., text_align: DrawingAlign::Left, arrowhead: Some(Arrowhead::Arrow), start_arrowhead: None, binding_disabled: false, arrow_type: 1,
@@ -475,11 +476,14 @@ impl DrawingEditor {
                 d.saving = false;
                 let exit = std::mem::take(&mut d.close_after_save);
                 let result = encoded.and_then(|(source, (w, h))| {
-                    d.parent.update(cx, |ed, _| -> anyhow::Result<_> {
+                    d.parent.update(cx, |ed, cx| -> anyhow::Result<_> {
                         anyhow::ensure!(d.target.valid(ed), "drawing target changed");
                         let drawing = match &d.target {
-                            Target::Insert { .. } => Store::save_drawing(&root, &ed.document_id, &source, w, h)?,
-                            Target::Edit(_, drawing, previous) => Store::update_drawing(&root, &ed.document_id, &drawing.source, previous, &source, w, h)?,
+                            Target::Insert { .. } => Store::insert_drawing_for_edit(&root, &ed.document_id, &source, w, h)?,
+                            Target::Edit(_, drawing, previous) => {
+                                let baseline = cx.try_global::<crate::shared_store::SharedStore>().and_then(|s| s.edit_baseline(&ed.document_id));
+                                Store::update_drawing_for_edit(&root, &ed.document_id, &drawing.source, previous, &source, (w, h), baseline.as_deref().map(String::as_str))?
+                            }
                         };
                         Ok((drawing, Pointer::of(&source)))
                     })?
@@ -671,6 +675,15 @@ impl DrawingEditor {
     }
 
     fn selected(&self) -> Option<usize> { (self.selection.len() == 1).then(|| self.selection[0]) }
+
+    fn can_edit_element(&self, i: usize) -> bool {
+        let Some(e) = self.doc.scene.elements.get(i) else { return false };
+        if e.is_deleted() || e.base().locked { return false }
+        if let Element::Text(t) = e && let Some(id) = &t.container_id {
+            return self.doc.scene.elements.iter().any(|parent| parent.id() == id && !parent.is_deleted() && !parent.base().locked);
+        }
+        true
+    }
 
     fn select_at(&self, p: World) -> Option<usize> {
         hit_at(&self.doc.scene, p, self.zoom, &[], self.export_options.show_frames)
@@ -1147,6 +1160,7 @@ impl DrawingEditor {
     }
 
     fn start_text(&mut self, p: World, index: Option<usize>, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        if index.is_some_and(|i| !self.can_edit_element(i)) { return; }
         if index.is_none() && self.doc.scene.non_deleted().count() >= MAX_ELEMENTS { return; }
         self.text_at = Some((p, index));
         self.text_container = None; self.text_width = None;
@@ -1218,8 +1232,10 @@ impl DrawingEditor {
 
     fn delete(&mut self, cx: &mut Context<Self>) {
         if self.view_only || self.busy || self.selection.is_empty() { return; }
+        let indices = selection_indices(&self.doc.scene, &self.selection);
+        if indices.iter().any(|&i| self.doc.scene.elements[i].base().locked) { return; }
         self.checkpoint();
-        for i in selection_indices(&self.doc.scene, &self.selection) { self.erase_element(i); }
+        for i in indices { self.erase_element(i); }
         self.selection.clear(); self.line_edit = None; self.crop = None; self.selected_points.clear(); self.rebuild(); cx.notify();
     }
 
@@ -1233,7 +1249,9 @@ impl DrawingEditor {
     }
 
     fn erase_element(&mut self, index: usize) {
+        if !self.can_edit_element(index) { return; }
         let id = self.doc.scene.elements[index].id().to_string();
+        if self.doc.scene.elements.iter().any(|e| matches!(e, Element::Text(t) if t.base.locked && !e.is_deleted() && t.container_id.as_deref() == Some(&id))) { return; }
         for (i, element) in self.doc.scene.elements.iter_mut().enumerate() {
             let following = matches!(element, Element::Text(t) if t.container_id.as_deref() == Some(id.as_str()));
             if (i == index || following) && !element.is_deleted() { element.base_mut().is_deleted = true; touch(element); }
@@ -1351,6 +1369,7 @@ impl DrawingEditor {
         }).collect();
         let mut checked = false;
         for i in targets {
+            if !self.can_edit_element(i) { continue; }
             let mut e = self.doc.scene.elements[i].clone();
             let base = e.base_mut();
             match choice {
@@ -1396,9 +1415,13 @@ impl DrawingEditor {
     }
 
     fn open_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy { return; }
+        if !self.editable() || self.mermaid || self.edit_link.is_some() { return; }
+        // Text and links share the field. Finishing text may create or remove the target.
+        self.finish_field(window, cx);
         let Some(i) = self.selected() else { return };
-        let url = self.doc.scene.elements[i].base().link.clone().unwrap_or_default();
+        let element = &self.doc.scene.elements[i];
+        if element.is_deleted() || element.base().locked { return; }
+        let url = element.base().link.clone().unwrap_or_default();
         self.edit_link = Some(i);
         self.field.update(cx, |f, cx| { f.multiline = false; f.set_placeholder(tr("添加链接", "Add link"), cx); f.set_text(&url, cx); f.select_all_text(cx); });
         window.focus(&self.field.read(cx).focus_handle(cx));
@@ -1409,7 +1432,11 @@ impl DrawingEditor {
         if self.palette.take().is_some() { window.focus(&self.focus); cx.notify(); return; }
         if self.mermaid { self.insert_mermaid(window, cx, false); return; }
         if self.edit_property.is_some() { self.finish_property(window, cx); return; }
-        if self.searching { self.searching = false; window.focus(&self.focus); cx.notify(); return; }
+        if self.searching {
+            self.searching = false;
+            if let Some(i) = self.find_match.take() && !self.view_only && self.can_edit_element(i) { self.selection = vec![i]; }
+            window.focus(&self.focus); cx.notify(); return;
+        }
         if let Some(index) = self.edit_frame.take() {
             let value = self.field.read(cx).text.trim().to_string();
             if matches!(&self.doc.scene.elements[index], Element::Frame(f) | Element::MagicFrame(f) if f.name.as_deref().unwrap_or("") != value) {
@@ -2038,6 +2065,7 @@ impl Render for DrawingEditor {
         let scene = preview.as_ref().unwrap_or(&self.doc.scene);
         let rasters = self.rasterized_elements(scene, window);
         let single = self.selected().map(|i| &scene.elements[i]);
+        let found = self.find_match.filter(|&i| scene.elements.get(i).is_some_and(|e| !e.is_deleted())).and_then(|i| selection_frame(scene, &[i]));
         let handles = selection_frame(scene, &self.selection).map(|frame| (frame, single.is_none_or(can_rotate)));
         let crop_handles = self.crop.map(|i| {
             let e = &scene.elements[i]; let b = e.base(); crop_handles(scene::bounds::Bounds::new(b.x, b.y, b.x + b.width, b.y + b.height)).map(|p| p.rotate(b.angle, element_center(e)))
@@ -2133,6 +2161,9 @@ impl Render for DrawingEditor {
                 let mut path = PathBuilder::stroke(px(3.)); path.move_to(screen(pair[0].0)); path.line_to(screen(pair[1].0));
                 let alpha = (1. - pair[0].1.elapsed().as_secs_f32() / 0.9).clamp(0., 1.);
                 if let Ok(path) = path.build() { window.paint_path(path, Theme::drawing_accent().opacity(alpha)); }
+            }
+            if let Some(frame) = found {
+                paint_selection(frame.corners(zoom, false).map(screen), std::iter::empty(), None, paper, window);
             }
             if let Some((frame, rotate)) = handles && crop_handles.is_none() {
                 paint_selection(frame.corners(zoom, false).map(screen), frame.resize_handles(zoom).flatten().map(screen), rotate.then(|| screen(frame.rotation_handle(zoom))), paper, window);

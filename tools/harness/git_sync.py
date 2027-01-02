@@ -28,7 +28,7 @@ body = "<title>Git regression</title>\n<p>Keep this body.</p>\n"
     "appearance": "light", "english": True, "quick_hotkey": False,
 }))
 script = work / "steps.txt"
-script.write_text("""resize 1200 1010
+script.write_text("""resize 1200 860
 wait 1700
 move 1150 950
 key cmd-,
@@ -63,15 +63,19 @@ wait 150
 pick
 click 1010 854
 wait 150
-click 600 923
+wheel 600 750 140
+wait 250
+click 600 783
 type old-private-key
 pick /tmp/other folder/device.pem
-click 1010 923
+click 1010 783
 wait 150
 pick
-click 1010 923
+click 1010 783
 wait 350
-move 1150 880
+wheel 600 750 -140
+wait 300
+move 1150 800
 shot masked-token
 click 1010 549
 wait 200
@@ -84,16 +88,14 @@ mark Git UI
 commit Git UI Tester
 click 142 24
 wait 300
-resize 1200 900
-wait 300
 click 110 98
 wait 1500
-click 390 828
+click 390 788
 wait 200
 key cmd-a
 type First UI commit
 wait 250
-click 400 872
+click 400 832
 wait 1500
 shot committed
 click 970 24
@@ -102,8 +104,6 @@ shot settings-after-commit
 click 142 24
 wait 300
 click 110 166
-wait 300
-resize 1200 900
 wait 300
 click 1104 24
 wait 300

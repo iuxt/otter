@@ -17,7 +17,7 @@ mod merge;
 pub use merge::{Diverged, DraftConflict, MergeChoice, MergeConflict, MergeKind, MergePlan, MergeSide, PullPlan, PullResult, PullUpdate};
 pub use changes::{ChangeDocument, ChangePreview, CommitRange, HistoryEntry, HistoryPage, RemoteDiff, RevisionFile, SourceDiff};
 pub use lfs::Pointer;
-pub use staging::CommitPlan;
+pub use staging::{CommitPlan, DiscardPlan};
 pub(crate) use staging::CommitScope;
 pub use status_cache::StatusCache;
 pub use sync::CommitAndPush;
@@ -37,6 +37,13 @@ fn is_asset_path(path: &str) -> bool {
 
 fn is_xml_note(path: &str) -> bool {
     path.split_once('/').is_some_and(|(dir, file)| dir == NOTES && file.ends_with(".xml"))
+}
+
+// The index may also contain files staged by an external Git client. Missing
+// from our synthetic worktree only means deleted for paths we actually scan.
+fn managed_path(path: &str) -> bool {
+    path == MANIFEST || RULE_FILES.contains(&path) || changes::managed_asset(path)
+        || is_xml_note(path) && changes::owner(path).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok_and(|u| u.to_string() == id))
 }
 
 fn with_rules(name: &str, mut text: String) -> String {
@@ -85,7 +92,10 @@ pub struct Config {
     pub auto_pull_minutes: u32,
 }
 #[derive(Clone, Debug)]
-pub struct Change { pub path: String, pub document: Option<std::sync::Arc<ChangeDocument>>, pub kind: char, pub staged: bool, pub unstaged: bool, pub auto_restore: bool }
+pub struct Change {
+    pub path: String, pub document: Option<std::sync::Arc<ChangeDocument>>, pub kind: char, pub staged: bool, pub unstaged: bool, pub auto_restore: bool,
+    pub discard: Option<std::sync::Arc<DiscardPlan>>,
+}
 #[derive(Clone, Debug, Default)]
 pub struct Status { pub branch: String, pub remote: String, pub head: Option<String>, pub changes: Vec<Change>, pub ahead: usize, pub behind: usize, pub remote_diff: Option<RemoteDiff>, pub local_trees: Option<LocalTrees> }
 impl Status {
@@ -206,6 +216,28 @@ impl LibraryRepo {
         Ok(files)
     }
 
+    // Only a body listed in the library can be deleted. After a purge its
+    // last record may be in HEAD or in the index, so consult those lazily.
+    fn path_filter(&self, head: Option<&git2::Tree<'_>>, staged: Option<Oid>) -> impl FnMut(&str) -> Result<bool> {
+        let committed = head.and_then(|tree| tree.get_name(MANIFEST)).map(|e| e.id());
+        let mut listed = None;
+        let mut previous = None;
+        move |path| {
+            if ManifestUpgrade::is_previous(path) { return Ok(!safe_path(&self.root, path)?.try_exists()?) }
+            if !managed_path(path) { return Ok(false) }
+            if !is_xml_note(path) { return Ok(true) }
+            if listed.is_none() { listed = Some(self.manifest_files()?); }
+            if listed.as_ref().unwrap().contains(path) { return Ok(true) }
+            if safe_path(&self.root, path)?.try_exists()? { return Ok(false) }
+            let deleted = previous.get_or_insert_with(|| {
+                [staged, committed].into_iter().flatten().filter_map(|id| {
+                    manifest(self.repo.find_blob(id).ok()?.content()).ok()
+                }).flat_map(BTreeMap::into_keys).collect::<BTreeSet<_>>()
+            });
+            Ok(deleted.contains(path))
+        }
+    }
+
     fn working_tree(&self, cache: bool) -> Result<Oid> { Ok(self.read_worktree(cache, None)?.id) }
 
     fn read_worktree(&self, cache: bool, mut status_cache: Option<&mut StatusCache>) -> Result<Worktree> {
@@ -297,7 +329,10 @@ impl LibraryRepo {
         if !changes.is_empty() {
             let ids = changes.iter().filter_map(|c| changes::owner(&c.path)).collect();
             let docs = self.change_documents([Some(&after), before.as_ref(), Some(&index)], ids);
-            for change in &mut changes { change.document = changes::owner(&change.path).and_then(|id| docs.get(id).cloned()); }
+            for change in &mut changes {
+                change.document = changes::owner(&change.path).and_then(|id| docs.get(id).cloned());
+                change.discard = DiscardPlan::new(change, &index, &after, &working)?.map(Into::into);
+            }
         }
         let local_trees = Some(LocalTrees { index: index.id(), working: working.id });
         Ok((Status { branch: config.branch, remote: config.remote, head: head.map(|c| c.id().to_string()), changes, local_trees, ..Default::default() }, working))
@@ -339,8 +374,10 @@ impl LibraryRepo {
         for (staged, from, to) in [(true, before, index), (false, Some(index), after)] {
             for delta in self.repo.diff_tree_to_tree(from, Some(to), None)?.deltas() {
                 let path = delta.new_file().path().or_else(|| delta.old_file().path()).context("Git 变更缺少路径")?.to_string_lossy().into_owned();
+                // After a local upgrade the old manifest still needs to be staged as a deletion.
+                if !managed_path(&path) && !ManifestUpgrade::is_previous(&path) { continue }
                 let blank_only = !is_asset_path(&path) && !is_xml_note(&path) && self.blank_line_delta(&delta)?;
-                let change = changes.entry(path.clone()).or_insert(Change { path, document: None, kind: 'M', staged: false, unstaged: false, auto_restore: true });
+                let change = changes.entry(path.clone()).or_insert(Change { path, document: None, kind: 'M', staged: false, unstaged: false, auto_restore: true, discard: None });
                 change.auto_restore &= blank_only;
                 change.kind = match delta.status() { git2::Delta::Added => 'A', git2::Delta::Deleted => 'D', _ => 'M' };
                 if staged { change.staged = true; } else { change.unstaged = true; }
@@ -357,7 +394,13 @@ impl LibraryRepo {
                     && (staged.id() == current.id() || self.same_xml_blob(&original, current.id())?);
             }
         }
-        Ok(changes.into_values().collect())
+        let mut managed = self.path_filter(before, index.get_name(MANIFEST).map(|e| e.id()));
+        let mut result = Vec::with_capacity(changes.len());
+        for change in changes.into_values() {
+            if change.kind == 'D' && !managed(&change.path)? { continue }
+            result.push(change);
+        }
+        Ok(result)
     }
 
     fn same_xml_blob(&self, original: &git2::Blob<'_>, id: Oid) -> Result<bool> {
@@ -643,6 +686,7 @@ impl LibraryRepo {
     fn bootstrap_worktree(&self) -> Result<Option<Worktree>> {
         let (status, working) = self.status_and_worktree(None)?;
         ensure!(status.head.is_none(), "同步期间本地文档库发生变化，请重试");
+        self.library_index()?;
         // A fresh empty clone has only bootstrap metadata, not an initial commit.
         let shared = Manifest::parse(&std::fs::read(self.root.join(MANIFEST))?)?;
         let empty = shared.notes.is_empty() && shared.trash.is_empty();

@@ -153,23 +153,48 @@ fn upgrade_detail(root: &std::path::Path, upgrade: store::ManifestUpgrade) -> St
 
 struct LibraryOpenError { root: std::path::PathBuf, causes: Vec<String>, focus: FocusHandle, upgrade: Option<store::ManifestUpgrade>, scripted: bool }
 
+impl LibraryOpenError {
+    fn retry(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let result = self.upgrade.take().map_or(Ok(()), |u| u.apply(&self.root))
+            .and_then(|_| store::Store::set_root_dir(self.root.clone()))
+            .and_then(|_| {
+                load_library_settings(cx);
+                start(self.scripted, None, cx)
+            });
+        match result {
+            Ok(_) => window.remove_window(),
+            Err(e) => {
+                self.causes = e.chain().map(|cause| settings::diagnostic(&cause.to_string())).collect();
+                cx.notify();
+            }
+        }
+    }
+
+    fn choose(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = onboarding::choose_folder(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(dir) = picked.await else { return };
+            let _ = this.update_in(cx, |w, window, cx| {
+                w.root = onboarding::library_in(dir);
+                w.upgrade = store::ManifestUpgrade::detect(&w.root).ok().flatten();
+                if w.upgrade.is_none() { return w.retry(window, cx) }
+                w.causes.clear();
+                cx.notify();
+            });
+        }).detach();
+    }
+}
+
 impl Render for LibraryOpenError {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         use theme::Theme;
         use settings::tr;
-        let mut buttons = div().flex().gap(px(8.)).justify_end();
-        if let Some(upgrade) = self.upgrade {
+        let mut buttons = div().flex().gap(px(8.)).justify_end()
+            .child(ui::secondary_button("library-error-choose", tr("选择其他文档库…", "Choose another library…"))
+                .on_click(cx.listener(|w, _, window, cx| w.choose(window, cx))));
+        if self.upgrade.is_some() {
             buttons = buttons.child(ui::secondary_button("library-error-close", "取消").on_click(|_, window, _| window.remove_window()))
-                .child(ui::primary_button("library-upgrade", tr("升级并打开", "Upgrade and Open")).on_click(cx.listener(move |w, _, window, cx| {
-                    match upgrade.apply(&w.root).and_then(|_| start(w.scripted, None, cx)) {
-                        Ok(_) => window.remove_window(),
-                        Err(e) => {
-                            w.upgrade = None;
-                            w.causes = e.chain().map(|cause| settings::diagnostic(&cause.to_string())).collect();
-                            cx.notify();
-                        }
-                    }
-                })));
+                .child(ui::primary_button("library-upgrade", tr("升级并打开", "Upgrade and Open")).on_click(cx.listener(|w, _, window, cx| w.retry(window, cx))));
         } else {
             buttons = buttons.child(ui::primary_button("library-error-close", "确定").on_click(|_, window, _| window.remove_window()));
         }
@@ -216,6 +241,13 @@ fn show_library_open_error(root: &std::path::Path, err: &anyhow::Error, scripted
     }
 }
 
+fn load_library_settings(cx: &mut App) {
+    settings::load();
+    settings::apply_appearance(&settings::prefs().appearance);
+    settings::sync_dark(cx);
+    themes::load(&settings::prefs().theme_id(), false, || cx.text_system().all_font_names());
+}
+
 fn main() {
     logging::init();
     let scripted = devtools::scripted();
@@ -241,10 +273,7 @@ fn main() {
         editor::image::bind_keys(cx);
         editor::drawing::bind_keys(cx);
         app::bind_keys(cx);
-        settings::load();
-        settings::apply_appearance(&settings::prefs().appearance);
-        settings::sync_dark(cx);
-        themes::load(&settings::prefs().theme_id(), false, || cx.text_system().all_font_names());
+        load_library_settings(cx);
         let quick_enabled = !scripted;
         cx.on_window_closed(move |cx| {
             // First launch and a failed library open have no workspace to reopen.
